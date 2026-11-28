@@ -25,7 +25,9 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -46,6 +48,7 @@ import io.aethervpn.android.core.PerfProfile
 import io.aethervpn.android.core.ProfileLevel
 import io.aethervpn.android.core.ProxyTestResult
 import io.aethervpn.android.core.PsiphonMode
+import io.aethervpn.android.core.ReleaseInfo
 import io.aethervpn.android.core.SingBoxEngineManager
 import io.aethervpn.android.core.SingBoxProfile
 import io.aethervpn.android.core.SingBoxProfileRepository
@@ -67,12 +70,12 @@ import io.aethervpn.android.core.VpnUiAction
 import io.aethervpn.android.core.VpnUiState
 import io.aethervpn.android.core.VpnUiStateMachine
 import io.aethervpn.android.databinding.ActivityMainBinding
+import io.aethervpn.android.databinding.LayoutTabLogsBinding
+import io.aethervpn.android.databinding.LayoutTabSettingsBinding
+import io.aethervpn.android.databinding.LayoutTabSoarBinding
 import io.aethervpn.android.vpn.AetherVpnService
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
@@ -90,15 +93,16 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
-    private lateinit var logAdapter: LogAdapter
-    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var stateJob: Job? = null
+    private var settingsBinding: LayoutTabSettingsBinding? = null
+    private var logsBinding: LayoutTabLogsBinding? = null
+    private var soarRootView: View? = null
+    private var logAdapter: LogAdapter? = null
     private var statsJob: Job? = null
-    private var logsJob: Job? = null
     private var debounceSaveJob: Job? = null
     private var speedCompareJob: Job? = null
     private var currentTabId: Int = R.id.nav_home
     private lateinit var soarTabController: SoarTabController
+    private var pendingUpdateRelease: ReleaseInfo? = null
 
     private val soarVpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -161,17 +165,34 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         setupNavigation()
-        soarTabController = SoarTabController(this, binding) { prepIntent ->
+        soarTabController = SoarTabController(this) { prepIntent ->
             soarVpnPermissionLauncher.launch(prepIntent)
         }
-        soarTabController.init()
-        setupSpinners()
-        setupAutoSaveListeners()
-        setupLogRecyclerView()
-        setupAboutAndUpdateEntry()
-        bindActions()
+        soarTabController.registerLaunchers()
+        setupHomeHeaderAndActions()
 
-        // Defer all disk I/O (SharedPreferences, profile parsing, cache cleanup, update check)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    VpnStateStore.state.collectLatest { snapshot ->
+                        if (!awaitingVpnPermission) {
+                            vpnUiStateMachine.onServiceSnapshot(snapshot)
+                        }
+                        renderHomeState(snapshot)
+                        updateStatsLoop(snapshot)
+                    }
+                }
+                launch {
+                    DiagnosticsLog.logsFlow.collectLatest { lines ->
+                        if (logsBinding != null) {
+                            renderLogs(lines)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Defer all disk I/O (SharedPreferences, profile parsing, cache cleanup, silent CDN update)
         // until after the first frame renders so cold-start is instantaneous.
         window.decorView.post {
             if (isFinishing || isDestroyed) return@post
@@ -199,19 +220,13 @@ class MainActivity : AppCompatActivity() {
                 cachedActiveSingBoxProfile = activeProfile
                 initialLoadCompleted = true
                 loadConfigIntoUi(cfg)
-                soarTabController.reloadStore()
             }
 
-            lifecycleScope.launch(Dispatchers.IO) {
-                val result = UpdateManager.checkForUpdates(BuildConfig.VERSION_NAME)
-                if (result is UpdateCheckResult.UpdateAvailable) {
-                    withContext(Dispatchers.Main) {
-                        if (!isFinishing && !isDestroyed) {
-                            binding.tvUpdateAvailableBadge.visibility = View.VISIBLE
-                            binding.tvSoftwareUpdateSummary.text =
-                                "v${result.release.versionName} available — tap to update"
-                        }
-                    }
+            lifecycleScope.launch {
+                delay(2_500L)
+                val result = UpdateManager.checkSilentCdnUpdate(this@MainActivity)
+                if (result is UpdateCheckResult.UpdateAvailable && !isFinishing && !isDestroyed) {
+                    showHomeUpdateBadge(result.release)
                 }
             }
         }
@@ -235,37 +250,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        stateJob = uiScope.launch {
-            VpnStateStore.state.collectLatest { snapshot ->
-                if (!awaitingVpnPermission) {
-                    vpnUiStateMachine.onServiceSnapshot(snapshot)
-                }
-                renderHomeState(snapshot)
-                updateStatsLoop(snapshot)
-            }
-        }
-        logsJob = uiScope.launch {
-            DiagnosticsLog.logsFlow.collectLatest { lines ->
-                renderLogs(lines)
-            }
-        }
-    }
-
     override fun onStop() {
-        stateJob?.cancel()
-        stateJob = null
         statsJob?.cancel()
         statsJob = null
-        logsJob?.cancel()
-        logsJob = null
         super.onStop()
     }
 
     override fun onDestroy() {
         debounceSaveJob?.cancel()
-        uiScope.cancel()
+        speedCompareJob?.cancel()
         super.onDestroy()
     }
 
@@ -280,35 +273,85 @@ class MainActivity : AppCompatActivity() {
         binding.bottomNav.setOnItemSelectedListener { item ->
             currentTabId = item.itemId
             binding.sectionHome.visibility = if (currentTabId == R.id.nav_home) View.VISIBLE else View.GONE
-            binding.sectionSoar.visibility = if (currentTabId == R.id.nav_soar) View.VISIBLE else View.GONE
-            binding.sectionSettings.visibility = if (currentTabId == R.id.nav_settings) View.VISIBLE else View.GONE
-            binding.sectionLogs.visibility = if (currentTabId == R.id.nav_logs) View.VISIBLE else View.GONE
 
             if (currentTabId == R.id.nav_soar) {
+                ensureSoarInflated().visibility = View.VISIBLE
                 soarTabController.reloadStore()
-            } else if (currentTabId == R.id.nav_logs) {
+            } else {
+                soarRootView?.visibility = View.GONE
+            }
+
+            if (currentTabId == R.id.nav_settings) {
+                ensureSettingsInflated().root.visibility = View.VISIBLE
+            } else {
+                settingsBinding?.root?.visibility = View.GONE
+            }
+
+            if (currentTabId == R.id.nav_logs) {
+                val lb = ensureLogsInflated()
+                lb.root.visibility = View.VISIBLE
                 refreshIdentityAndDiagnostics()
-                if (userAutoScrollEnabled && logAdapter.itemCount > 0) {
-                    binding.rvLogs.post {
-                        binding.rvLogs.scrollToPosition(logAdapter.itemCount - 1)
+                val count = logAdapter?.itemCount ?: 0
+                if (userAutoScrollEnabled && count > 0) {
+                    lb.rvLogs.post {
+                        lb.rvLogs.scrollToPosition(count - 1)
                     }
                 }
+            } else {
+                logsBinding?.root?.visibility = View.GONE
             }
+
             updateStatsLoop(VpnStateStore.state.value)
             true
         }
     }
 
-    private fun setupLogRecyclerView() {
+    private fun ensureSettingsInflated(): LayoutTabSettingsBinding {
+        settingsBinding?.let { return it }
+        val view = binding.stubSettings.inflate()
+        val sb = LayoutTabSettingsBinding.bind(view)
+        settingsBinding = sb
+        setupSpinners(sb)
+        setupAutoSaveListeners(sb)
+        setupSettingsActions(sb)
+        setupSettingsAboutAndUpdate(sb)
+        cachedConfig?.let { loadConfigIntoUi(it) }
+        pendingUpdateRelease?.let { applySettingsUpdateBadge(sb, it) }
+        return sb
+    }
+
+    private fun ensureLogsInflated(): LayoutTabLogsBinding {
+        logsBinding?.let { return it }
+        val view = binding.stubLogs.inflate()
+        val lb = LayoutTabLogsBinding.bind(view)
+        logsBinding = lb
+        setupLogRecyclerView(lb)
+        setupLogsActions(lb)
+        renderLogs(DiagnosticsLog.logsFlow.value)
+        renderLogsComponentSummary(lb, VpnStateStore.state.value)
+        return lb
+    }
+
+    private fun ensureSoarInflated(): View {
+        soarRootView?.let { return it }
+        val view = binding.stubSoar.inflate()
+        val soarBinding = LayoutTabSoarBinding.bind(view)
+        soarRootView = soarBinding.root
+        soarTabController.bindView(soarBinding)
+        return soarBinding.root
+    }
+
+    private fun setupLogRecyclerView(lb: LayoutTabLogsBinding) {
         val layoutManager = LinearLayoutManager(this).apply {
             stackFromEnd = true
         }
-        binding.rvLogs.layoutManager = layoutManager
-        binding.rvLogs.setHasFixedSize(true)
-        logAdapter = LogAdapter()
-        binding.rvLogs.adapter = logAdapter
+        lb.rvLogs.layoutManager = layoutManager
+        lb.rvLogs.setHasFixedSize(true)
+        val adapter = LogAdapter()
+        logAdapter = adapter
+        lb.rvLogs.adapter = adapter
 
-        binding.rvLogs.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+        lb.rvLogs.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 super.onScrolled(recyclerView, dx, dy)
                 val canScrollDown = recyclerView.canScrollVertically(1)
@@ -322,40 +365,42 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderLogs(lines: List<String>) {
-        logAdapter.submitList(lines) {
+        val lb = logsBinding ?: return
+        val adapter = logAdapter ?: return
+        adapter.submitList(lines) {
             if (userAutoScrollEnabled && lines.isNotEmpty()) {
-                binding.rvLogs.scrollToPosition(lines.size - 1)
+                lb.rvLogs.scrollToPosition(lines.size - 1)
             }
         }
     }
 
-    private fun setupSpinners() {
+    private fun setupSpinners(sb: LayoutTabSettingsBinding) {
         fun simpleAdapter(items: List<String>) =
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
 
-        binding.spinnerProfile.adapter = simpleAdapter(ProfileLevel.entries.map { it.label })
-        binding.spinnerPerfProfile.adapter = simpleAdapter(PerfProfile.entries.map { it.label })
-        binding.spinnerHevMode.adapter = simpleAdapter(HevMode.entries.map { it.label })
-        binding.spinnerProtocol.adapter = simpleAdapter(AetherProtocol.entries.map { it.label })
-        binding.spinnerChainMode.adapter = simpleAdapter(ChainMode.entries.map { it.label })
-        binding.spinnerPsiphonMode.adapter = simpleAdapter(PsiphonMode.entries.map { it.label })
-        binding.spinnerPsiphonRegion.adapter = simpleAdapter(VpnConfig.PSIPHON_REGIONS.map { it.second })
-        binding.spinnerPsiphonProtocol.adapter = simpleAdapter(PsiphonProtocol.entries.map { it.label })
-        binding.spinnerSplitMode.adapter = simpleAdapter(SplitTunnelMode.entries.map { it.label })
-        binding.spinnerIpFamily.adapter = simpleAdapter(IpFamily.entries.map { it.label })
-        binding.spinnerScanMode.adapter = simpleAdapter(ScanMode.entries.map { it.label })
-        binding.spinnerNoize.adapter = simpleAdapter(NoizeProfile.entries.map { it.label })
-        binding.spinnerTheme.adapter = simpleAdapter(AppThemeMode.entries.map { it.label })
-        binding.spinnerStatsInterval.adapter = simpleAdapter(statsIntervalLabels)
-        binding.spinnerUpstreamProtocol.adapter = simpleAdapter(UpstreamProxyProtocol.entries.map { it.label })
+        sb.spinnerProfile.adapter = simpleAdapter(ProfileLevel.entries.map { it.label })
+        sb.spinnerPerfProfile.adapter = simpleAdapter(PerfProfile.entries.map { it.label })
+        sb.spinnerHevMode.adapter = simpleAdapter(HevMode.entries.map { it.label })
+        sb.spinnerProtocol.adapter = simpleAdapter(AetherProtocol.entries.map { it.label })
+        sb.spinnerChainMode.adapter = simpleAdapter(ChainMode.entries.map { it.label })
+        sb.spinnerPsiphonMode.adapter = simpleAdapter(PsiphonMode.entries.map { it.label })
+        sb.spinnerPsiphonRegion.adapter = simpleAdapter(VpnConfig.PSIPHON_REGIONS.map { it.second })
+        sb.spinnerPsiphonProtocol.adapter = simpleAdapter(PsiphonProtocol.entries.map { it.label })
+        sb.spinnerSplitMode.adapter = simpleAdapter(SplitTunnelMode.entries.map { it.label })
+        sb.spinnerIpFamily.adapter = simpleAdapter(IpFamily.entries.map { it.label })
+        sb.spinnerScanMode.adapter = simpleAdapter(ScanMode.entries.map { it.label })
+        sb.spinnerNoize.adapter = simpleAdapter(NoizeProfile.entries.map { it.label })
+        sb.spinnerTheme.adapter = simpleAdapter(AppThemeMode.entries.map { it.label })
+        sb.spinnerStatsInterval.adapter = simpleAdapter(statsIntervalLabels)
+        sb.spinnerUpstreamProtocol.adapter = simpleAdapter(UpstreamProxyProtocol.entries.map { it.label })
     }
 
-    private fun setupAutoSaveListeners() {
-        binding.spinnerProfile.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+    private fun setupAutoSaveListeners(sb: LayoutTabSettingsBinding) {
+        sb.spinnerProfile.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                 if (isBindingUi) return
                 val level = ProfileLevel.entries[pos]
-                uiScope.launch {
+                lifecycleScope.launch {
                     val current = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@MainActivity) }
                     if (current.profileLevel != level) {
                         val updated = current.applyPreset(level)
@@ -368,27 +413,27 @@ class MainActivity : AppCompatActivity() {
         }
 
         val immediateSpinners: List<Spinner> = listOf(
-            binding.spinnerPerfProfile,
-            binding.spinnerHevMode,
-            binding.spinnerProtocol,
-            binding.spinnerChainMode,
-            binding.spinnerPsiphonMode,
-            binding.spinnerPsiphonRegion,
-            binding.spinnerPsiphonProtocol,
-            binding.spinnerSplitMode,
-            binding.spinnerIpFamily,
-            binding.spinnerScanMode,
-            binding.spinnerNoize,
-            binding.spinnerTheme,
-            binding.spinnerStatsInterval,
-            binding.spinnerUpstreamProtocol
+            sb.spinnerPerfProfile,
+            sb.spinnerHevMode,
+            sb.spinnerProtocol,
+            sb.spinnerChainMode,
+            sb.spinnerPsiphonMode,
+            sb.spinnerPsiphonRegion,
+            sb.spinnerPsiphonProtocol,
+            sb.spinnerSplitMode,
+            sb.spinnerIpFamily,
+            sb.spinnerScanMode,
+            sb.spinnerNoize,
+            sb.spinnerTheme,
+            sb.spinnerStatsInterval,
+            sb.spinnerUpstreamProtocol
         )
         immediateSpinners.forEach { spinner ->
             spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                     if (isBindingUi) return
-                    if (spinner === binding.spinnerUpstreamProtocol) {
-                        syncUpstreamPreviewAndPreset()
+                    if (spinner === sb.spinnerUpstreamProtocol) {
+                        syncUpstreamPreviewAndPreset(sb)
                     }
                     saveFromUiImmediate()
                 }
@@ -397,27 +442,27 @@ class MainActivity : AppCompatActivity() {
         }
 
         val immediateSwitches = listOf(
-            binding.switchAutoH2Fallback,
-            binding.switchQuickReconnect,
-            binding.switchBypassIran,
-            binding.switchTlsFragment,
-            binding.switchSbTlsFragment,
-            binding.switchEch,
-            binding.switchTlsVerify,
-            binding.switchUpstreamProxy
+            sb.switchAutoH2Fallback,
+            sb.switchQuickReconnect,
+            sb.switchBypassIran,
+            sb.switchTlsFragment,
+            sb.switchSbTlsFragment,
+            sb.switchEch,
+            sb.switchTlsVerify,
+            sb.switchUpstreamProxy
         )
         immediateSwitches.forEach { sw ->
             sw.setOnCheckedChangeListener { _, isChecked ->
                 if (isBindingUi) return@setOnCheckedChangeListener
-                if (sw === binding.switchUpstreamProxy) {
-                    binding.layoutUpstreamProxyFields.visibility = if (isChecked) View.VISIBLE else View.GONE
-                    syncUpstreamPreviewAndPreset()
+                if (sw === sb.switchUpstreamProxy) {
+                    sb.layoutUpstreamProxyFields.visibility = if (isChecked) View.VISIBLE else View.GONE
+                    syncUpstreamPreviewAndPreset(sb)
                 }
                 saveFromUiImmediate()
             }
         }
 
-        binding.chipGroupUpstreamPreset.setOnCheckedStateChangeListener { _, checkedIds ->
+        sb.chipGroupUpstreamPreset.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingUi) return@setOnCheckedStateChangeListener
             val preset = when (checkedIds.firstOrNull()) {
                 R.id.chipPresetV2rayNg -> UpstreamProxyPreset.V2RAYNG
@@ -427,68 +472,68 @@ class MainActivity : AppCompatActivity() {
             if (preset != UpstreamProxyPreset.CUSTOM) {
                 isBindingUi = true
                 try {
-                    binding.spinnerUpstreamProtocol.setSelection(preset.protocol.ordinal, false)
-                    binding.etUpstreamHost.setText(preset.host)
-                    binding.etUpstreamPort.setText(preset.port.toString())
-                    binding.etUpstreamUsername.setText("")
-                    binding.etUpstreamPassword.setText("")
+                    sb.spinnerUpstreamProtocol.setSelection(preset.protocol.ordinal, false)
+                    sb.etUpstreamHost.setText(preset.host)
+                    sb.etUpstreamPort.setText(preset.port.toString())
+                    sb.etUpstreamUsername.setText("")
+                    sb.etUpstreamPassword.setText("")
                 } finally {
                     isBindingUi = false
                 }
-                syncUpstreamPreviewAndPreset()
+                syncUpstreamPreviewAndPreset(sb)
                 saveFromUiImmediate()
             }
         }
 
-        binding.btnTestProxy.setOnClickListener {
-            runUpstreamProxyTest()
+        sb.btnTestProxy.setOnClickListener {
+            runUpstreamProxyTest(sb)
         }
 
         val debouncedFields = listOf(
-            binding.etManualPeer,
-            binding.etExitLocation,
-            binding.etCustomDns,
-            binding.etRouteDirect,
-            binding.etRouteBlock,
-            binding.etUpstreamHost,
-            binding.etUpstreamPort,
-            binding.etUpstreamUsername,
-            binding.etUpstreamPassword,
-            binding.etMasqueSni,
-            binding.etWgKeepalive,
-            binding.etZeroTrustTeam
+            sb.etManualPeer,
+            sb.etExitLocation,
+            sb.etCustomDns,
+            sb.etRouteDirect,
+            sb.etRouteBlock,
+            sb.etUpstreamHost,
+            sb.etUpstreamPort,
+            sb.etUpstreamUsername,
+            sb.etUpstreamPassword,
+            sb.etMasqueSni,
+            sb.etWgKeepalive,
+            sb.etZeroTrustTeam
         )
         val debouncedWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 if (isBindingUi) return
-                syncUpstreamPreviewAndPreset()
-                scheduleDebouncedTextSave()
+                syncUpstreamPreviewAndPreset(sb)
+                scheduleDebouncedTextSave(sb)
             }
         }
         debouncedFields.forEach { it.addTextChangedListener(debouncedWatcher) }
     }
 
-    private fun scheduleDebouncedTextSave() {
+    private fun scheduleDebouncedTextSave(sb: LayoutTabSettingsBinding) {
         debounceSaveJob?.cancel()
-        binding.tvAutoSaveStatus.text = "Saving…"
-        debounceSaveJob = uiScope.launch {
+        sb.tvAutoSaveStatus.text = "Saving…"
+        debounceSaveJob = lifecycleScope.launch {
             delay(400L)
             saveFromUiImmediate()
         }
     }
 
-    private fun currentStructuredProxyFromUi(): StructuredUpstreamProxy {
+    private fun currentStructuredProxyFromUi(sb: LayoutTabSettingsBinding): StructuredUpstreamProxy {
         val protocol = UpstreamProxyProtocol.entries[
-            binding.spinnerUpstreamProtocol.selectedItemPosition.coerceIn(0, UpstreamProxyProtocol.entries.lastIndex)
+            sb.spinnerUpstreamProtocol.selectedItemPosition.coerceIn(0, UpstreamProxyProtocol.entries.lastIndex)
         ]
-        val host = binding.etUpstreamHost.text.toString().trim()
-        val port = binding.etUpstreamPort.text.toString().trim().toIntOrNull() ?: 0
-        val username = binding.etUpstreamUsername.text?.toString().orEmpty()
-        val password = binding.etUpstreamPassword.text?.toString().orEmpty()
+        val host = sb.etUpstreamHost.text.toString().trim()
+        val port = sb.etUpstreamPort.text.toString().trim().toIntOrNull() ?: 0
+        val username = sb.etUpstreamUsername.text?.toString().orEmpty()
+        val password = sb.etUpstreamPassword.text?.toString().orEmpty()
         return StructuredUpstreamProxy(
-            enabled = binding.switchUpstreamProxy.isChecked,
+            enabled = sb.switchUpstreamProxy.isChecked,
             protocol = protocol,
             host = host,
             port = port,
@@ -497,37 +542,37 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun syncUpstreamPreviewAndPreset() {
-        val structured = currentStructuredProxyFromUi()
+    private fun syncUpstreamPreviewAndPreset(sb: LayoutTabSettingsBinding) {
+        val structured = currentStructuredProxyFromUi(sb)
         val url = structured.copy(enabled = true).buildUrl(maskPassword = true)
-        binding.tvUpstreamUrlPreview.text = url.ifEmpty { "Enter a valid host and port (1–65535)" }
+        sb.tvUpstreamUrlPreview.text = url.ifEmpty { "Enter a valid host and port (1–65535)" }
 
         val presetId = when (structured.detectedPreset()) {
             UpstreamProxyPreset.V2RAYNG -> R.id.chipPresetV2rayNg
             UpstreamProxyPreset.SINGBOX_CLASH -> R.id.chipPresetSingbox
             UpstreamProxyPreset.CUSTOM -> R.id.chipPresetCustom
         }
-        if (binding.chipGroupUpstreamPreset.checkedChipId != presetId) {
+        if (sb.chipGroupUpstreamPreset.checkedChipId != presetId) {
             val prev = isBindingUi
             isBindingUi = true
             try {
-                binding.chipGroupUpstreamPreset.check(presetId)
+                sb.chipGroupUpstreamPreset.check(presetId)
             } finally {
                 isBindingUi = prev
             }
         }
     }
 
-    private fun runUpstreamProxyTest() {
-        val structured = currentStructuredProxyFromUi()
-        binding.btnTestProxy.isEnabled = false
-        binding.tvProxyTestResult.visibility = View.VISIBLE
-        binding.tvProxyTestResult.text = "Testing…"
-        binding.tvProxyTestResult.backgroundTintList =
+    private fun runUpstreamProxyTest(sb: LayoutTabSettingsBinding) {
+        val structured = currentStructuredProxyFromUi(sb)
+        sb.btnTestProxy.isEnabled = false
+        sb.tvProxyTestResult.visibility = View.VISIBLE
+        sb.tvProxyTestResult.text = "Testing…"
+        sb.tvProxyTestResult.backgroundTintList =
             ColorStateList.valueOf(ContextCompat.getColor(this, R.color.surface_elevated))
-        binding.tvProxyTestResult.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+        sb.tvProxyTestResult.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
 
-        uiScope.launch {
+        lifecycleScope.launch {
             val result = UpstreamProxyTester.test(
                 protocol = structured.protocol,
                 host = structured.host,
@@ -535,84 +580,85 @@ class MainActivity : AppCompatActivity() {
                 username = structured.username,
                 password = structured.password
             )
-            binding.btnTestProxy.isEnabled = true
+            sb.btnTestProxy.isEnabled = true
             when (result) {
                 is ProxyTestResult.Success -> {
-                    binding.tvProxyTestResult.text = result.formatSummary()
-                    binding.tvProxyTestResult.backgroundTintList =
+                    sb.tvProxyTestResult.text = result.formatSummary()
+                    sb.tvProxyTestResult.backgroundTintList =
                         ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.accent_primary_container))
-                    binding.tvProxyTestResult.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.log_success))
+                    sb.tvProxyTestResult.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.log_success))
                 }
                 is ProxyTestResult.Failure -> {
-                    binding.tvProxyTestResult.text = result.error
-                    binding.tvProxyTestResult.backgroundTintList =
+                    sb.tvProxyTestResult.text = result.error
+                    sb.tvProxyTestResult.backgroundTintList =
                         ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.error_container))
-                    binding.tvProxyTestResult.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.error_text))
+                    sb.tvProxyTestResult.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.error_text))
                 }
             }
         }
     }
 
-    private fun buildConfigFromUi(base: VpnConfig): VpnConfig {
-        val keepalive = binding.etWgKeepalive.text.toString().trim().toIntOrNull()?.coerceIn(0, 300) ?: 0
-        val theme = AppThemeMode.entries[binding.spinnerTheme.selectedItemPosition.coerceIn(0, AppThemeMode.entries.lastIndex)]
-        val interval = statsIntervalsMs[binding.spinnerStatsInterval.selectedItemPosition.coerceIn(0, statsIntervalsMs.lastIndex)]
+    private fun buildConfigFromUi(sb: LayoutTabSettingsBinding, base: VpnConfig): VpnConfig {
+        val keepalive = sb.etWgKeepalive.text.toString().trim().toIntOrNull()?.coerceIn(0, 300) ?: 0
+        val theme = AppThemeMode.entries[sb.spinnerTheme.selectedItemPosition.coerceIn(0, AppThemeMode.entries.lastIndex)]
+        val interval = statsIntervalsMs[sb.spinnerStatsInterval.selectedItemPosition.coerceIn(0, statsIntervalsMs.lastIndex)]
         val selectedRegionCode = VpnConfig.PSIPHON_REGIONS.getOrNull(
-            binding.spinnerPsiphonRegion.selectedItemPosition
+            sb.spinnerPsiphonRegion.selectedItemPosition
         )?.first.orEmpty()
 
         return base.copy(
-            profileLevel = ProfileLevel.entries[binding.spinnerProfile.selectedItemPosition],
-            perfProfile = PerfProfile.entries[binding.spinnerPerfProfile.selectedItemPosition],
-            hevMode = HevMode.entries[binding.spinnerHevMode.selectedItemPosition],
-            protocol = AetherProtocol.entries[binding.spinnerProtocol.selectedItemPosition],
-            autoFallbackToH2 = binding.switchAutoH2Fallback.isChecked,
-            quickReconnect = binding.switchQuickReconnect.isChecked,
-            manualPeer = binding.etManualPeer.text.toString().trim(),
-            psiphonMode = PsiphonMode.entries[binding.spinnerPsiphonMode.selectedItemPosition],
+            profileLevel = ProfileLevel.entries[sb.spinnerProfile.selectedItemPosition],
+            perfProfile = PerfProfile.entries[sb.spinnerPerfProfile.selectedItemPosition],
+            hevMode = HevMode.entries[sb.spinnerHevMode.selectedItemPosition],
+            protocol = AetherProtocol.entries[sb.spinnerProtocol.selectedItemPosition],
+            autoFallbackToH2 = sb.switchAutoH2Fallback.isChecked,
+            quickReconnect = sb.switchQuickReconnect.isChecked,
+            manualPeer = sb.etManualPeer.text.toString().trim(),
+            psiphonMode = PsiphonMode.entries[sb.spinnerPsiphonMode.selectedItemPosition],
             psiphonRegion = selectedRegionCode,
             psiphonProtocol = PsiphonProtocol.entries[
-                binding.spinnerPsiphonProtocol.selectedItemPosition.coerceIn(0, PsiphonProtocol.entries.lastIndex)
+                sb.spinnerPsiphonProtocol.selectedItemPosition.coerceIn(0, PsiphonProtocol.entries.lastIndex)
             ],
-            bypassIran = binding.switchBypassIran.isChecked,
-            splitTunnelMode = SplitTunnelMode.entries[binding.spinnerSplitMode.selectedItemPosition],
-            exitLocation = binding.etExitLocation.text.toString().trim(),
-            ipFamily = IpFamily.entries[binding.spinnerIpFamily.selectedItemPosition],
-            customDns = binding.etCustomDns.text.toString().trim(),
-            routeDirectRules = binding.etRouteDirect.text.toString().trim(),
-            routeBlockRules = binding.etRouteBlock.text.toString().trim(),
-            upstreamProxy = currentStructuredProxyFromUi().buildUrl(),
-            scanMode = ScanMode.entries[binding.spinnerScanMode.selectedItemPosition],
-            noizeProfile = NoizeProfile.entries[binding.spinnerNoize.selectedItemPosition],
-            tlsFragmentation = binding.switchTlsFragment.isChecked,
-            sbTlsFragment = binding.switchSbTlsFragment.isChecked,
-            masqueSni = binding.etMasqueSni.text.toString().trim(),
-            echEnabled = binding.switchEch.isChecked,
-            tlsVerify = binding.switchTlsVerify.isChecked,
-            singBoxEnabled = binding.switchSingBoxEnabled.isChecked,
+            bypassIran = sb.switchBypassIran.isChecked,
+            splitTunnelMode = SplitTunnelMode.entries[sb.spinnerSplitMode.selectedItemPosition],
+            exitLocation = sb.etExitLocation.text.toString().trim(),
+            ipFamily = IpFamily.entries[sb.spinnerIpFamily.selectedItemPosition],
+            customDns = sb.etCustomDns.text.toString().trim(),
+            routeDirectRules = sb.etRouteDirect.text.toString().trim(),
+            routeBlockRules = sb.etRouteBlock.text.toString().trim(),
+            upstreamProxy = currentStructuredProxyFromUi(sb).buildUrl(),
+            scanMode = ScanMode.entries[sb.spinnerScanMode.selectedItemPosition],
+            noizeProfile = NoizeProfile.entries[sb.spinnerNoize.selectedItemPosition],
+            tlsFragmentation = sb.switchTlsFragment.isChecked,
+            sbTlsFragment = sb.switchSbTlsFragment.isChecked,
+            masqueSni = sb.etMasqueSni.text.toString().trim(),
+            echEnabled = sb.switchEch.isChecked,
+            tlsVerify = sb.switchTlsVerify.isChecked,
+            singBoxEnabled = sb.switchSingBoxEnabled.isChecked,
             chainMode = ChainMode.entries[
-                binding.spinnerChainMode.selectedItemPosition.coerceIn(0, ChainMode.entries.lastIndex)
+                sb.spinnerChainMode.selectedItemPosition.coerceIn(0, ChainMode.entries.lastIndex)
             ],
-            singBoxOnly = if (binding.switchSingBoxEnabled.isChecked) {
+            singBoxOnly = if (sb.switchSingBoxEnabled.isChecked) {
                 ChainMode.entries[
-                    binding.spinnerChainMode.selectedItemPosition.coerceIn(0, ChainMode.entries.lastIndex)
+                    sb.spinnerChainMode.selectedItemPosition.coerceIn(0, ChainMode.entries.lastIndex)
                 ] == ChainMode.SINGBOX_ONLY
             } else {
                 false
             },
             wgKeepaliveSecs = keepalive,
-            zeroTrustTeam = binding.etZeroTrustTeam.text.toString().trim(),
+            zeroTrustTeam = sb.etZeroTrustTeam.text.toString().trim(),
             themeMode = theme,
             statsRefreshIntervalMs = interval
         )
     }
 
     private fun saveFromUiImmediate() {
-        uiScope.launch {
+        val sb = settingsBinding ?: return
+        lifecycleScope.launch {
             val base = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@MainActivity) }
-            val updated = buildConfigFromUi(base)
+            val updated = buildConfigFromUi(sb, base)
             if (updated == base) {
-                binding.tvAutoSaveStatus.text = "Auto-save on"
+                sb.tvAutoSaveStatus.text = "Auto-save on"
                 return@launch
             }
             val themeChanged = updated.themeMode != base.themeMode
@@ -629,7 +675,7 @@ class MainActivity : AppCompatActivity() {
         withContext(Dispatchers.IO) {
             VpnConfig.save(this@MainActivity, updated)
         }
-        binding.tvAutoSaveStatus.text = "Saved"
+        settingsBinding?.tvAutoSaveStatus?.text = "Saved"
         notifyReconnectIfVpnActive()
     }
 
@@ -654,80 +700,81 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadConfigIntoUi(cfg: VpnConfig) {
+        updateHomeBadges(cfg)
+        val sb = settingsBinding ?: return
         isBindingUi = true
         try {
-            updateHomeBadges(cfg)
-            binding.switchSingBoxEnabled.isChecked = cfg.singBoxEnabled
-            binding.switchSbTlsFragment.isChecked = cfg.sbTlsFragment
-            binding.spinnerChainMode.setSelection(cfg.chainMode.ordinal, false)
+            sb.switchSingBoxEnabled.isChecked = cfg.singBoxEnabled
+            sb.switchSbTlsFragment.isChecked = cfg.sbTlsFragment
+            sb.spinnerChainMode.setSelection(cfg.chainMode.ordinal, false)
             refreshSingBoxSummary(cfg)
-            binding.tvEngineLabSummary.text =
+            sb.tvEngineLabSummary.text =
                 "${cfg.detectEngineLabPreset().label} • ${cfg.aetherMaxClients} clients • ${cfg.tunMtu} MTU"
 
-            binding.spinnerProfile.setSelection(cfg.profileLevel.ordinal, false)
-            binding.spinnerPerfProfile.setSelection(cfg.perfProfile.ordinal, false)
-            binding.spinnerHevMode.setSelection(cfg.hevMode.ordinal, false)
-            binding.spinnerProtocol.setSelection(cfg.protocol.ordinal, false)
-            binding.switchAutoH2Fallback.isChecked = cfg.autoFallbackToH2
-            binding.switchQuickReconnect.isChecked = cfg.quickReconnect
-            binding.etManualPeer.setText(cfg.manualPeer)
+            sb.spinnerProfile.setSelection(cfg.profileLevel.ordinal, false)
+            sb.spinnerPerfProfile.setSelection(cfg.perfProfile.ordinal, false)
+            sb.spinnerHevMode.setSelection(cfg.hevMode.ordinal, false)
+            sb.spinnerProtocol.setSelection(cfg.protocol.ordinal, false)
+            sb.switchAutoH2Fallback.isChecked = cfg.autoFallbackToH2
+            sb.switchQuickReconnect.isChecked = cfg.quickReconnect
+            sb.etManualPeer.setText(cfg.manualPeer)
 
-            binding.spinnerPsiphonMode.setSelection(cfg.psiphonMode.ordinal, false)
+            sb.spinnerPsiphonMode.setSelection(cfg.psiphonMode.ordinal, false)
             val regionIdx = VpnConfig.PSIPHON_REGIONS.indexOfFirst {
                 it.first.equals(cfg.psiphonRegion, ignoreCase = true)
             }.coerceAtLeast(0)
-            binding.spinnerPsiphonRegion.setSelection(regionIdx, false)
-            binding.spinnerPsiphonProtocol.setSelection(cfg.psiphonProtocol.ordinal, false)
+            sb.spinnerPsiphonRegion.setSelection(regionIdx, false)
+            sb.spinnerPsiphonProtocol.setSelection(cfg.psiphonProtocol.ordinal, false)
 
-            binding.switchBypassIran.isChecked = cfg.bypassIran
-            binding.spinnerSplitMode.setSelection(cfg.splitTunnelMode.ordinal, false)
-            updateSplitButtonLabel(cfg)
-            binding.etExitLocation.setText(cfg.exitLocation)
-            binding.spinnerIpFamily.setSelection(cfg.ipFamily.ordinal, false)
-            binding.etCustomDns.setText(cfg.customDns)
-            binding.etRouteDirect.setText(cfg.routeDirectRules)
-            binding.etRouteBlock.setText(cfg.routeBlockRules)
+            sb.switchBypassIran.isChecked = cfg.bypassIran
+            sb.spinnerSplitMode.setSelection(cfg.splitTunnelMode.ordinal, false)
+            updateSplitButtonLabel(sb, cfg)
+            sb.etExitLocation.setText(cfg.exitLocation)
+            sb.spinnerIpFamily.setSelection(cfg.ipFamily.ordinal, false)
+            sb.etCustomDns.setText(cfg.customDns)
+            sb.etRouteDirect.setText(cfg.routeDirectRules)
+            sb.etRouteBlock.setText(cfg.routeBlockRules)
 
             val parsedProxy = StructuredUpstreamProxy.parse(cfg.upstreamProxy)
-            binding.switchUpstreamProxy.isChecked = parsedProxy.enabled
-            binding.layoutUpstreamProxyFields.visibility = if (parsedProxy.enabled) View.VISIBLE else View.GONE
-            binding.spinnerUpstreamProtocol.setSelection(parsedProxy.protocol.ordinal, false)
-            binding.etUpstreamHost.setText(parsedProxy.host)
-            binding.etUpstreamPort.setText(parsedProxy.port.toString())
-            binding.etUpstreamUsername.setText(parsedProxy.username)
-            binding.etUpstreamPassword.setText(parsedProxy.password)
-            updateProxyBypassButtonLabel(cfg)
-            syncUpstreamPreviewAndPreset()
+            sb.switchUpstreamProxy.isChecked = parsedProxy.enabled
+            sb.layoutUpstreamProxyFields.visibility = if (parsedProxy.enabled) View.VISIBLE else View.GONE
+            sb.spinnerUpstreamProtocol.setSelection(parsedProxy.protocol.ordinal, false)
+            sb.etUpstreamHost.setText(parsedProxy.host)
+            sb.etUpstreamPort.setText(parsedProxy.port.toString())
+            sb.etUpstreamUsername.setText(parsedProxy.username)
+            sb.etUpstreamPassword.setText(parsedProxy.password)
+            updateProxyBypassButtonLabel(sb, cfg)
+            syncUpstreamPreviewAndPreset(sb)
 
-            binding.spinnerScanMode.setSelection(cfg.scanMode.ordinal, false)
-            binding.spinnerNoize.setSelection(cfg.noizeProfile.ordinal, false)
-            binding.switchTlsFragment.isChecked = cfg.tlsFragmentation
-            binding.etMasqueSni.setText(cfg.masqueSni)
-            binding.switchEch.isChecked = cfg.echEnabled
-            binding.switchTlsVerify.isChecked = cfg.tlsVerify
-            binding.etWgKeepalive.setText(if (cfg.wgKeepaliveSecs > 0) cfg.wgKeepaliveSecs.toString() else "")
+            sb.spinnerScanMode.setSelection(cfg.scanMode.ordinal, false)
+            sb.spinnerNoize.setSelection(cfg.noizeProfile.ordinal, false)
+            sb.switchTlsFragment.isChecked = cfg.tlsFragmentation
+            sb.etMasqueSni.setText(cfg.masqueSni)
+            sb.switchEch.isChecked = cfg.echEnabled
+            sb.switchTlsVerify.isChecked = cfg.tlsVerify
+            sb.etWgKeepalive.setText(if (cfg.wgKeepaliveSecs > 0) cfg.wgKeepaliveSecs.toString() else "")
 
-            binding.etZeroTrustTeam.setText(cfg.zeroTrustTeam)
-            binding.spinnerTheme.setSelection(cfg.themeMode.ordinal, false)
+            sb.etZeroTrustTeam.setText(cfg.zeroTrustTeam)
+            sb.spinnerTheme.setSelection(cfg.themeMode.ordinal, false)
             val intervalIdx = statsIntervalsMs.indexOf(cfg.statsRefreshIntervalMs).takeIf { it >= 0 } ?: 0
-            binding.spinnerStatsInterval.setSelection(intervalIdx, false)
+            sb.spinnerStatsInterval.setSelection(intervalIdx, false)
         } finally {
             isBindingUi = false
         }
     }
 
-    private fun updateSplitButtonLabel(cfg: VpnConfig) {
+    private fun updateSplitButtonLabel(sb: LayoutTabSettingsBinding, cfg: VpnConfig) {
         val count = cfg.selectedPackages.size
-        binding.btnSplitTunnel.text = if (count > 0) {
+        sb.btnSplitTunnel.text = if (count > 0) {
             "Select Apps ($count selected)"
         } else {
             getString(R.string.action_pick_apps)
         }
     }
 
-    private fun updateProxyBypassButtonLabel(cfg: VpnConfig) {
+    private fun updateProxyBypassButtonLabel(sb: LayoutTabSettingsBinding, cfg: VpnConfig) {
         val count = cfg.proxyBypassApps.size
-        binding.btnProxyBypassApps.text = if (count > 0) {
+        sb.btnProxyBypassApps.text = if (count > 0) {
             "Bypass Proxy App (Direct) • $count selected"
         } else {
             getString(R.string.action_bypass_proxy_app)
@@ -738,8 +785,9 @@ class MainActivity : AppCompatActivity() {
         cfg: VpnConfig,
         activeProfile: SingBoxProfile? = cachedActiveSingBoxProfile
     ) {
-        binding.layoutSingBoxChain.visibility = if (cfg.singBoxEnabled) View.VISIBLE else View.GONE
-        binding.tvChainModeDetail.text = cfg.chainMode.description
+        val sb = settingsBinding ?: return
+        sb.layoutSingBoxChain.visibility = if (cfg.singBoxEnabled) View.VISIBLE else View.GONE
+        sb.tvChainModeDetail.text = cfg.chainMode.description
         updateSpeedCompareButtonVisibility(cfg)
         val summary = when {
             !cfg.singBoxEnabled -> "OFF • Zero overhead (tap to manage profiles)"
@@ -748,7 +796,7 @@ class MainActivity : AppCompatActivity() {
             else ->
                 "ON • ${cfg.chainMode.label} • No profile selected"
         }
-        binding.tvSingBoxSummary.text = summary
+        sb.tvSingBoxSummary.text = summary
     }
 
     private fun updateHomeBadges(
@@ -774,51 +822,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateSpeedCompareButtonVisibility(cfg: VpnConfig? = cachedConfig) {
+        val sb = settingsBinding ?: return
         val show = vpnUiStateMachine.current == VpnUiState.CONNECTED && cfg?.isSingBoxOnlyActive == true
-        binding.btnSingBoxSpeedCompare.visibility = if (show) View.VISIBLE else View.GONE
+        sb.btnSingBoxSpeedCompare.visibility = if (show) View.VISIBLE else View.GONE
     }
 
-    private fun bindActions() {
-        binding.btnSingBoxSpeedCompare.setOnClickListener {
-            val cfg = cachedConfig
-            if (vpnUiStateMachine.current != VpnUiState.CONNECTED || cfg?.isSingBoxOnlyActive != true) {
-                toast("Connect in Sing-box Only mode first")
-                return@setOnClickListener
-            }
-            binding.btnSingBoxSpeedCompare.isEnabled = false
-            binding.btnSingBoxSpeedCompare.text = "Running Speed Check..."
-            speedCompareJob?.cancel()
-            speedCompareJob = uiScope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    SingBoxEngineManager.runSocksVsTunSpeedCompare(socksPort = cfg.effectiveSocksPort)
-                }
-                val line = SingBoxEngineManager.formatSpeedCompareLog(result)
-                DiagnosticsLog.record("SingBox", line)
-                binding.btnSingBoxSpeedCompare.isEnabled = true
-                binding.btnSingBoxSpeedCompare.text = "Speed Check (SOCKS5 vs TUN)"
-                toast(line)
-            }
-        }
-
-        binding.cardEngineLab.setOnClickListener {
-            startActivity(Intent(this, EngineLabActivity::class.java))
-        }
-
-        binding.cardSingBox.setOnClickListener {
-            startActivity(Intent(this, SingBoxProfilesActivity::class.java))
-        }
-
-        binding.switchSingBoxEnabled.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                binding.layoutSingBoxChain.visibility = if (isChecked) View.VISIBLE else View.GONE
-                saveFromUiImmediate()
-                cachedConfig?.let {
-                    refreshSingBoxSummary(it.copy(singBoxEnabled = isChecked))
-                    updateHomeBadges(it.copy(singBoxEnabled = isChecked))
-                }
-            }
-        }
-
+    private fun setupHomeHeaderAndActions() {
+        binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
         binding.btnToggleVpn.setOnClickListener {
             when (vpnUiStateMachine.onPrimaryButtonTap()) {
                 VpnUiAction.START_CONNECT -> {
@@ -837,14 +847,126 @@ class MainActivity : AppCompatActivity() {
                 VpnUiAction.IGNORED -> Unit
             }
         }
+    }
 
-        binding.headerDiagnostics.setOnClickListener {
-            diagnosticsExpanded = !diagnosticsExpanded
-            binding.layoutDiagnosticsBody.visibility = if (diagnosticsExpanded) View.VISIBLE else View.GONE
-            binding.tvDiagExpandToggle.text = if (diagnosticsExpanded) "Controls ▴" else "Controls ▾"
+    private fun setupSettingsActions(sb: LayoutTabSettingsBinding) {
+        sb.btnSingBoxSpeedCompare.setOnClickListener {
+            val cfg = cachedConfig
+            if (vpnUiStateMachine.current != VpnUiState.CONNECTED || cfg?.isSingBoxOnlyActive != true) {
+                toast("Connect in Sing-box Only mode first")
+                return@setOnClickListener
+            }
+            sb.btnSingBoxSpeedCompare.isEnabled = false
+            sb.btnSingBoxSpeedCompare.text = "Running Speed Check..."
+            speedCompareJob?.cancel()
+            speedCompareJob = lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    SingBoxEngineManager.runSocksVsTunSpeedCompare(socksPort = cfg.effectiveSocksPort)
+                }
+                val line = SingBoxEngineManager.formatSpeedCompareLog(result)
+                DiagnosticsLog.record("SingBox", line)
+                sb.btnSingBoxSpeedCompare.isEnabled = true
+                sb.btnSingBoxSpeedCompare.text = "Speed Check (SOCKS5 vs TUN)"
+                toast(line)
+            }
         }
 
-        binding.btnToggleCore.setOnClickListener {
+        sb.cardEngineLab.setOnClickListener {
+            startActivity(Intent(this, EngineLabActivity::class.java))
+        }
+
+        sb.cardSingBox.setOnClickListener {
+            startActivity(Intent(this, SingBoxProfilesActivity::class.java))
+        }
+
+        sb.switchSingBoxEnabled.setOnCheckedChangeListener { _, isChecked ->
+            if (!isBindingUi) {
+                sb.layoutSingBoxChain.visibility = if (isChecked) View.VISIBLE else View.GONE
+                saveFromUiImmediate()
+                cachedConfig?.let {
+                    refreshSingBoxSummary(it.copy(singBoxEnabled = isChecked))
+                    updateHomeBadges(it.copy(singBoxEnabled = isChecked))
+                }
+            }
+        }
+
+        sb.btnSplitTunnel.setOnClickListener {
+            lifecycleScope.launch {
+                val current = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@MainActivity) }
+                AppPickerDialog.show(
+                    context = this@MainActivity,
+                    scope = lifecycleScope,
+                    initialSelection = current.selectedPackages
+                ) { newSelection ->
+                    lifecycleScope.launch {
+                        val latest = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@MainActivity) }
+                        val updated = latest.copy(selectedPackages = newSelection)
+                        persistConfigAsync(updated)
+                        updateSplitButtonLabel(sb, updated)
+                    }
+                }
+            }
+        }
+
+        sb.btnProxyBypassApps.setOnClickListener {
+            lifecycleScope.launch {
+                val current = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@MainActivity) }
+                AppPickerDialog.show(
+                    context = this@MainActivity,
+                    scope = lifecycleScope,
+                    initialSelection = current.proxyBypassApps,
+                    title = getString(R.string.action_bypass_proxy_app)
+                ) { newSelection ->
+                    lifecycleScope.launch {
+                        val latest = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@MainActivity) }
+                        val updated = latest.copy(proxyBypassApps = newSelection)
+                        persistConfigAsync(updated)
+                        updateProxyBypassButtonLabel(sb, updated)
+                    }
+                }
+            }
+        }
+
+        sb.btnExportConfig.setOnClickListener {
+            lifecycleScope.launch {
+                val cfg = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@MainActivity) }
+                val json = cfg.toSafeBackupJson()
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("AetherConfigBackup", json))
+                toast("Backup JSON copied to clipboard (secrets excluded)")
+            }
+        }
+
+        sb.btnImportConfig.setOnClickListener {
+            val input = EditText(this).apply { hint = "Paste backup JSON here" }
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Restore Configuration")
+                .setView(input)
+                .setPositiveButton("Restore") { _, _ ->
+                    VpnConfig.fromBackupJson(input.text.toString()).onSuccess { restored ->
+                        lifecycleScope.launch {
+                            persistConfigAsync(restored)
+                            AetherApplication.applyTheme(restored.themeMode)
+                            loadConfigIntoUi(restored)
+                            toast("Configuration restored")
+                        }
+                    }.onFailure { e ->
+                        toast("Invalid JSON: ${e.message}")
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    private fun setupLogsActions(lb: LayoutTabLogsBinding) {
+        lb.headerDiagnostics.setOnClickListener {
+            diagnosticsExpanded = !diagnosticsExpanded
+            lb.layoutDiagnosticsBody.visibility = if (diagnosticsExpanded) View.VISIBLE else View.GONE
+            lb.tvDiagExpandToggle.text = if (diagnosticsExpanded) "Controls ▴" else "Controls ▾"
+        }
+
+        lb.btnToggleCore.setOnClickListener {
             val snap = VpnStateStore.state.value
             if (snap.coreActive) {
                 AetherVpnService.stopCoreOnly(this)
@@ -853,7 +975,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnToggleTun.setOnClickListener {
+        lb.btnToggleTun.setOnClickListener {
             val snap = VpnStateStore.state.value
             if (snap.tunActive) {
                 AetherVpnService.stopTunOnly(this)
@@ -867,50 +989,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnSplitTunnel.setOnClickListener {
-            uiScope.launch {
-                val current = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@MainActivity) }
-                AppPickerDialog.show(
-                    context = this@MainActivity,
-                    scope = uiScope,
-                    initialSelection = current.selectedPackages
-                ) { newSelection ->
-                    uiScope.launch {
-                        val latest = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@MainActivity) }
-                        val updated = latest.copy(selectedPackages = newSelection)
-                        persistConfigAsync(updated)
-                        updateSplitButtonLabel(updated)
-                    }
-                }
-            }
-        }
-
-        binding.btnProxyBypassApps.setOnClickListener {
-            uiScope.launch {
-                val current = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@MainActivity) }
-                AppPickerDialog.show(
-                    context = this@MainActivity,
-                    scope = uiScope,
-                    initialSelection = current.proxyBypassApps,
-                    title = getString(R.string.action_bypass_proxy_app)
-                ) { newSelection ->
-                    uiScope.launch {
-                        val latest = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@MainActivity) }
-                        val updated = latest.copy(proxyBypassApps = newSelection)
-                        persistConfigAsync(updated)
-                        updateProxyBypassButtonLabel(updated)
-                    }
-                }
-            }
-        }
-
-        binding.btnRunProbe.setOnClickListener {
+        lb.btnRunProbe.setOnClickListener {
             val cfg = cachedConfig
             val egressPort = cfg?.effectiveSocksPort ?: VpnConfig.DEFAULT_SOCKS_PORT
             val psiphonMode = cfg?.psiphonMode ?: PsiphonMode.OFF
             val activeChain = if (cfg?.singBoxEnabled == true) cfg.chainMode else null
-            binding.tvDiagnosticsSummary.text = "Running on-demand tunnel probe..."
-            uiScope.launch {
+            lb.tvDiagnosticsSummary.text = "Running on-demand tunnel probe..."
+            lifecycleScope.launch {
                 val res = withContext(Dispatchers.IO) {
                     TunnelValidator.verifyThroughSocks(
                         egressPort,
@@ -927,62 +1012,31 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnCopyLogs.setOnClickListener {
+        lb.btnCopyLogs.setOnClickListener {
             val logs = DiagnosticsLog.snapshot()
             val cm = getSystemService(ClipboardManager::class.java)
             cm?.setPrimaryClip(ClipData.newPlainText("AetherLogs", logs))
             toast("Diagnostic logs copied to clipboard")
         }
 
-        binding.btnClearLogs.setOnClickListener {
+        lb.btnClearLogs.setOnClickListener {
             DiagnosticsLog.clear()
             userAutoScrollEnabled = true
             refreshIdentityAndDiagnostics()
         }
 
-        binding.btnResetIdentity.setOnClickListener {
+        lb.btnResetIdentity.setOnClickListener {
             MaterialAlertDialogBuilder(this)
                 .setTitle("Reset WARP Identity?")
                 .setMessage("Deletes local device identity and cached gateways. A fresh identity will be provisioned on next connect.")
                 .setPositiveButton("Reset") { _, _ ->
-                    uiScope.launch {
+                    lifecycleScope.launch {
                         withContext(Dispatchers.IO) {
                             IdentityRepository.resetIdentity(filesDir)
                         }
                         DiagnosticsLog.record("System", "Local WARP identity reset by user")
                         refreshIdentityAndDiagnostics()
                         toast("Identity cleared")
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-
-        binding.btnExportConfig.setOnClickListener {
-            uiScope.launch {
-                val cfg = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@MainActivity) }
-                val json = cfg.toSafeBackupJson()
-                val cm = getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("AetherConfigBackup", json))
-                toast("Backup JSON copied to clipboard (secrets excluded)")
-            }
-        }
-
-        binding.btnImportConfig.setOnClickListener {
-            val input = EditText(this).apply { hint = "Paste backup JSON here" }
-            MaterialAlertDialogBuilder(this)
-                .setTitle("Restore Configuration")
-                .setView(input)
-                .setPositiveButton("Restore") { _, _ ->
-                    VpnConfig.fromBackupJson(input.text.toString()).onSuccess { restored ->
-                        uiScope.launch {
-                            persistConfigAsync(restored)
-                            AetherApplication.applyTheme(restored.themeMode)
-                            loadConfigIntoUi(restored)
-                            toast("Configuration restored")
-                        }
-                    }.onFailure { e ->
-                        toast("Invalid JSON: ${e.message}")
                     }
                 }
                 .setNegativeButton("Cancel", null)
@@ -1068,20 +1122,24 @@ class MainActivity : AppCompatActivity() {
             binding.tvDuration.text = getString(R.string.label_duration_idle)
         }
 
-        val egressPort = cachedConfig?.effectiveSocksPort ?: VpnConfig.DEFAULT_SOCKS_PORT
-        binding.tvComponentStatusSummary.text =
-            "Core: ${if (snapshot.coreActive) "Ready (127.0.0.1:$egressPort)" else "Stopped"} • TUN: ${if (snapshot.tunActive) "Active (/dev/tun)" else "Stopped"}"
-        binding.btnToggleCore.text = if (snapshot.coreActive) getString(R.string.action_stop_core) else getString(R.string.action_start_core)
-        binding.btnToggleTun.text = if (snapshot.tunActive) getString(R.string.action_stop_tun) else getString(R.string.action_start_tun)
+        logsBinding?.let { lb -> renderLogsComponentSummary(lb, snapshot) }
         updateSpeedCompareButtonVisibility()
+    }
+
+    private fun renderLogsComponentSummary(lb: LayoutTabLogsBinding, snapshot: TunnelSnapshot) {
+        val egressPort = cachedConfig?.effectiveSocksPort ?: VpnConfig.DEFAULT_SOCKS_PORT
+        lb.tvComponentStatusSummary.text =
+            "Core: ${if (snapshot.coreActive) "Ready (127.0.0.1:$egressPort)" else "Stopped"} • TUN: ${if (snapshot.tunActive) "Active (/dev/tun)" else "Stopped"}"
+        lb.btnToggleCore.text = if (snapshot.coreActive) getString(R.string.action_stop_core) else getString(R.string.action_start_core)
+        lb.btnToggleTun.text = if (snapshot.tunActive) getString(R.string.action_stop_tun) else getString(R.string.action_start_tun)
     }
 
     private fun updateStatsLoop(snapshot: TunnelSnapshot) {
         statsJob?.cancel()
         if ((snapshot.phase != TunnelPhase.VPN_CONNECTED && !snapshot.tunActive) || currentTabId != R.id.nav_home) return
         val intervalMs = cachedConfig?.statsRefreshIntervalMs ?: 5_000L
-        statsJob = uiScope.launch {
-            while (true) {
+        statsJob = lifecycleScope.launch {
+            while (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 val stats = AetherVpnService.readLiveStats()
                 val elapsedSec = if (snapshot.connectedSinceMs > 0L) {
                     ((System.currentTimeMillis() - snapshot.connectedSinceMs) / 1000L).coerceAtLeast(0L)
@@ -1096,13 +1154,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshIdentityAndDiagnostics() {
-        uiScope.launch {
+        val lb = logsBinding ?: return
+        lifecycleScope.launch {
             val (id, cfg) = withContext(Dispatchers.IO) {
                 Pair(IdentityRepository.load(filesDir), cachedConfig ?: VpnConfig.load(this@MainActivity))
             }
             if (!isActive) return@launch
             cachedConfig = cfg
-            binding.tvIdentitySummary.text = buildString {
+            lb.tvIdentitySummary.text = buildString {
                 append("Identity: ").append(if (id.provisioned) "Provisioned" else "Not provisioned").append(" | ")
                 if (id.deviceId.isNotBlank()) append("Device: ").append(id.deviceId.take(12)).append("... | ")
                 if (id.ipv4.isNotBlank()) append("IPv4: ").append(id.ipv4).append(" | ")
@@ -1117,17 +1176,13 @@ class MainActivity : AppCompatActivity() {
                 cfg.customDns.isNotBlank() -> cfg.customDns
                 else -> "1.1.1.1 (TUN)"
             }
-            binding.tvDiagnosticsSummary.text = buildString {
+            lb.tvDiagnosticsSummary.text = buildString {
                 append("Phase: ").append(snap.phase.label).append(" • ")
                 append("DNS: ").append(dnsLabel).append(" • ")
                 append("Heap: ").append(String.format(Locale.US, "%.1fM JVM / %.1fM Native", jvmUsedMb, nativeHeapMb))
             }
 
-            val egressPort = cfg.effectiveSocksPort
-            binding.tvComponentStatusSummary.text =
-                "Core: ${if (snap.coreActive) "Ready (127.0.0.1:$egressPort)" else "Stopped"} • TUN: ${if (snap.tunActive) "Active (/dev/tun)" else "Stopped"}"
-            binding.btnToggleCore.text = if (snap.coreActive) getString(R.string.action_stop_core) else getString(R.string.action_start_core)
-            binding.btnToggleTun.text = if (snap.tunActive) getString(R.string.action_stop_tun) else getString(R.string.action_start_tun)
+            renderLogsComponentSummary(lb, snap)
         }
     }
 
@@ -1182,23 +1237,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setupAboutAndUpdateEntry() {
+    private fun showHomeUpdateBadge(release: ReleaseInfo) {
+        pendingUpdateRelease = release
+        val targetCode = release.deltaManifest?.toVersionCode ?: 0
+        val suffix = if (targetCode > 0) "b$targetCode" else release.versionName
+        val density = resources.displayMetrics.density
+        val padH = (10f * density).toInt()
+        val padV = (3f * density).toInt()
+        binding.layoutVersionPill.setBackgroundResource(R.drawable.bg_version_update_pill)
+        binding.layoutVersionPill.setPadding(padH, padV, padH, padV)
+        binding.viewVersionUpdateDot.visibility = View.VISIBLE
+        binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME} → $suffix"
+        binding.tvAppVersion.setTextColor(ContextCompat.getColor(this, R.color.log_success))
+        binding.layoutVersionPill.setOnClickListener {
+            startActivity(Intent(this, UpdateActivity::class.java))
+        }
+        settingsBinding?.let { applySettingsUpdateBadge(it, release) }
+    }
+
+    private fun applySettingsUpdateBadge(sb: LayoutTabSettingsBinding, release: ReleaseInfo) {
+        sb.tvUpdateAvailableBadge.visibility = View.VISIBLE
+        sb.tvSoftwareUpdateSummary.text = "v${release.versionName} available — tap to update"
+    }
+
+    private fun setupSettingsAboutAndUpdate(sb: LayoutTabSettingsBinding) {
         val versionLabel = "v${BuildConfig.VERSION_NAME}"
-        binding.tvAppVersion.text = versionLabel
-        binding.tvAboutAppVersion.text = "${getString(R.string.app_name)} • $versionLabel"
-        binding.tvAboutChannelBadge.text = getString(
+        sb.tvAboutAppVersion.text = "${getString(R.string.app_name)} • $versionLabel"
+        sb.tvAboutChannelBadge.text = getString(
             if (BuildConfig.DEBUG) R.string.channel_debug_prerelease else R.string.channel_stable
         )
-        binding.tvAboutDeviceInfo.text =
+        sb.tvAboutDeviceInfo.text =
             "Device Model: ${Build.MANUFACTURER} ${Build.MODEL} • " +
                 "Android Version: Android ${Build.VERSION.RELEASE} • " +
                 "SDK Level: API ${Build.VERSION.SDK_INT}"
 
-        binding.cardSoftwareUpdate.setOnClickListener {
+        sb.cardSoftwareUpdate.setOnClickListener {
             startActivity(Intent(this, UpdateActivity::class.java))
         }
 
-        binding.tvAboutGithub.setOnClickListener {
+        sb.tvAboutGithub.setOnClickListener {
             runCatching {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateManager.GITHUB_REPO_URL)))
             }.onFailure {

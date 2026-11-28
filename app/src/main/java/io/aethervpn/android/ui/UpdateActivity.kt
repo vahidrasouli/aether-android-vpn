@@ -13,7 +13,9 @@ import android.view.animation.LinearInterpolator
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import io.aethervpn.android.BuildConfig
 import io.aethervpn.android.R
 import io.aethervpn.android.core.CiBuildState
@@ -51,6 +53,7 @@ class UpdateActivity : AppCompatActivity() {
     private var lastCiEtag: String? = null
     private var lastTriggeredSuccessRunId: Long? = null
     private var sawInProgressBuild = false
+    private lateinit var orbitBorderDrawable: OrbitBorderDrawable
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,6 +78,9 @@ class UpdateActivity : AppCompatActivity() {
             }
         }
 
+        orbitBorderDrawable = OrbitBorderDrawable.forButton(this)
+        binding.btnPrimaryUpdateAction.foreground = orbitBorderDrawable
+
         binding.btnPrimaryUpdateAction.setOnClickListener {
             onPrimaryActionClicked()
         }
@@ -92,8 +98,10 @@ class UpdateActivity : AppCompatActivity() {
         }
 
         lifecycleScope.launch {
-            UpdateInstallStateStore.state.collectLatest { installState ->
-                renderInstallState(installState)
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                UpdateInstallStateStore.state.collectLatest { installState ->
+                    renderInstallState(installState)
+                }
             }
         }
 
@@ -107,10 +115,14 @@ class UpdateActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (isChecking) {
+            orbitBorderDrawable.start()
+        }
         startGitHubActionsStatusPolling()
     }
 
     override fun onStop() {
+        orbitBorderDrawable.stop()
         ciPollJob?.cancel()
         ciPollJob = null
         stopCiAnimations()
@@ -118,6 +130,7 @@ class UpdateActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        orbitBorderDrawable.stop()
         activeUpdateDownloadJob?.cancel()
         ciPollJob?.cancel()
         ciRingAnimator?.cancel()
@@ -166,26 +179,26 @@ class UpdateActivity : AppCompatActivity() {
         pendingInstallApkFile = null
         isChecking = true
 
-        applyPrimaryButtonStyle(enabled = false, label = "Checking…", activeStyle = false)
+        applyPrimaryButtonStyle(enabled = false, label = "Checking…", activeStyle = true)
+        orbitBorderDrawable.start()
         binding.btnCancelUpdate.visibility = View.GONE
         binding.btnDiscardUpdate.visibility = View.GONE
         binding.tvUpdateHeadline.text = getString(R.string.update_headline_checking)
-        binding.tvUpdateStatus.text = "Querying GitHub Releases…"
+        binding.tvUpdateStatus.text = "Checking for updates…"
         binding.tvLatestBuild.visibility = View.GONE
         binding.tvUpdateDeltaPill.visibility = View.GONE
         binding.tvUpdateSizeComparison.visibility = View.GONE
         binding.cardReleaseNotes.visibility = View.GONE
         binding.tvUpdateStageLabel.visibility = View.GONE
-        binding.progressUpdateDownload.visibility = View.VISIBLE
-        binding.progressUpdateDownload.isIndeterminate = true
+        binding.progressUpdateDownload.isIndeterminate = false
+        binding.progressUpdateDownload.visibility = View.GONE
         binding.tvUpdateProgressDetail.visibility = View.GONE
         setHeroIcon(R.drawable.ic_system_update_24, R.color.accent_primary)
 
         lifecycleScope.launch {
             val result = UpdateManager.checkForUpdates(BuildConfig.VERSION_NAME)
             isChecking = false
-            binding.progressUpdateDownload.isIndeterminate = false
-            binding.progressUpdateDownload.visibility = View.GONE
+            orbitBorderDrawable.stop()
 
             when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {

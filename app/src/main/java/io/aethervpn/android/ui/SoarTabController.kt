@@ -19,7 +19,9 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
@@ -52,7 +54,7 @@ import io.aethervpn.android.core.SoarSettings
 import io.aethervpn.android.core.SoarSpeedTester
 import io.aethervpn.android.core.SoarStateStore
 import io.aethervpn.android.core.SoarTransport
-import io.aethervpn.android.databinding.ActivityMainBinding
+import io.aethervpn.android.databinding.LayoutTabSoarBinding
 import io.aethervpn.android.databinding.BottomSheetSoarProfileBinding
 import io.aethervpn.android.databinding.BottomSheetSoarResolverPackBinding
 import io.aethervpn.android.databinding.DialogSoarResolverPackBinding
@@ -72,9 +74,10 @@ import java.util.Locale
 
 class SoarTabController(
     private val activity: AppCompatActivity,
-    private val binding: ActivityMainBinding,
     private val onRequestVpnPermission: (Intent) -> Unit
 ) {
+    private lateinit var binding: LayoutTabSoarBinding
+    private var isViewBound = false
     private var storeState = SoarProfileStoreState()
     private var packState = SoarResolverPackStoreState()
     private var isBindingModeToggle = false
@@ -97,22 +100,8 @@ class SoarTabController(
     private lateinit var packImportFileLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var packExportFileLauncher: ActivityResultLauncher<String>
 
-    fun init() {
-        registerLaunchers()
-
-        binding.rvSoarProfiles.layoutManager = LinearLayoutManager(activity)
-        binding.rvSoarProfiles.adapter = profilesAdapter
-
-        binding.rvSoarPacks.layoutManager = LinearLayoutManager(activity)
-        binding.rvSoarPacks.adapter = packsAdapter
-
-        syncWorkersControls(scannerWorkers, isEditable = true)
-        bindListeners()
-        observeRuntimeState()
-        observeScannerState()
-    }
-
-    private fun registerLaunchers() {
+    /** Must be called in Activity.onCreate() before Lifecycle.State.STARTED. */
+    fun registerLaunchers() {
         scannerFilePickerLauncher = activity.registerForActivityResult(
             ActivityResultContracts.OpenDocument()
         ) { uri ->
@@ -136,7 +125,27 @@ class SoarTabController(
         }
     }
 
+    /** Lazily binds the Soar tab views once the ViewStub has been inflated. */
+    fun bindView(soarBinding: LayoutTabSoarBinding) {
+        if (isViewBound) return
+        binding = soarBinding
+        isViewBound = true
+
+        binding.rvSoarProfiles.layoutManager = LinearLayoutManager(activity)
+        binding.rvSoarProfiles.adapter = profilesAdapter
+
+        binding.rvSoarPacks.layoutManager = LinearLayoutManager(activity)
+        binding.rvSoarPacks.adapter = packsAdapter
+
+        syncWorkersControls(scannerWorkers, isEditable = true)
+        bindListeners()
+        observeRuntimeState()
+        observeScannerState()
+        reloadStore()
+    }
+
     fun reloadStore() {
+        if (!isViewBound) return
         activity.lifecycleScope.launch {
             val (loadedProfiles, loadedPacks) = withContext(Dispatchers.IO) {
                 SoarProfileStore.load(activity.filesDir) to SoarResolverPackStore.load(activity.filesDir)
@@ -853,16 +862,20 @@ class SoarTabController(
 
     private fun observeRuntimeState() {
         activity.lifecycleScope.launch {
-            SoarStateStore.state.collectLatest { state ->
-                renderRuntimeState(state)
+            activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                SoarStateStore.state.collectLatest { state ->
+                    if (isViewBound) renderRuntimeState(state)
+                }
             }
         }
     }
 
     private fun observeScannerState() {
         activity.lifecycleScope.launch {
-            scanner.state.collectLatest { state ->
-                renderScannerState(state)
+            activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                scanner.state.collectLatest { state ->
+                    if (isViewBound) renderScannerState(state)
+                }
             }
         }
     }

@@ -1358,4 +1358,90 @@ class UpdateManagerTest {
             runCatching { server.close() }
         }
     }
+
+    @Test
+    fun silentCdnCheckThrottleSkipsWithin4hAndRunsAfterExpiryWithoutGitHubApi() = kotlinx.coroutines.runBlocking<Unit> {
+        val fourHoursMs = UpdateManager.SILENT_CHECK_INTERVAL_MS
+        assertEquals(4L * 60L * 60L * 1000L, fourHoursMs)
+
+        // Pure throttle predicate checks
+        assertTrue(UpdateManager.shouldRunSilentCdnCheck(lastCheckMs = 0L, nowMs = 1_000_000L))
+        assertFalse(UpdateManager.shouldRunSilentCdnCheck(lastCheckMs = 1_000_000L, nowMs = 1_000_000L + fourHoursMs - 1L))
+        assertTrue(UpdateManager.shouldRunSilentCdnCheck(lastCheckMs = 1_000_000L, nowMs = 1_000_000L + fourHoursMs))
+
+        val requestPaths = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val targetSha = "b".repeat(64)
+        val server = java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1"))
+        val acceptThread = Thread {
+            while (!server.isClosed) {
+                try {
+                    server.accept().use { sock ->
+                        val inp = java.io.BufferedReader(java.io.InputStreamReader(sock.getInputStream()))
+                        val reqLine = inp.readLine().orEmpty()
+                        val path = reqLine.split(" ").getOrNull(1).orEmpty()
+                        var line = inp.readLine()
+                        while (!line.isNullOrEmpty()) {
+                            line = inp.readLine()
+                        }
+                        requestPaths.add(path)
+                        val manifestJson = """
+                            {
+                              "toVersionCode": 107,
+                              "toVersionName": "1.1.0-debug-b107",
+                              "fullAssetName": "aether-android-arm64-v1.1.0-debug-b107.apk",
+                              "fullSize": 18000000,
+                              "targetApkSha256": "$targetSha",
+                              "patches": []
+                            }
+                        """.trimIndent().toByteArray()
+                        val out = sock.getOutputStream()
+                        out.write("HTTP/1.1 200 OK\r\nContent-Length: ${manifestJson.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        out.write(manifestJson)
+                        out.flush()
+                    }
+                } catch (_: Exception) {
+                    break
+                }
+            }
+        }
+        acceptThread.isDaemon = true
+        acceptThread.start()
+
+        try {
+            val cdnUrl = "http://127.0.0.1:${server.localPort}/releases/download/debug-latest/delta-manifest.json"
+            var savedTimestamp = 1_000_000L
+
+            // 1. Within 4-hour window -> skipped, zero HTTP requests made
+            val skipped = UpdateManager.checkSilentCdnUpdateWithPrefs(
+                lastCheckMs = savedTimestamp,
+                saveLastCheckMs = { savedTimestamp = it },
+                currentVersion = "1.1.0-debug-b106",
+                currentVersionCode = 106,
+                directManifestUrl = cdnUrl,
+                nowMs = savedTimestamp + fourHoursMs - 1_000L
+            )
+            assertNull(skipped)
+            assertEquals(0, requestPaths.size)
+
+            // 2. After 4-hour expiry -> hits ONLY delta-manifest.json on CDN (never api.github.com)
+            val afterExpiryNow = savedTimestamp + fourHoursMs + 1_000L
+            val result = UpdateManager.checkSilentCdnUpdateWithPrefs(
+                lastCheckMs = savedTimestamp,
+                saveLastCheckMs = { savedTimestamp = it },
+                currentVersion = "1.1.0-debug-b106",
+                currentVersionCode = 106,
+                directManifestUrl = cdnUrl,
+                nowMs = afterExpiryNow
+            )
+            assertTrue(result is UpdateCheckResult.UpdateAvailable)
+            val available = result as UpdateCheckResult.UpdateAvailable
+            assertEquals(107, available.release.deltaManifest?.toVersionCode)
+            assertEquals(afterExpiryNow, savedTimestamp)
+            assertEquals(1, requestPaths.size)
+            assertTrue(requestPaths[0].startsWith("/releases/download/debug-latest/delta-manifest.json"))
+            assertFalse(requestPaths.any { it.contains("api.github.com") || it.contains("/repos/") })
+        } finally {
+            runCatching { server.close() }
+        }
+    }
 }

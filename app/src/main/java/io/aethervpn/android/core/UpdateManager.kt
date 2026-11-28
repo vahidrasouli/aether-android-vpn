@@ -296,6 +296,9 @@ object UpdateManager {
         "https://github.com/vahidrasouli/aether-android-vpn/releases/download/debug-latest"
     const val GITHUB_DEBUG_MANIFEST_CDN_URL =
         "$GITHUB_DEBUG_CDN_BASE_URL/delta-manifest.json"
+    const val PREFS_UPDATER = "aether_updater"
+    const val KEY_LAST_SILENT_CDN_CHECK_MS = "last_silent_cdn_check_ms"
+    const val SILENT_CHECK_INTERVAL_MS = 4L * 60L * 60L * 1000L // 4 hours
 
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 15_000
@@ -316,6 +319,78 @@ object UpdateManager {
 
     fun apiUrlForChannel(isDebugBuild: Boolean): String =
         if (isDebugBuild) GITHUB_DEBUG_RELEASE_API else GITHUB_LATEST_RELEASE_API
+
+    fun shouldRunSilentCdnCheck(
+        lastCheckMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        intervalMs: Long = SILENT_CHECK_INTERVAL_MS
+    ): Boolean {
+        if (lastCheckMs <= 0L) return true
+        return (nowMs - lastCheckMs) >= intervalMs
+    }
+
+    /**
+     * Lightweight background update check against the direct CDN `delta-manifest.json` URL.
+     * Never calls `api.github.com` and is throttled to at most once every 4 hours.
+     */
+    suspend fun checkSilentCdnUpdate(
+        context: Context,
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        isDebugBuild: Boolean = BuildConfig.DEBUG,
+        currentVersionCode: Int = BuildConfig.VERSION_CODE,
+        directManifestUrl: String = GITHUB_DEBUG_MANIFEST_CDN_URL,
+        nowMs: Long = System.currentTimeMillis(),
+        force: Boolean = false
+    ): UpdateCheckResult? = withContext(Dispatchers.IO) {
+        if (!isDebugBuild) return@withContext null
+        val prefs = context.getSharedPreferences(PREFS_UPDATER, Context.MODE_PRIVATE)
+        checkSilentCdnUpdateWithPrefs(
+            lastCheckMs = prefs.getLong(KEY_LAST_SILENT_CDN_CHECK_MS, 0L),
+            saveLastCheckMs = { ts -> prefs.edit().putLong(KEY_LAST_SILENT_CDN_CHECK_MS, ts).apply() },
+            currentVersion = currentVersion,
+            currentVersionCode = currentVersionCode,
+            directManifestUrl = directManifestUrl,
+            nowMs = nowMs,
+            force = force
+        )
+    }
+
+    internal suspend fun checkSilentCdnUpdateWithPrefs(
+        lastCheckMs: Long,
+        saveLastCheckMs: (Long) -> Unit,
+        currentVersion: String,
+        currentVersionCode: Int = BuildConfig.VERSION_CODE,
+        directManifestUrl: String = GITHUB_DEBUG_MANIFEST_CDN_URL,
+        nowMs: Long = System.currentTimeMillis(),
+        force: Boolean = false
+    ): UpdateCheckResult? = withContext(Dispatchers.IO) {
+        if (!force && !shouldRunSilentCdnCheck(lastCheckMs, nowMs)) {
+            return@withContext null
+        }
+        var cdnConn: HttpURLConnection? = null
+        try {
+            cdnConn = openNoCacheManifestConnection(directManifestUrl, currentVersion)
+            val cdnCode = cdnConn.responseCode
+            saveLastCheckMs(nowMs)
+            if (cdnCode in 200..299) {
+                val manifestJson = cdnConn.inputStream.bufferedReader().use { it.readText() }
+                val cdnBaseUrl = directManifestUrl.substringBefore('?').substringBeforeLast('/')
+                return@withContext parseDebugManifestResponse(
+                    manifestJson = manifestJson,
+                    currentVersion = currentVersion,
+                    currentVersionCode = currentVersionCode,
+                    cdnBaseUrl = cdnBaseUrl
+                )
+            }
+            UpdateCheckResult.Unavailable("Update check returned HTTP $cdnCode.")
+        } catch (e: Exception) {
+            UpdateCheckResult.Unavailable(
+                "Unable to check for updates: ${e.message ?: "network error"}"
+            )
+        } finally {
+            cdnConn?.disconnect()
+        }
+    }
 
     suspend fun checkForUpdates(
         currentVersion: String,
