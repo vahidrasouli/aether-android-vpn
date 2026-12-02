@@ -14,6 +14,7 @@ import io.aethervpn.android.core.SoarRuntimeState
 import io.aethervpn.android.core.TunnelPhase
 import io.aethervpn.android.core.TunnelSnapshot
 import io.aethervpn.android.core.VpnConfig
+import io.aethervpn.android.ui.MiniSparklineView
 import io.aethervpn.android.vpn.TileStateMapper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -208,5 +209,25 @@ class HomeTelemetryTest {
             cfg
         )
         assertEquals(Tile.STATE_UNAVAILABLE, unavailable.state)
+    }
+
+    @Test
+    fun speedFormatter_handlesZeroAndLiveRates() {
+        assertEquals("0 B/s", HomeTelemetry.formatSpeed(0L))
+        assertEquals("0 B/s", HomeTelemetry.formatSpeed(-42L))
+        assertEquals("512 B/s", HomeTelemetry.formatSpeed(512L))
+        assertEquals("320 KB/s", HomeTelemetry.formatSpeed(320L * 1024L))
+        assertEquals("2.45 MB/s", HomeTelemetry.formatSpeed((2.45 * 1024 * 1024).toLong()))
+    }
+
+    @Test
+    fun miniSparkline_normalizesZeroEmptyAndLiveSamples() {
+        assertEquals(emptyList<Float>(), MiniSparklineView.normalizeSamples(emptyList()))
+        assertEquals(listOf(0f, 0f, 0f), MiniSparklineView.normalizeSamples(listOf(0f, -5f, Float.NaN)))
+        val norm = MiniSparklineView.normalizeSamples(listOf(100f, 250f, 500f))
+        assertEquals(3, norm.size)
+        assertEquals(0.2f, norm[0], 0.001f)
+        assertEquals(0.5f, norm[1], 0.001f)
+        assertEquals(1.0f, norm[2], 0.001f)
     }
 }

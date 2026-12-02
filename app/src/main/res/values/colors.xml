@@ -42,5 +42,14 @@
     <color name="log_tag_other">#79C0FF</color>
     <color name="log_error">#F85149</color>
     <color name="log_success">#3FB950</color>
+    <color name="ic_launcher_background">#000000</color>
+    <color name="cosmic_bg">#070B12</color>
+    <color name="glass_card_bg">#121926</color>
+    <color name="glass_card_border">#2800E5C3</color>
+    <color name="glass_pill_bg">#141C2A</color>
+    <color name="glass_pill_border">#22FFFFFF</color>
+    <color name="cyan_glow">#00D4FF</color>
+    <color name="emerald_glow">#00E5A3</color>
+
     <color name="log_text">#E6EDF3</color>
 </resources>

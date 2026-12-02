@@ -160,6 +160,16 @@ object HomeTelemetry {
         }
     }
 
+    fun formatSpeed(bytesPerSec: Long): String {
+        val b = bytesPerSec.coerceAtLeast(0L)
+        return when {
+            b < 1024L -> "$b B/s"
+            b < 1024L * 1024L -> String.format(Locale.US, "%.0f KB/s", b / 1024.0)
+            b < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.2f MB/s", b / (1024.0 * 1024.0))
+            else -> String.format(Locale.US, "%.2f GB/s", b / (1024.0 * 1024.0 * 1024.0))
+        }
+    }
+
     fun formatDuration(seconds: Long): String {
         val clamped = seconds.coerceAtLeast(0L)
         val s = clamped % 60L

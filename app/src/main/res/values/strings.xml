@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Aether VPN (Unofficial)</string>
-    <string name="notification_channel_name">VPN Tunnel Status</string>
-    <string name="notification_channel_desc">Persistent foreground status while the VPN tunnel is active</string>
+    <string name="app_name">DISCOVERED</string>
+    <string name="notification_channel_name">DISCOVERED Tunnel Status</string>
+    <string name="notification_channel_desc">Persistent foreground status while the DISCOVERED tunnel is active</string>
 
     <string name="nav_home">Home</string>
+    <string name="nav_servers">Servers</string>
     <string name="nav_soar">Soar</string>
     <string name="nav_settings">Settings</string>
     <string name="nav_logs">Logs</string>
-    <string name="soar_notification_title">Soar DNS Tunnel</string>
+    <string name="soar_notification_title">DISCOVERED Soar</string>
     <string name="action_stop">Stop</string>
 
     <string name="status_disconnected">Disconnected</string>
@@ -50,8 +51,8 @@
     <string name="action_clear_logs">Clear Logs</string>
     <string name="action_run_probe">Run Probe</string>
     <string name="title_component_diagnostics">Component Diagnostics</string>
-    <string name="action_start_core">Start Aether Core</string>
-    <string name="action_stop_core">Stop Aether Core</string>
+    <string name="action_start_core">Start Core</string>
+    <string name="action_stop_core">Stop Core</string>
     <string name="action_start_tun">Start TUN / HEV</string>
     <string name="action_stop_tun">Stop TUN / HEV</string>
 
@@ -65,7 +66,7 @@
     <string name="update_stage_installing">Installing update…</string>
     <string name="title_about_updates">ABOUT &amp; UPDATES</string>
     <string name="about_developer">Developer: Saeed Rasouli</string>
-    <string name="about_engines">Engines: Aether Core v2.4.0 • Psiphon Core • HEV Tunnel 2.20.0</string>
+    <string name="about_engines">Engines: Core v2.4.0 • Psiphon Core • HEV Tunnel 2.20.0</string>
     <string name="about_github_label">GitHub: vahidrasouli/aether-android-vpn</string>
     <string name="action_check_updates">Check for Updates</string>
     <string name="action_download_install">Download &amp; Update</string>
@@ -81,7 +82,7 @@
     <string name="action_bypass_proxy_app">Bypass Proxy App (Direct)</string>
 
     <string name="title_engine_lab">Engine &amp; Performance Lab</string>
-    <string name="engine_lab_entry_subtitle">Tune Aether Core, Psiphon Go runtime, HEV packet buffers &amp; presets</string>
+    <string name="engine_lab_entry_subtitle">Tune Core, Psiphon Go runtime, HEV packet buffers &amp; presets</string>
     <string name="action_reset">Reset</string>
     <string name="action_reconnect">Reconnect</string>
 
@@ -119,10 +120,23 @@
     <string name="sb_speed_test_url_title">Speed Test Download URL</string>
     <string name="qr_share_hint">Scan with any compatible Sing-box or V2Ray client</string>
     <string name="action_cancel">Cancel</string>
-    <string name="title_aether_short">Aether</string>
+    <string name="title_aether_short">DISCOVERED</string>
     <string name="delay_tap_to_test">Tap to test</string>
     <string name="delay_testing">Testing…</string>
-    <string name="tile_aether_label">Aether VPN</string>
+    <string name="tile_aether_label">DISCOVERED</string>
+    <string name="status_connected_pill">Connected</string>
+    <string name="status_connected_subtitle">Your connection is secure</string>
+    <string name="status_disconnected_subtitle">Tap the orb to secure your connection</string>
+    <string name="status_connecting_subtitle">Establishing encrypted tunnel…</string>
+    <string name="label_tap_to_connect">Tap to connect</string>
+    <string name="label_tap_to_disconnect">Tap to disconnect</string>
+    <string name="label_your_ip">Your IP</string>
+    <string name="label_download">Download</string>
+    <string name="label_upload">Upload</string>
+    <string name="label_connected_for">Connected for</string>
+    <string name="delay_tap_short">Tap</string>
+    <string name="action_copy_ip">Copy IP</string>
+    <string name="action_raw_uri_json">Raw URI / JSON</string>
     <string name="quick_mode_warp">WARP</string>
     <string name="quick_mode_warp_singbox">WARP → Sing-box</string>
     <string name="quick_mode_soar">Soar</string>

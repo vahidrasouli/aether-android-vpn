@@ -25,6 +25,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.SimpleItemAnimator
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
@@ -39,10 +40,12 @@ import io.aethervpn.android.core.ChainMode
 import io.aethervpn.android.core.DiagnosticsLog
 import io.aethervpn.android.core.QrCodeHelper
 import io.aethervpn.android.core.SingBoxConfigParser
+import io.aethervpn.android.core.SingBoxEditableConfig
 import io.aethervpn.android.core.SingBoxEngineManager
 import io.aethervpn.android.core.SingBoxProfile
 import io.aethervpn.android.core.SingBoxProfileRepository
 import io.aethervpn.android.core.SingBoxProfileStoreState
+import io.aethervpn.android.core.SingBoxUriEditor
 import io.aethervpn.android.core.SpeedProbeStalledException
 import io.aethervpn.android.core.TunnelPhase
 import io.aethervpn.android.core.VpnConfig
@@ -383,6 +386,8 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         val dialog = BottomSheetDialog(this, com.google.android.material.R.style.Theme_Design_BottomSheetDialog)
         val sheetBinding = DialogAddSingboxProfileBinding.inflate(layoutInflater)
         dialog.setContentView(sheetBinding.root)
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
 
         sheetBinding.tvSheetTitle.text = if (isEditing) {
             getString(R.string.action_edit_profile)
@@ -393,10 +398,135 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         sheetBinding.btnImportSubscription.visibility = if (isEditing) View.GONE else View.VISIBLE
         sheetBinding.layoutQrImportActions.visibility = if (isEditing) View.GONE else View.VISIBLE
 
+        val networkOptions = listOf("tcp", "ws", "grpc", "http", "httpupgrade")
+        val securityOptions = listOf("tls", "reality", "none")
+        sheetBinding.actvSbNetwork.setAdapter(
+            ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, networkOptions)
+        )
+        sheetBinding.actvSbSecurity.setAdapter(
+            ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, securityOptions)
+        )
+
+        var structuredCfg: SingBoxEditableConfig? = null
+
+        fun bindStructuredFields(cfg: SingBoxEditableConfig) {
+            structuredCfg = cfg
+            sheetBinding.tvDetectedProtocol.text = cfg.protocolLabel
+            sheetBinding.etSbRemark.setText(cfg.remark)
+            sheetBinding.etSbServer.setText(cfg.server)
+            sheetBinding.etSbPort.setText(cfg.port.toString())
+            sheetBinding.etSbAuth.setText(cfg.uuidOrPassword)
+            sheetBinding.tilSbAuth.hint = when {
+                cfg.isShadowsocks -> "Password"
+                cfg.isVless || cfg.scheme == "vmess" -> "UUID"
+                else -> "Password / Token"
+            }
+            sheetBinding.tilSbMethod.visibility = if (cfg.isShadowsocks) View.VISIBLE else View.GONE
+            sheetBinding.etSbMethod.setText(cfg.method)
+            sheetBinding.tilSbFlow.visibility = if (cfg.isVless) View.VISIBLE else View.GONE
+            sheetBinding.etSbFlow.setText(cfg.flow)
+
+            sheetBinding.layoutSbTransportGroup.visibility =
+                if (cfg.isQuicProtocol || cfg.isShadowsocks) View.GONE else View.VISIBLE
+            sheetBinding.actvSbNetwork.setText(cfg.network, false)
+            sheetBinding.etSbHost.setText(cfg.host)
+            sheetBinding.etSbPath.setText(cfg.pathOrServiceName)
+
+            sheetBinding.layoutSbTlsGroup.visibility = if (cfg.isShadowsocks) View.GONE else View.VISIBLE
+            sheetBinding.actvSbSecurity.setText(cfg.security, false)
+            sheetBinding.etSbSni.setText(cfg.sni)
+            sheetBinding.etSbAlpn.setText(cfg.alpn)
+            sheetBinding.etSbFingerprint.setText(cfg.fingerprint)
+            sheetBinding.switchSbAllowInsecure.isChecked = cfg.allowInsecure
+            sheetBinding.etSbRealityPbk.setText(cfg.realityPublicKey)
+            sheetBinding.etSbRealitySid.setText(cfg.realityShortId)
+            sheetBinding.layoutSbRealityFields.visibility =
+                if (cfg.security.equals("reality", ignoreCase = true)) View.VISIBLE else View.GONE
+
+            sheetBinding.layoutSbQuicGroup.visibility = if (cfg.isQuicProtocol) View.VISIBLE else View.GONE
+            sheetBinding.etSbUpMbps.setText(cfg.upMbps)
+            sheetBinding.etSbDownMbps.setText(cfg.downMbps)
+            sheetBinding.etSbObfs.setText(cfg.obfs)
+            sheetBinding.etSbObfsPassword.setText(cfg.obfsPassword)
+            sheetBinding.etSbCongestion.setText(cfg.congestionControl)
+        }
+
+        fun readStructuredFields(base: SingBoxEditableConfig): SingBoxEditableConfig {
+            val portVal = sheetBinding.etSbPort.text?.toString()?.trim()?.toIntOrNull()?.coerceIn(1, 65535)
+                ?: base.port
+            return base.copy(
+                remark = sheetBinding.etSbRemark.text?.toString()?.trim().orEmpty(),
+                server = sheetBinding.etSbServer.text?.toString()?.trim().orEmpty(),
+                port = portVal,
+                uuidOrPassword = sheetBinding.etSbAuth.text?.toString()?.trim().orEmpty(),
+                method = sheetBinding.etSbMethod.text?.toString()?.trim().orEmpty(),
+                flow = sheetBinding.etSbFlow.text?.toString()?.trim().orEmpty(),
+                network = sheetBinding.actvSbNetwork.text?.toString()?.trim().orEmpty().ifBlank { base.network },
+                host = sheetBinding.etSbHost.text?.toString()?.trim().orEmpty(),
+                pathOrServiceName = sheetBinding.etSbPath.text?.toString()?.trim().orEmpty(),
+                security = sheetBinding.actvSbSecurity.text?.toString()?.trim().orEmpty().ifBlank { base.security },
+                sni = sheetBinding.etSbSni.text?.toString()?.trim().orEmpty(),
+                alpn = sheetBinding.etSbAlpn.text?.toString()?.trim().orEmpty(),
+                fingerprint = sheetBinding.etSbFingerprint.text?.toString()?.trim().orEmpty(),
+                allowInsecure = sheetBinding.switchSbAllowInsecure.isChecked,
+                realityPublicKey = sheetBinding.etSbRealityPbk.text?.toString()?.trim().orEmpty(),
+                realityShortId = sheetBinding.etSbRealitySid.text?.toString()?.trim().orEmpty(),
+                upMbps = sheetBinding.etSbUpMbps.text?.toString()?.trim().orEmpty(),
+                downMbps = sheetBinding.etSbDownMbps.text?.toString()?.trim().orEmpty(),
+                obfs = sheetBinding.etSbObfs.text?.toString()?.trim().orEmpty(),
+                obfsPassword = sheetBinding.etSbObfsPassword.text?.toString()?.trim().orEmpty(),
+                congestionControl = sheetBinding.etSbCongestion.text?.toString()?.trim().orEmpty()
+            )
+        }
+
+        sheetBinding.actvSbSecurity.setOnItemClickListener { _, _, position, _ ->
+            val sec = securityOptions.getOrNull(position) ?: "tls"
+            sheetBinding.layoutSbRealityFields.visibility =
+                if (sec == "reality") View.VISIBLE else View.GONE
+        }
+
         if (editingProfile != null) {
             sheetBinding.etSingBoxUriOrJson.setText(editingProfile.rawUriOrJson)
             sheetBinding.etSingBoxCustomName.setText(editingProfile.name)
             sheetBinding.tvDetectedProtocol.text = SingBoxConfigParser.detectProtocolBadge(editingProfile.rawUriOrJson)
+
+            val parsedEditable = SingBoxUriEditor.parse(editingProfile.rawUriOrJson, editingProfile.name)
+            if (parsedEditable.supported) {
+                sheetBinding.layoutRawModeToggle.visibility = View.VISIBLE
+                sheetBinding.switchRawMode.isChecked = false
+                sheetBinding.layoutStructuredEditor.visibility = View.VISIBLE
+                sheetBinding.layoutRawEditor.visibility = View.GONE
+                bindStructuredFields(parsedEditable)
+            } else {
+                sheetBinding.layoutRawModeToggle.visibility = View.GONE
+                sheetBinding.layoutStructuredEditor.visibility = View.GONE
+                sheetBinding.layoutRawEditor.visibility = View.VISIBLE
+            }
+        }
+
+        sheetBinding.switchRawMode.setOnCheckedChangeListener { _, isRaw ->
+            if (isRaw) {
+                structuredCfg?.let { base ->
+                    val updated = readStructuredFields(base)
+                    structuredCfg = updated
+                    sheetBinding.etSingBoxUriOrJson.setText(SingBoxUriEditor.serialize(updated))
+                    sheetBinding.etSingBoxCustomName.setText(updated.remark)
+                }
+                sheetBinding.layoutStructuredEditor.visibility = View.GONE
+                sheetBinding.layoutRawEditor.visibility = View.VISIBLE
+            } else {
+                val rawText = sheetBinding.etSingBoxUriOrJson.text?.toString().orEmpty()
+                val custom = sheetBinding.etSingBoxCustomName.text?.toString()
+                val reparsed = SingBoxUriEditor.parse(rawText, custom)
+                if (reparsed.supported) {
+                    bindStructuredFields(reparsed)
+                    sheetBinding.layoutRawEditor.visibility = View.GONE
+                    sheetBinding.layoutStructuredEditor.visibility = View.VISIBLE
+                } else {
+                    sheetBinding.switchRawMode.isChecked = true
+                    showSnack("This format can only be edited in Raw URI / JSON mode")
+                }
+            }
         }
 
         sheetBinding.etSingBoxUriOrJson.addTextChangedListener(object : TextWatcher {
@@ -439,8 +569,13 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
 
         sheetBinding.btnCopyShareUri.setOnClickListener {
-            val textToCopy = sheetBinding.etSingBoxUriOrJson.text?.toString()?.trim().orEmpty()
-                .ifEmpty { editingProfile?.rawUriOrJson.orEmpty() }
+            val baseStructured = structuredCfg
+            val textToCopy = if (sheetBinding.layoutStructuredEditor.visibility == View.VISIBLE && baseStructured != null) {
+                SingBoxUriEditor.serialize(readStructuredFields(baseStructured))
+            } else {
+                sheetBinding.etSingBoxUriOrJson.text?.toString()?.trim().orEmpty()
+                    .ifEmpty { editingProfile?.rawUriOrJson.orEmpty() }
+            }
             if (textToCopy.isNotEmpty()) {
                 val cm = getSystemService(ClipboardManager::class.java)
                 cm?.setPrimaryClip(ClipData.newPlainText("Sing-box Profile", textToCopy))
@@ -449,8 +584,24 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
 
         sheetBinding.btnSaveSingBoxProfile.setOnClickListener {
-            val raw = sheetBinding.etSingBoxUriOrJson.text?.toString().orEmpty().trim()
-            val customName = sheetBinding.etSingBoxCustomName.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            val baseStructured = structuredCfg
+            val (raw, customName) = if (
+                editingProfile != null &&
+                sheetBinding.layoutStructuredEditor.visibility == View.VISIBLE &&
+                baseStructured != null
+            ) {
+                val updated = readStructuredFields(baseStructured)
+                if (updated.server.isBlank()) {
+                    sheetBinding.tvAddProfileError.text = "Server address cannot be empty"
+                    sheetBinding.tvAddProfileError.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
+                val serialized = SingBoxUriEditor.serialize(updated)
+                serialized to updated.remark.takeIf { it.isNotEmpty() }
+            } else {
+                sheetBinding.etSingBoxUriOrJson.text?.toString().orEmpty().trim() to
+                    sheetBinding.etSingBoxCustomName.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            }
             lifecycleScope.launch {
                 if (editingProfile != null) {
                     val res = withContext(Dispatchers.IO) {

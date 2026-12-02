@@ -296,7 +296,7 @@ class AetherVpnService : VpnService() {
             ACTION_START_CORE -> {
                 userRequestedStop = false
                 val cfg = VpnConfig.load(this)
-                startForegroundCompat("Aether Diagnostic Core", "Listening on 127.0.0.1:${cfg.effectiveSocksPort}")
+                startForegroundCompat("DISCOVERED Diagnostic Core", "Listening on 127.0.0.1:${cfg.effectiveSocksPort}")
                 activeJob?.cancel()
                 activeJob = serviceScope.launch {
                     startCoreStandalone()
@@ -315,7 +315,7 @@ class AetherVpnService : VpnService() {
             ACTION_START_TUN -> {
                 userRequestedStop = false
                 val cfg = VpnConfig.load(this)
-                startForegroundCompat("Aether Diagnostic TUN", "Relaying to 127.0.0.1:${cfg.effectiveSocksPort}")
+                startForegroundCompat("DISCOVERED Diagnostic TUN", "Relaying to 127.0.0.1:${cfg.effectiveSocksPort}")
                 activeJob?.cancel()
                 activeJob = serviceScope.launch {
                     startTunStandalone()
@@ -1080,7 +1080,7 @@ class AetherVpnService : VpnService() {
                     coreActive = true
                 )
             )
-            updateNotification("Aether Core Ready", "127.0.0.1:${config.effectiveSocksPort}")
+            updateNotification("DISCOVERED Core Ready", "127.0.0.1:${config.effectiveSocksPort}")
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -1108,7 +1108,7 @@ class AetherVpnService : VpnService() {
             stopForegroundCompat()
             stopSelf()
         } else {
-            updateNotification("Aether Diagnostic TUN", "TUN Active (Core stopped)")
+            updateNotification("DISCOVERED Diagnostic TUN", "TUN Active (Core stopped)")
         }
     }
 
@@ -1158,7 +1158,7 @@ class AetherVpnService : VpnService() {
                     tunActive = true
                 )
             )
-            updateNotification("Aether TUN Active", "Relaying to 127.0.0.1:${config.effectiveSocksPort}")
+            updateNotification("DISCOVERED TUN Active", "Relaying to 127.0.0.1:${config.effectiveSocksPort}")
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -1189,13 +1189,13 @@ class AetherVpnService : VpnService() {
             stopForegroundCompat()
             stopSelf()
         } else {
-            updateNotification("Aether Diagnostic Core", "127.0.0.1:${cfg.effectiveSocksPort}")
+            updateNotification("DISCOVERED Diagnostic Core", "127.0.0.1:${cfg.effectiveSocksPort}")
         }
     }
 
     private fun establishTun(config: VpnConfig): ParcelFileDescriptor? {
         val builder = Builder()
-            .setSession("Aether VPN")
+            .setSession("DISCOVERED VPN")
             .setMtu(config.effectiveTunMtu)
             .addAddress(VpnConfig.TUN_IPV4_ADDRESS, VpnConfig.TUN_IPV4_PREFIX)
             .setBlocking(false)
@@ -1378,7 +1378,7 @@ class AetherVpnService : VpnService() {
 
     private fun establishSoarTun(config: VpnConfig): ParcelFileDescriptor? {
         val builder = Builder()
-            .setSession("Aether Soar VPN")
+            .setSession("DISCOVERED Soar VPN")
             .setMtu(config.effectiveTunMtu)
             .addAddress(SoarEngineManager.TUN_IPV4_ADDRESS, SoarEngineManager.TUN_IPV4_PREFIX)
             .addRoute("0.0.0.0", 0)

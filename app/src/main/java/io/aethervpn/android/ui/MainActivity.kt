@@ -118,6 +118,9 @@ class MainActivity : AppCompatActivity() {
     private var isBindingQuickSwitch: Boolean = false
     private lateinit var soarTabController: SoarTabController
     private var pendingUpdateRelease: ReleaseInfo? = null
+    private var lastRxBytes: Long = -1L
+    private var lastTxBytes: Long = -1L
+    private var lastStatsAtMs: Long = 0L
 
     private val soarVpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -303,39 +306,78 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupNavigation() {
         binding.bottomNav.setOnItemSelectedListener { item ->
-            currentTabId = item.itemId
-            currentTabFlow.value = item.itemId
-            binding.sectionHome.visibility = if (currentTabId == R.id.nav_home) View.VISIBLE else View.GONE
-
-            if (currentTabId == R.id.nav_soar) {
-                ensureSoarInflated().visibility = View.VISIBLE
-                soarTabController.reloadStore()
-            } else {
-                soarRootView?.visibility = View.GONE
+            if (item.itemId == R.id.nav_servers) {
+                showServersHubSheet()
+                return@setOnItemSelectedListener false
             }
-
-            if (currentTabId == R.id.nav_settings) {
-                ensureSettingsInflated().root.visibility = View.VISIBLE
-            } else {
-                settingsBinding?.root?.visibility = View.GONE
-            }
-
-            if (currentTabId == R.id.nav_logs) {
-                val lb = ensureLogsInflated()
-                lb.root.visibility = View.VISIBLE
-                refreshIdentityAndDiagnostics()
-                val count = logAdapter?.itemCount ?: 0
-                if (userAutoScrollEnabled && count > 0) {
-                    lb.rvLogs.post {
-                        lb.rvLogs.scrollToPosition(count - 1)
-                    }
-                }
-            } else {
-                logsBinding?.root?.visibility = View.GONE
-            }
-
+            switchToInlineTab(item.itemId)
             true
         }
+    }
+
+    private fun switchToInlineTab(tabId: Int) {
+        currentTabId = tabId
+        currentTabFlow.value = tabId
+        binding.sectionHome.visibility = if (tabId == R.id.nav_home) View.VISIBLE else View.GONE
+
+        if (tabId == R.id.nav_soar) {
+            ensureSoarInflated().visibility = View.VISIBLE
+            soarTabController.reloadStore()
+        } else {
+            soarRootView?.visibility = View.GONE
+        }
+
+        if (tabId == R.id.nav_settings) {
+            ensureSettingsInflated().root.visibility = View.VISIBLE
+        } else {
+            settingsBinding?.root?.visibility = View.GONE
+        }
+
+        if (tabId == R.id.nav_logs) {
+            val lb = ensureLogsInflated()
+            lb.root.visibility = View.VISIBLE
+            refreshIdentityAndDiagnostics()
+            val count = logAdapter?.itemCount ?: 0
+            if (userAutoScrollEnabled && count > 0) {
+                lb.rvLogs.post {
+                    lb.rvLogs.scrollToPosition(count - 1)
+                }
+            }
+        } else {
+            logsBinding?.root?.visibility = View.GONE
+        }
+    }
+
+    private fun showServersHubSheet() {
+        val options = arrayOf(
+            "Sing-box Profiles (VLESS / VMess / Trojan / HY2 / TUIC)",
+            "Soar DNS Tunnel",
+            "WARP (MASQUE HTTP/3)",
+            "Psiphon Core",
+            "Logs & Diagnostics",
+            "Software Update"
+        )
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Servers & Tunnels")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> startActivity(Intent(this, SingBoxProfilesActivity::class.java))
+                    1 -> switchToInlineTab(R.id.nav_soar)
+                    2 -> {
+                        applyQuickSwitchMode(QuickSwitchMode.WARP)
+                        switchToInlineTab(R.id.nav_home)
+                        binding.bottomNav.selectedItemId = R.id.nav_home
+                    }
+                    3 -> {
+                        applyQuickSwitchMode(QuickSwitchMode.PSIPHON)
+                        switchToInlineTab(R.id.nav_home)
+                        binding.bottomNav.selectedItemId = R.id.nav_home
+                    }
+                    4 -> switchToInlineTab(R.id.nav_logs)
+                    5 -> startActivity(Intent(this, UpdateActivity::class.java))
+                }
+            }
+            .show()
     }
 
     private fun ensureSettingsInflated(): LayoutTabSettingsBinding {
@@ -837,14 +879,6 @@ class MainActivity : AppCompatActivity() {
     ) {
         syncQuickSwitchChips(cfg)
         renderRoutePipeline(cfg, activeProfile)
-        if (cfg.singBoxEnabled) {
-            val profLabel = activeProfile?.let { "${it.protocol}: ${it.name}" } ?: "No Profile"
-            binding.tvActiveProfileBadge.text =
-                "Engine: ${cfg.chainMode.label} ($profLabel) • 127.0.0.1:${cfg.effectiveSocksPort}"
-            return
-        }
-        binding.tvActiveProfileBadge.text =
-            "Profile: ${cfg.profileLevel.label} • ${cfg.protocol.label} • Perf: ${cfg.perfProfile.label}"
     }
 
     private fun renderRoutePipeline(
@@ -852,12 +886,36 @@ class MainActivity : AppCompatActivity() {
         activeProfile: SingBoxProfile? = cachedActiveSingBoxProfile
     ) {
         val resolvedCfg = cfg ?: return
-        binding.tvRoutePipeline.text = RoutePipelineFormatter.format(
-            config = resolvedCfg,
-            activeProfile = activeProfile,
-            soarState = SoarStateStore.state.value,
-            isSoarSelected = isSoarQuickSelected
-        )
+        val soarState = SoarStateStore.state.value
+        when {
+            isSoarQuickSelected || soarState.isActive -> {
+                binding.tvRouteTitle.text = soarState.profileName.ifBlank { "Soar" }
+                val active = soarState.activeResolvers
+                val total = soarState.totalResolvers
+                binding.tvRouteSubtitle.text = if (active != null && total != null && total > 0) {
+                    "DNS Tunnel • $active/$total resolvers"
+                } else {
+                    "DNS Tunnel"
+                }
+            }
+            resolvedCfg.singBoxEnabled -> {
+                binding.tvRouteTitle.text = activeProfile?.name ?: "Sing-box"
+                val proto = activeProfile?.let { RoutePipelineFormatter.shortProtocolTag(it.protocol) } ?: "Sing-box"
+                binding.tvRouteSubtitle.text = "$proto • ${resolvedCfg.chainMode.label}"
+            }
+            resolvedCfg.psiphonMode != PsiphonMode.OFF -> {
+                binding.tvRouteTitle.text = if (resolvedCfg.psiphonMode == PsiphonMode.PSIPHON_ONLY) {
+                    "Psiphon"
+                } else {
+                    resolvedCfg.psiphonMode.label
+                }
+                binding.tvRouteSubtitle.text = "${resolvedCfg.psiphonProtocol.label} • ${resolvedCfg.psiphonMode.label}"
+            }
+            else -> {
+                binding.tvRouteTitle.text = "WARP"
+                binding.tvRouteSubtitle.text = resolvedCfg.protocol.label
+            }
+        }
     }
 
     private fun syncQuickSwitchChips(cfg: VpnConfig) {
@@ -888,7 +946,51 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupHomeHeaderAndActions() {
-        binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
+        binding.sparklineDownload.setLineColor(ContextCompat.getColor(this, R.color.cyan_glow))
+        binding.sparklineUpload.setLineColor(ContextCompat.getColor(this, R.color.emerald_glow))
+
+        binding.btnHomeMenu.setOnClickListener { view ->
+            val popup = android.widget.PopupMenu(this, view)
+            popup.menu.add(0, 1, 0, "Logs & Diagnostics")
+            popup.menu.add(0, 2, 1, "Sing-box Profiles")
+            popup.menu.add(0, 3, 2, "Soar DNS Tunnel")
+            popup.menu.add(0, 4, 3, "Engine & Performance Lab")
+            val updateTitle = if (pendingUpdateRelease != null) {
+                "Software Update (New Available)"
+            } else {
+                "Software Update"
+            }
+            popup.menu.add(0, 5, 4, updateTitle)
+            popup.setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    1 -> switchToInlineTab(R.id.nav_logs)
+                    2 -> startActivity(Intent(this, SingBoxProfilesActivity::class.java))
+                    3 -> switchToInlineTab(R.id.nav_soar)
+                    4 -> startActivity(Intent(this, EngineLabActivity::class.java))
+                    5 -> startActivity(Intent(this, UpdateActivity::class.java))
+                }
+                true
+            }
+            popup.show()
+        }
+
+        binding.btnHomeSettings.setOnClickListener {
+            binding.bottomNav.selectedItemId = R.id.nav_settings
+        }
+
+        binding.rowRouteSelector.setOnClickListener {
+            showServersHubSheet()
+        }
+
+        binding.btnCopyIp.setOnClickListener {
+            val ipText = binding.tvPublicIp.text?.toString()?.trim().orEmpty()
+            if (ipText.isNotEmpty() && ipText != "—") {
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("Exit IP", ipText))
+                toast("Copied IP: $ipText")
+            }
+        }
+
         binding.btnToggleVpn.setOnClickListener {
             if (isSoarQuickSelected && vpnUiStateMachine.current == VpnUiState.DISCONNECTED) {
                 val soarState = SoarStateStore.state.value
@@ -948,7 +1050,6 @@ class MainActivity : AppCompatActivity() {
         if (mode == QuickSwitchMode.SOAR) {
             isSoarQuickSelected = true
             renderRoutePipeline(base)
-            binding.tvActiveProfileBadge.text = "Mode: Soar DNS Tunnel"
             notifyReconnectIfVpnActive()
             return
         }
@@ -1203,19 +1304,34 @@ class MainActivity : AppCompatActivity() {
         val statusText = when {
             effectiveConnecting -> when (snapshot.phase) {
                 TunnelPhase.WAITING_FOR_INTERNET -> "Waiting for Internet"
-                TunnelPhase.CORE_CONNECTED -> "Connecting… (Core Running)"
-                TunnelPhase.SOCKS5_READY -> "Connecting… (SOCKS5 Ready)"
-                TunnelPhase.STARTING_HEV -> "Connecting… (Starting TUN)"
-                TunnelPhase.TUN_ACTIVE -> "Connecting… (Verifying)"
+                TunnelPhase.CORE_CONNECTED -> "Connecting…"
+                TunnelPhase.SOCKS5_READY -> "Connecting…"
+                TunnelPhase.STARTING_HEV -> "Connecting…"
+                TunnelPhase.TUN_ACTIVE -> "Verifying…"
                 TunnelPhase.RECONNECTING -> getString(R.string.status_reconnecting)
                 else -> getString(R.string.status_connecting_badge)
             }
-            effectiveConnected -> getString(R.string.status_connected)
+            effectiveConnected -> getString(R.string.status_connected_pill)
             effectiveDisconnecting -> getString(R.string.status_disconnecting)
             snapshot.phase == TunnelPhase.ERROR -> getString(R.string.status_error)
             else -> getString(R.string.status_disconnected)
         }
         binding.tvStatus.text = statusText
+
+        val statusDotColor = when {
+            effectiveConnected -> R.color.emerald_glow
+            effectiveConnecting -> R.color.warning_text
+            snapshot.phase == TunnelPhase.ERROR -> R.color.error_text
+            else -> R.color.text_secondary
+        }
+        binding.viewStatusDot.backgroundTintList =
+            ColorStateList.valueOf(ContextCompat.getColor(this, statusDotColor))
+
+        binding.tvStatusSubtitle.text = when {
+            effectiveConnected -> getString(R.string.status_connected_subtitle)
+            effectiveConnecting -> getString(R.string.status_connecting_subtitle)
+            else -> getString(R.string.status_disconnected_subtitle)
+        }
 
         val effectiveOrbState = when {
             effectiveConnected -> VpnUiState.CONNECTED
@@ -1227,9 +1343,9 @@ class MainActivity : AppCompatActivity() {
 
         binding.tvPublicIp.text = if (snapshot.verifiedPublicIp != null) {
             val colo = snapshot.colo?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
-            "Exit: ${snapshot.verifiedPublicIp}$colo"
+            "${snapshot.verifiedPublicIp}$colo"
         } else {
-            getString(R.string.label_ip_unverified)
+            "—"
         }
 
         val hasError = !snapshot.errorMessage.isNullOrBlank()
@@ -1237,12 +1353,16 @@ class MainActivity : AppCompatActivity() {
         binding.cardError.visibility = if (hasError) View.VISIBLE else View.GONE
 
         val showTelemetry = snapshot.phase == TunnelPhase.VPN_CONNECTED || snapshot.tunActive
-        binding.cardSmartTelemetry.visibility = if (showTelemetry) View.VISIBLE else View.GONE
         if (!showTelemetry) {
-            binding.tvTrafficDownload.text = "↓ 0 B"
-            binding.tvTrafficUpload.text = "↑ 0 B"
+            lastRxBytes = -1L
+            lastTxBytes = -1L
+            lastStatsAtMs = 0L
+            binding.tvTrafficDownload.text = "0 B/s"
+            binding.tvTrafficUpload.text = "0 B/s"
+            binding.sparklineDownload.reset()
+            binding.sparklineUpload.reset()
             binding.tvDuration.text = "00:00:00"
-            binding.tvDelayPill.text = getString(R.string.delay_tap_to_test)
+            binding.tvDelayPill.text = getString(R.string.delay_tap_short)
             binding.tvDelayPill.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
         }
 
@@ -1254,38 +1374,50 @@ class MainActivity : AppCompatActivity() {
         when (uiState) {
             VpnUiState.DISCONNECTED -> {
                 stopOrbPulse()
+                binding.viewOrbGlowBackdrop.alpha = 0.25f
                 binding.heroOrbOuterRing.setBackgroundResource(R.drawable.bg_hero_orb_outer_disconnected)
                 binding.heroOrbInnerCircle.setBackgroundResource(R.drawable.bg_hero_orb_inner_disconnected)
                 val tint = if (isError) R.color.error_text else R.color.text_secondary
                 binding.ivHeroOrbPower.imageTintList =
                     ColorStateList.valueOf(ContextCompat.getColor(this, tint))
+                binding.tvOrbActionLabel.text = getString(R.string.action_connect)
+                binding.tvOrbActionSublabel.text = getString(R.string.label_tap_to_connect)
                 binding.btnToggleVpn.isEnabled = true
                 binding.btnToggleVpn.contentDescription = getString(R.string.action_connect)
             }
             VpnUiState.CONNECTING -> {
+                binding.viewOrbGlowBackdrop.alpha = 0.55f
                 binding.heroOrbOuterRing.setBackgroundResource(R.drawable.bg_hero_orb_outer_connecting)
                 binding.heroOrbInnerCircle.setBackgroundResource(R.drawable.bg_hero_orb_inner_connecting)
                 binding.ivHeroOrbPower.imageTintList =
                     ColorStateList.valueOf(ContextCompat.getColor(this, R.color.warning_text))
+                binding.tvOrbActionLabel.text = getString(R.string.action_cancel)
+                binding.tvOrbActionSublabel.text = getString(R.string.status_connecting_badge)
                 binding.btnToggleVpn.isEnabled = true
                 binding.btnToggleVpn.contentDescription = getString(R.string.action_cancel)
                 startOrbPulse()
             }
             VpnUiState.CONNECTED -> {
                 stopOrbPulse()
+                binding.viewOrbGlowBackdrop.alpha = 0.95f
                 binding.heroOrbOuterRing.setBackgroundResource(R.drawable.bg_hero_orb_outer_connected)
                 binding.heroOrbInnerCircle.setBackgroundResource(R.drawable.bg_hero_orb_inner_connected)
                 binding.ivHeroOrbPower.imageTintList =
-                    ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent_primary))
+                    ColorStateList.valueOf(ContextCompat.getColor(this, R.color.emerald_glow))
+                binding.tvOrbActionLabel.text = getString(R.string.action_disconnect)
+                binding.tvOrbActionSublabel.text = getString(R.string.label_tap_to_disconnect)
                 binding.btnToggleVpn.isEnabled = true
                 binding.btnToggleVpn.contentDescription = getString(R.string.action_disconnect)
             }
             VpnUiState.DISCONNECTING -> {
                 stopOrbPulse()
+                binding.viewOrbGlowBackdrop.alpha = 0.25f
                 binding.heroOrbOuterRing.setBackgroundResource(R.drawable.bg_hero_orb_outer_disconnected)
                 binding.heroOrbInnerCircle.setBackgroundResource(R.drawable.bg_hero_orb_inner_disconnected)
                 binding.ivHeroOrbPower.imageTintList =
                     ColorStateList.valueOf(ContextCompat.getColor(this, R.color.text_secondary))
+                binding.tvOrbActionLabel.text = getString(R.string.status_disconnecting)
+                binding.tvOrbActionSublabel.text = ""
                 binding.btnToggleVpn.isEnabled = false
                 binding.btnToggleVpn.contentDescription = getString(R.string.status_disconnecting)
             }
@@ -1319,11 +1451,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderLiveTrafficAndDuration(snapshot: TunnelSnapshot) {
         val stats = AetherVpnService.readLiveStats()
+        val now = System.currentTimeMillis()
+        if (lastRxBytes >= 0L && now > lastStatsAtMs) {
+            val dtSec = ((now - lastStatsAtMs) / 1000.0).coerceAtLeast(0.5)
+            val rxRate = ((stats.rxBytes - lastRxBytes).coerceAtLeast(0L) / dtSec).toLong()
+            val txRate = ((stats.txBytes - lastTxBytes).coerceAtLeast(0L) / dtSec).toLong()
+            binding.tvTrafficDownload.text = HomeTelemetry.formatSpeed(rxRate)
+            binding.tvTrafficUpload.text = HomeTelemetry.formatSpeed(txRate)
+            binding.sparklineDownload.pushSample(rxRate.toFloat())
+            binding.sparklineUpload.pushSample(txRate.toFloat())
+        }
+        lastRxBytes = stats.rxBytes
+        lastTxBytes = stats.txBytes
+        lastStatsAtMs = now
+
         val elapsedSec = if (snapshot.connectedSinceMs > 0L) {
-            ((System.currentTimeMillis() - snapshot.connectedSinceMs) / 1000L).coerceAtLeast(0L)
+            ((now - snapshot.connectedSinceMs) / 1000L).coerceAtLeast(0L)
         } else 0L
-        binding.tvTrafficDownload.text = "↓ ${HomeTelemetry.formatBytes(stats.rxBytes)}"
-        binding.tvTrafficUpload.text = "↑ ${HomeTelemetry.formatBytes(stats.txBytes)}"
         binding.tvDuration.text = HomeTelemetry.formatDuration(elapsedSec)
     }
 
@@ -1396,19 +1540,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showHomeUpdateBadge(release: ReleaseInfo) {
         pendingUpdateRelease = release
-        val targetCode = release.deltaManifest?.toVersionCode ?: 0
-        val suffix = if (targetCode > 0) "b$targetCode" else release.versionName
-        val density = resources.displayMetrics.density
-        val padH = (10f * density).toInt()
-        val padV = (3f * density).toInt()
-        binding.layoutVersionPill.setBackgroundResource(R.drawable.bg_version_update_pill)
-        binding.layoutVersionPill.setPadding(padH, padV, padH, padV)
         binding.viewVersionUpdateDot.visibility = View.VISIBLE
-        binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME} → $suffix"
-        binding.tvAppVersion.setTextColor(ContextCompat.getColor(this, R.color.log_success))
-        binding.layoutVersionPill.setOnClickListener {
-            startActivity(Intent(this, UpdateActivity::class.java))
-        }
         settingsBinding?.let { applySettingsUpdateBadge(it, release) }
     }
 

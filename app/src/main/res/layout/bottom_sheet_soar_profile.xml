@@ -34,17 +34,6 @@
             android:textColor="@color/text_primary"
             android:textSize="18sp"
             android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@drawable/bg_pill_chain"
-            android:paddingHorizontal="8dp"
-            android:paddingVertical="3dp"
-            android:text="whitedns.v1"
-            android:textColor="@color/accent_primary"
-            android:textSize="10.5sp"
-            android:textStyle="bold" />
     </LinearLayout>
 
     <View
