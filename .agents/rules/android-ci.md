@@ -1,0 +1,8 @@
+# DISCOVERED Android & CI Debugging Rules
+- **No Local Full Native Builds**: `libsing-box.so`, `libpsiphon-tunnel-core.so`, and `libsoar.so` are compiled in GitHub Actions (`.github/workflows/android-build.yml`). NEVER run full Go/Rust cross-compilations locally unless explicitly requested.
+- **No Gradle Wrapper Bootstrapping**: `gradle-wrapper.jar` is intentionally omitted; use system `gradle` or rely on CI logs.
+- **CI Log Triage**: When given a GitHub Actions build error, inspect ONLY the file/line referenced in the stack trace or the specific failing script (`scripts/build-*.sh`). Do NOT scan `native/` or `app/src/` broadly.
+- **Keep `PROJECT_STATE.md` Compact**: Always keep `PROJECT_STATE.md` strictly under 120 lines when updating milestones.
+- **Automated CI Log Fetching (Zero Full-Log Reads)**: When autonomously investigating a failed GitHub Actions run (`gh run view` or GitHub MCP), NEVER fetch full job logs (`--log`). ALWAYS use `gh run view <run-id> --log-failed | tail -n 80` (or inspect only `::error::` annotations) so only the final failure trace enters context.
+- **Stop-After-Root-Cause**: Once the failing step and stack trace are identified from the 80-line tail, inspect ONLY the exact file and line number mentioned—do NOT run broad searches across `app/` or `native/`.
+- **Direct File Inspection**: Inspect `.kt` and `.xml` files directly via file-read tools rather than writing temporary Python scripts in `scratch/` to parse bindings.

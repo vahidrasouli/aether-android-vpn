@@ -59,7 +59,7 @@ jobs:
           validate-wrappers: false
 
       - name: Fail-fast Kotlin compilation and unit tests
-        run: gradle --max-workers=2 :app:compileDebugKotlin :app:testDebugUnitTest
+        run: gradle --max-workers=2 --quiet --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest
 
       - name: Set up Rust (aarch64-linux-android)
         uses: dtolnay/rust-toolchain@stable
@@ -122,7 +122,14 @@ jobs:
 
       - name: Build ARM64 Psiphon tunnel core (Go layer)
         if: steps.cache-psiphon.outputs.cache-hit != 'true'
-        run: bash scripts/build-psiphon.sh
+        run: |
+          LOG=$(mktemp)
+          if ! bash scripts/build-psiphon.sh >"$LOG" 2>&1; then
+            echo "::error::scripts/build-psiphon.sh failed (showing last 80 lines):"
+            tail -n 80 "$LOG"
+            exit 1
+          fi
+          echo "Psiphon tunnel core built successfully."
 
       - name: Cache compiled ARM64 libsing-box.so
         id: cache-singbox
@@ -135,7 +142,14 @@ jobs:
         if: steps.cache-singbox.outputs.cache-hit != 'true'
         env:
           SINGBOX_VERSION: "${{ env.SINGBOX_VERSION }}"
-        run: bash scripts/build-singbox.sh
+        run: |
+          LOG=$(mktemp)
+          if ! bash scripts/build-singbox.sh >"$LOG" 2>&1; then
+            echo "::error::scripts/build-singbox.sh failed (showing last 80 lines):"
+            tail -n 80 "$LOG"
+            exit 1
+          fi
+          echo "sing-box core built successfully."
 
       - name: Cache compiled ARM64 libsoar.so
         id: cache-soar
@@ -146,7 +160,14 @@ jobs:
 
       - name: Build ARM64 soar DNS tunnel wrapper (Go layer)
         if: steps.cache-soar.outputs.cache-hit != 'true'
-        run: bash scripts/build-soar.sh
+        run: |
+          LOG=$(mktemp)
+          if ! bash scripts/build-soar.sh >"$LOG" 2>&1; then
+            echo "::error::scripts/build-soar.sh failed (showing last 80 lines):"
+            tail -n 80 "$LOG"
+            exit 1
+          fi
+          echo "soar DNS tunnel wrapper built successfully."
 
       - name: Fail-fast smoke test Psiphon TLS initialization
         if: steps.cache-psiphon.outputs.cache-hit != 'true'
@@ -161,7 +182,14 @@ jobs:
       - name: Build ARM64 native libraries (Aether + pinned HEV 2.20.0)
         env:
           ANDROID_NDK_HOME: "${{ env.ANDROID_HOME }}/ndk/${{ env.ANDROID_NDK_VERSION }}"
-        run: bash scripts/build-natives.sh
+        run: |
+          LOG=$(mktemp)
+          if ! bash scripts/build-natives.sh >"$LOG" 2>&1; then
+            echo "::error::scripts/build-natives.sh failed (showing last 80 lines):"
+            tail -n 80 "$LOG"
+            exit 1
+          fi
+          echo "Aether & HEV native libraries built successfully."
 
       - name: Verify ARM64 shared libraries exist and are ELF aarch64
         run: |
@@ -213,20 +241,17 @@ jobs:
           echo "All DT_NEEDED dynamic dependencies successfully resolved."
 
           echo "=== 3. Verifying zero unresolved dynamic symbols in libaether_jni.so ==="
-          # Check 1: No GLOBAL undefined cryptographic or engine symbols (dlopen fatal blockers)
           if readelf -Ws --dyn-syms app/src/main/jniLibs/arm64-v8a/libaether_jni.so | grep " GLOBAL " | grep " UND " | grep -E "(^|[ _])(SSL_|EVP_|CRYPTO_|BORINGSSL_|bssl_|quiche_|aether_)"; then
             echo "ERROR: Unresolved BoringSSL/Quiche/Aether symbols found in libaether_jni.so!" >&2
             exit 1
           fi
 
-          # Check 2: Strict symbol audit for non-system undefined symbols
           python3 - <<'EOF'
           import subprocess
           import sys
 
           out = subprocess.check_output(['readelf', '-Ws', '--dyn-syms', 'app/src/main/jniLibs/arm64-v8a/libaether_jni.so']).decode('utf-8')
           
-          # Allowed system prefixes for Android NDK public libraries (libc, libm, libdl, liblog) and libc++_shared
           allowed_prefix = (
               '__', '_exit', 'abort', 'bind', 'bsearch', 'calloc', 'chdir', 'chmod', 'chroot',
               'clock_gettime', 'close', 'closedir', 'connect', 'dirfd', 'dl_iterate_phdr',
@@ -270,7 +295,7 @@ jobs:
           echo "libpsiphon-tunnel-core.so ELF properties (ELFCLASS64, EM_AARCH64) & FRONTED-MEEK-CDN-OSSH verified."
 
       - name: Assemble ARM64 Debug APK (bounded workers)
-        run: gradle --max-workers=2 :app:assembleDebug
+        run: gradle --max-workers=2 --quiet --stacktrace :app:assembleDebug
 
       - name: Verify APK structure and native libraries
         run: |
@@ -397,7 +422,7 @@ jobs:
           PATCH_RECORDS_FILE=$(mktemp)
 
           if ls .apk-history/b*.apk >/dev/null 2>&1; then
-            sudo apt-get update && sudo apt-get install -y bsdiff
+            sudo apt-get update -qq && sudo apt-get install -y -qq bsdiff
             # Sort cached APKs newest-first and generate deltas for up to 10 prior builds
             COUNT=0
             for PREV_APK in $(ls -1 .apk-history/b*.apk | sort -t'b' -k2 -nr); do

@@ -1,0 +1,10 @@
+.gradle/
+build/
+app/build/
+.apk-history/
+release-artifacts/
+native/psiphon-tunnel-core/
+native/hev-socks5-tunnel/
+native/aether/target/
+native/aether-jni/target/
+app/src/main/jniLibs/
