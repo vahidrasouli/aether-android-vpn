@@ -13,12 +13,10 @@ import android.view.View
 object SparklineMath {
     fun normalizeSamples(values: List<Float>): List<Float> {
         if (values.isEmpty()) return emptyList()
-        val maxVal = values.maxOrNull()?.coerceAtLeast(1f) ?: 1f
-        if (maxVal <= 0f) return List(values.size) { 0f }
-        return values.map { v ->
-            val safe = if (v.isFinite() && v > 0f) v else 0f
-            (safe / maxVal).coerceIn(0f, 1f)
-        }
+        val sanitized = values.map { v -> if (v.isFinite() && v > 0f) v else 0f }
+        val maxVal = sanitized.maxOrNull() ?: 0f
+        if (maxVal <= 0f) return List(sanitized.size) { 0f }
+        return sanitized.map { v -> (v / maxVal).coerceIn(0f, 1f) }
     }
 }
 
