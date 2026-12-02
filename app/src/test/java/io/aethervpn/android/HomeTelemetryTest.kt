@@ -14,7 +14,7 @@ import io.aethervpn.android.core.SoarRuntimeState
 import io.aethervpn.android.core.TunnelPhase
 import io.aethervpn.android.core.TunnelSnapshot
 import io.aethervpn.android.core.VpnConfig
-import io.aethervpn.android.ui.MiniSparklineView
+import io.aethervpn.android.ui.SparklineMath
 import io.aethervpn.android.vpn.TileStateMapper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -222,9 +222,9 @@ class HomeTelemetryTest {
 
     @Test
     fun miniSparkline_normalizesZeroEmptyAndLiveSamples() {
-        assertEquals(emptyList<Float>(), MiniSparklineView.normalizeSamples(emptyList()))
-        assertEquals(listOf(0f, 0f, 0f), MiniSparklineView.normalizeSamples(listOf(0f, -5f, Float.NaN)))
-        val norm = MiniSparklineView.normalizeSamples(listOf(100f, 250f, 500f))
+        assertEquals(emptyList<Float>(), SparklineMath.normalizeSamples(emptyList()))
+        assertEquals(listOf(0f, 0f, 0f), SparklineMath.normalizeSamples(listOf(0f, -5f, Float.NaN)))
+        val norm = SparklineMath.normalizeSamples(listOf(100f, 250f, 500f))
         assertEquals(3, norm.size)
         assertEquals(0.2f, norm[0], 0.001f)
         assertEquals(0.5f, norm[1], 0.001f)

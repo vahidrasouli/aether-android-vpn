@@ -10,6 +10,18 @@ import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
 
+object SparklineMath {
+    fun normalizeSamples(values: List<Float>): List<Float> {
+        if (values.isEmpty()) return emptyList()
+        val maxVal = values.maxOrNull()?.coerceAtLeast(1f) ?: 1f
+        if (maxVal <= 0f) return List(values.size) { 0f }
+        return values.map { v ->
+            val safe = if (v.isFinite() && v > 0f) v else 0f
+            (safe / maxVal).coerceIn(0f, 1f)
+        }
+    }
+}
+
 /**
  * Lightweight, zero-allocation-in-onDraw mini sparkline chart.
  * Renders a smooth cubic Bezier curve with a soft translucent gradient fill underneath.
@@ -88,7 +100,7 @@ class MiniSparklineView @JvmOverloads constructor(
         val h = (height - paddingTop - paddingBottom).toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val normalized = normalizeSamples(samples)
+        val normalized = SparklineMath.normalizeSamples(samples)
         if (normalized.size < 2) {
             val y = paddingTop + h * 0.85f
             canvas.drawLine(paddingLeft.toFloat(), y, paddingLeft + w, y, strokePaint)
