@@ -119,4 +119,12 @@
     <string name="sb_speed_test_url_title">Speed Test Download URL</string>
     <string name="qr_share_hint">Scan with any compatible Sing-box or V2Ray client</string>
     <string name="action_cancel">Cancel</string>
+    <string name="title_aether_short">Aether</string>
+    <string name="delay_tap_to_test">Tap to test</string>
+    <string name="delay_testing">Testing…</string>
+    <string name="tile_aether_label">Aether VPN</string>
+    <string name="quick_mode_warp">WARP</string>
+    <string name="quick_mode_warp_singbox">WARP → Sing-box</string>
+    <string name="quick_mode_soar">Soar</string>
+    <string name="quick_mode_psiphon">Psiphon</string>
 </resources>

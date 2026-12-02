@@ -1,6 +1,8 @@
 package io.aethervpn.android.ui
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
@@ -39,8 +41,11 @@ import io.aethervpn.android.core.AetherProtocol
 import io.aethervpn.android.core.AppThemeMode
 import io.aethervpn.android.core.CacheHygiene
 import io.aethervpn.android.core.ChainMode
+import io.aethervpn.android.core.DelayBand
+import io.aethervpn.android.core.DelayProbeResult
 import io.aethervpn.android.core.DiagnosticsLog
 import io.aethervpn.android.core.HevMode
+import io.aethervpn.android.core.HomeTelemetry
 import io.aethervpn.android.core.IdentityRepository
 import io.aethervpn.android.core.IpFamily
 import io.aethervpn.android.core.NoizeProfile
@@ -48,12 +53,16 @@ import io.aethervpn.android.core.PerfProfile
 import io.aethervpn.android.core.ProfileLevel
 import io.aethervpn.android.core.ProxyTestResult
 import io.aethervpn.android.core.PsiphonMode
+import io.aethervpn.android.core.QuickSwitchMode
 import io.aethervpn.android.core.ReleaseInfo
+import io.aethervpn.android.core.RoutePipelineFormatter
 import io.aethervpn.android.core.SingBoxEngineManager
 import io.aethervpn.android.core.SingBoxProfile
 import io.aethervpn.android.core.SingBoxProfileRepository
 import io.aethervpn.android.core.PsiphonProtocol
 import io.aethervpn.android.core.ScanMode
+import io.aethervpn.android.core.SoarEngineManager
+import io.aethervpn.android.core.SoarStateStore
 import io.aethervpn.android.core.SplitTunnelMode
 import io.aethervpn.android.core.StructuredUpstreamProxy
 import io.aethervpn.android.core.TunnelPhase
@@ -77,7 +86,9 @@ import io.aethervpn.android.vpn.AetherVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,10 +108,14 @@ class MainActivity : AppCompatActivity() {
     private var logsBinding: LayoutTabLogsBinding? = null
     private var soarRootView: View? = null
     private var logAdapter: LogAdapter? = null
-    private var statsJob: Job? = null
+    private var orbPulseAnimator: ObjectAnimator? = null
+    private var delayProbeJob: Job? = null
     private var debounceSaveJob: Job? = null
     private var speedCompareJob: Job? = null
     private var currentTabId: Int = R.id.nav_home
+    private val currentTabFlow = MutableStateFlow(R.id.nav_home)
+    private var isSoarQuickSelected: Boolean = false
+    private var isBindingQuickSwitch: Boolean = false
     private lateinit var soarTabController: SoarTabController
     private var pendingUpdateRelease: ReleaseInfo? = null
 
@@ -174,12 +189,26 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    VpnStateStore.state.collectLatest { snapshot ->
+                    combine(
+                        VpnStateStore.state,
+                        SoarStateStore.state,
+                        currentTabFlow
+                    ) { snapshot, soarState, tabId ->
+                        Triple(snapshot, soarState, tabId)
+                    }.collectLatest { (snapshot, _, tabId) ->
                         if (!awaitingVpnPermission) {
                             vpnUiStateMachine.onServiceSnapshot(snapshot)
                         }
                         renderHomeState(snapshot)
-                        updateStatsLoop(snapshot)
+                        renderRoutePipeline()
+                        if (tabId == R.id.nav_home &&
+                            (snapshot.phase == TunnelPhase.VPN_CONNECTED || snapshot.tunActive)
+                        ) {
+                            while (isActive) {
+                                renderLiveTrafficAndDuration(snapshot)
+                                delay(1_000L)
+                            }
+                        }
                     }
                 }
                 launch {
@@ -251,12 +280,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
-        statsJob?.cancel()
-        statsJob = null
+        stopOrbPulse()
+        delayProbeJob?.cancel()
+        delayProbeJob = null
         super.onStop()
     }
 
     override fun onDestroy() {
+        stopOrbPulse()
+        delayProbeJob?.cancel()
         debounceSaveJob?.cancel()
         speedCompareJob?.cancel()
         super.onDestroy()
@@ -272,6 +304,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupNavigation() {
         binding.bottomNav.setOnItemSelectedListener { item ->
             currentTabId = item.itemId
+            currentTabFlow.value = item.itemId
             binding.sectionHome.visibility = if (currentTabId == R.id.nav_home) View.VISIBLE else View.GONE
 
             if (currentTabId == R.id.nav_soar) {
@@ -301,7 +334,6 @@ class MainActivity : AppCompatActivity() {
                 logsBinding?.root?.visibility = View.GONE
             }
 
-            updateStatsLoop(VpnStateStore.state.value)
             true
         }
     }
@@ -803,22 +835,50 @@ class MainActivity : AppCompatActivity() {
         cfg: VpnConfig,
         activeProfile: SingBoxProfile? = cachedActiveSingBoxProfile
     ) {
-        val iranTag = if (cfg.bypassIran) " • IR Direct" else ""
+        syncQuickSwitchChips(cfg)
+        renderRoutePipeline(cfg, activeProfile)
         if (cfg.singBoxEnabled) {
             val profLabel = activeProfile?.let { "${it.protocol}: ${it.name}" } ?: "No Profile"
-            binding.tvChainPill.text = "${cfg.chainMode.label}$iranTag"
-            binding.tvActiveProfileBadge.text = "Engine: ${cfg.chainMode.label} ($profLabel) • 127.0.0.1:${cfg.effectiveSocksPort}"
+            binding.tvActiveProfileBadge.text =
+                "Engine: ${cfg.chainMode.label} ($profLabel) • 127.0.0.1:${cfg.effectiveSocksPort}"
             return
         }
-        val psiphonSummary = when (cfg.psiphonMode) {
-            PsiphonMode.OFF -> "WARP Only"
-            PsiphonMode.WARP_TO_PSIPHON -> "WARP → Psiphon" + if (cfg.psiphonRegion.isNotBlank()) " (${cfg.psiphonRegion})" else ""
-            PsiphonMode.PSIPHON_TO_WARP -> "Psiphon → WARP" + if (cfg.psiphonRegion.isNotBlank()) " (${cfg.psiphonRegion})" else ""
-            PsiphonMode.PSIPHON_ONLY -> "Psiphon Only" + if (cfg.psiphonRegion.isNotBlank()) " (${cfg.psiphonRegion})" else ""
-        }
-        binding.tvChainPill.text = "$psiphonSummary$iranTag"
         binding.tvActiveProfileBadge.text =
             "Profile: ${cfg.profileLevel.label} • ${cfg.protocol.label} • Perf: ${cfg.perfProfile.label}"
+    }
+
+    private fun renderRoutePipeline(
+        cfg: VpnConfig? = cachedConfig,
+        activeProfile: SingBoxProfile? = cachedActiveSingBoxProfile
+    ) {
+        val resolvedCfg = cfg ?: return
+        binding.tvRoutePipeline.text = RoutePipelineFormatter.format(
+            config = resolvedCfg,
+            activeProfile = activeProfile,
+            soarState = SoarStateStore.state.value,
+            isSoarSelected = isSoarQuickSelected
+        )
+    }
+
+    private fun syncQuickSwitchChips(cfg: VpnConfig) {
+        val selected = QuickSwitchMode.fromConfig(cfg, isSoarQuickSelected)
+        isBindingQuickSwitch = true
+        try {
+            val targetId = when (selected) {
+                QuickSwitchMode.WARP -> R.id.chipQuickWarp
+                QuickSwitchMode.WARP_TO_SINGBOX -> R.id.chipQuickWarpSingbox
+                QuickSwitchMode.SOAR -> R.id.chipQuickSoar
+                QuickSwitchMode.PSIPHON -> R.id.chipQuickPsiphon
+                null -> View.NO_ID
+            }
+            if (targetId == View.NO_ID) {
+                binding.chipGroupQuickSwitch.clearCheck()
+            } else {
+                binding.chipGroupQuickSwitch.check(targetId)
+            }
+        } finally {
+            isBindingQuickSwitch = false
+        }
     }
 
     private fun updateSpeedCompareButtonVisibility(cfg: VpnConfig? = cachedConfig) {
@@ -830,6 +890,21 @@ class MainActivity : AppCompatActivity() {
     private fun setupHomeHeaderAndActions() {
         binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
         binding.btnToggleVpn.setOnClickListener {
+            if (isSoarQuickSelected && vpnUiStateMachine.current == VpnUiState.DISCONNECTED) {
+                val soarState = SoarStateStore.state.value
+                if (soarState.isActive) {
+                    AetherVpnService.stopSoarVpn(this)
+                } else {
+                    val prepIntent = VpnService.prepare(this)
+                    if (prepIntent != null) {
+                        soarVpnPermissionLauncher.launch(prepIntent)
+                    } else {
+                        AetherVpnService.startSoarVpn(this)
+                    }
+                }
+                return@setOnClickListener
+            }
+
             when (vpnUiStateMachine.onPrimaryButtonTap()) {
                 VpnUiAction.START_CONNECT -> {
                     renderHomeState(VpnStateStore.state.value)
@@ -839,6 +914,8 @@ class MainActivity : AppCompatActivity() {
                 VpnUiAction.DISCONNECT -> {
                     speedCompareJob?.cancel()
                     speedCompareJob = null
+                    delayProbeJob?.cancel()
+                    delayProbeJob = null
                     VpnStateStore.resetDisconnected()
                     vpnUiStateMachine.onServiceSnapshot(VpnStateStore.state.value)
                     renderHomeState(VpnStateStore.state.value)
@@ -847,6 +924,76 @@ class MainActivity : AppCompatActivity() {
                 VpnUiAction.IGNORED -> Unit
             }
         }
+
+        binding.tvDelayPill.setOnClickListener {
+            runOnDemandDelayProbe()
+        }
+
+        binding.chipGroupQuickSwitch.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isBindingQuickSwitch) return@setOnCheckedStateChangeListener
+            val checkedId = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
+            val mode = when (checkedId) {
+                R.id.chipQuickWarp -> QuickSwitchMode.WARP
+                R.id.chipQuickWarpSingbox -> QuickSwitchMode.WARP_TO_SINGBOX
+                R.id.chipQuickSoar -> QuickSwitchMode.SOAR
+                R.id.chipQuickPsiphon -> QuickSwitchMode.PSIPHON
+                else -> return@setOnCheckedStateChangeListener
+            }
+            applyQuickSwitchMode(mode)
+        }
+    }
+
+    private fun applyQuickSwitchMode(mode: QuickSwitchMode) {
+        val base = cachedConfig ?: return
+        if (mode == QuickSwitchMode.SOAR) {
+            isSoarQuickSelected = true
+            renderRoutePipeline(base)
+            binding.tvActiveProfileBadge.text = "Mode: Soar DNS Tunnel"
+            notifyReconnectIfVpnActive()
+            return
+        }
+        isSoarQuickSelected = false
+        val updated = QuickSwitchMode.applyToConfig(base, mode)
+        cachedConfig = updated
+        lifecycleScope.launch {
+            persistConfigAsync(updated)
+            loadConfigIntoUi(updated)
+            notifyReconnectIfVpnActive()
+        }
+    }
+
+    private fun runOnDemandDelayProbe() {
+        val isConnected = vpnUiStateMachine.current == VpnUiState.CONNECTED ||
+            SoarStateStore.state.value.isConnected
+        if (!isConnected) return
+
+        delayProbeJob?.cancel()
+        binding.tvDelayPill.text = getString(R.string.delay_testing)
+        binding.tvDelayPill.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+
+        val socksPort = if (SoarStateStore.state.value.isConnected) {
+            SoarEngineManager.DEFAULT_LISTEN_PORT
+        } else {
+            cachedConfig?.effectiveSocksPort ?: VpnConfig.DEFAULT_SOCKS_PORT
+        }
+
+        delayProbeJob = lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HomeTelemetry.probeGenerate204(socksPort = socksPort)
+            }
+            if (!isActive) return@launch
+            renderDelayPillResult(result)
+        }
+    }
+
+    private fun renderDelayPillResult(result: DelayProbeResult) {
+        binding.tvDelayPill.text = HomeTelemetry.formatDelayLabel(result)
+        val colorRes = when (result.band) {
+            DelayBand.GREEN -> R.color.log_success
+            DelayBand.AMBER -> R.color.warning_text
+            DelayBand.RED -> R.color.error_text
+        }
+        binding.tvDelayPill.setTextColor(ContextCompat.getColor(this, colorRes))
     }
 
     private fun setupSettingsActions(sb: LayoutTabSettingsBinding) {
@@ -1046,8 +1193,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderHomeState(snapshot: TunnelSnapshot) {
         val uiState = vpnUiStateMachine.current
-        val statusText = when (uiState) {
-            VpnUiState.CONNECTING -> when (snapshot.phase) {
+        val soarState = SoarStateStore.state.value
+        val effectiveConnected = uiState == VpnUiState.CONNECTED || soarState.isConnected
+        val effectiveConnecting = uiState == VpnUiState.CONNECTING ||
+            (soarState.phase == io.aethervpn.android.core.SoarPhase.STARTING)
+        val effectiveDisconnecting = uiState == VpnUiState.DISCONNECTING ||
+            (soarState.phase == io.aethervpn.android.core.SoarPhase.DISCONNECTING)
+
+        val statusText = when {
+            effectiveConnecting -> when (snapshot.phase) {
                 TunnelPhase.WAITING_FOR_INTERNET -> "Waiting for Internet"
                 TunnelPhase.CORE_CONNECTED -> "Connecting… (Core Running)"
                 TunnelPhase.SOCKS5_READY -> "Connecting… (SOCKS5 Ready)"
@@ -1056,59 +1210,24 @@ class MainActivity : AppCompatActivity() {
                 TunnelPhase.RECONNECTING -> getString(R.string.status_reconnecting)
                 else -> getString(R.string.status_connecting_badge)
             }
-            VpnUiState.CONNECTED -> getString(R.string.status_connected)
-            VpnUiState.DISCONNECTING -> getString(R.string.status_disconnecting)
-            VpnUiState.DISCONNECTED -> if (snapshot.phase == TunnelPhase.ERROR) {
-                getString(R.string.status_error)
-            } else {
-                getString(R.string.status_disconnected)
-            }
+            effectiveConnected -> getString(R.string.status_connected)
+            effectiveDisconnecting -> getString(R.string.status_disconnecting)
+            snapshot.phase == TunnelPhase.ERROR -> getString(R.string.status_error)
+            else -> getString(R.string.status_disconnected)
         }
         binding.tvStatus.text = statusText
-        binding.tvProtocol.text = "Protocol: ${snapshot.protocolLabel}"
-        binding.tvGateway.text = "Gateway: ${snapshot.gatewayLabel.ifBlank { "Auto (WARP)" }}"
 
-        val showSpinner = uiState == VpnUiState.CONNECTING || uiState == VpnUiState.DISCONNECTING
-        binding.progressConnecting.visibility = if (showSpinner) View.VISIBLE else View.GONE
-        binding.viewStatusDot.visibility = if (showSpinner) View.GONE else View.VISIBLE
-
-        val dotColor = when {
-            uiState == VpnUiState.CONNECTED -> R.color.accent_primary
-            snapshot.phase == TunnelPhase.ERROR -> R.color.error_text
-            else -> R.color.text_secondary
+        val effectiveOrbState = when {
+            effectiveConnected -> VpnUiState.CONNECTED
+            effectiveConnecting -> VpnUiState.CONNECTING
+            effectiveDisconnecting -> VpnUiState.DISCONNECTING
+            else -> VpnUiState.DISCONNECTED
         }
-        binding.viewStatusDot.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, dotColor))
-
-        when (uiState) {
-            VpnUiState.DISCONNECTED -> {
-                binding.btnToggleVpn.isEnabled = true
-                binding.btnToggleVpn.text = getString(R.string.action_connect)
-                binding.btnToggleVpn.backgroundTintList =
-                    ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent_primary))
-            }
-            VpnUiState.CONNECTING -> {
-                binding.btnToggleVpn.isEnabled = true
-                binding.btnToggleVpn.text = getString(R.string.action_cancel)
-                binding.btnToggleVpn.backgroundTintList =
-                    ColorStateList.valueOf(ContextCompat.getColor(this, R.color.error_text))
-            }
-            VpnUiState.CONNECTED -> {
-                binding.btnToggleVpn.isEnabled = true
-                binding.btnToggleVpn.text = getString(R.string.action_disconnect)
-                binding.btnToggleVpn.backgroundTintList =
-                    ColorStateList.valueOf(ContextCompat.getColor(this, R.color.error_text))
-            }
-            VpnUiState.DISCONNECTING -> {
-                binding.btnToggleVpn.isEnabled = false
-                binding.btnToggleVpn.text = getString(R.string.status_disconnecting)
-                binding.btnToggleVpn.backgroundTintList =
-                    ColorStateList.valueOf(ContextCompat.getColor(this, R.color.text_secondary))
-            }
-        }
+        renderHeroOrb(effectiveOrbState, isError = snapshot.phase == TunnelPhase.ERROR)
 
         binding.tvPublicIp.text = if (snapshot.verifiedPublicIp != null) {
             val colo = snapshot.colo?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
-            "IP: ${snapshot.verifiedPublicIp}$colo • ${snapshot.warpStatus} • ${snapshot.latencyMs}ms"
+            "Exit: ${snapshot.verifiedPublicIp}$colo"
         } else {
             getString(R.string.label_ip_unverified)
         }
@@ -1117,13 +1236,77 @@ class MainActivity : AppCompatActivity() {
         binding.tvError.text = snapshot.errorMessage.orEmpty()
         binding.cardError.visibility = if (hasError) View.VISIBLE else View.GONE
 
-        if (snapshot.phase != TunnelPhase.VPN_CONNECTED && !snapshot.tunActive) {
-            binding.tvTrafficStats.text = getString(R.string.label_stats_idle)
-            binding.tvDuration.text = getString(R.string.label_duration_idle)
+        val showTelemetry = snapshot.phase == TunnelPhase.VPN_CONNECTED || snapshot.tunActive
+        binding.cardSmartTelemetry.visibility = if (showTelemetry) View.VISIBLE else View.GONE
+        if (!showTelemetry) {
+            binding.tvTrafficDownload.text = "↓ 0 B"
+            binding.tvTrafficUpload.text = "↑ 0 B"
+            binding.tvDuration.text = "00:00:00"
+            binding.tvDelayPill.text = getString(R.string.delay_tap_to_test)
+            binding.tvDelayPill.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
         }
 
         logsBinding?.let { lb -> renderLogsComponentSummary(lb, snapshot) }
         updateSpeedCompareButtonVisibility()
+    }
+
+    private fun renderHeroOrb(uiState: VpnUiState, isError: Boolean) {
+        when (uiState) {
+            VpnUiState.DISCONNECTED -> {
+                stopOrbPulse()
+                binding.heroOrbOuterRing.setBackgroundResource(R.drawable.bg_hero_orb_outer_disconnected)
+                binding.heroOrbInnerCircle.setBackgroundResource(R.drawable.bg_hero_orb_inner_disconnected)
+                val tint = if (isError) R.color.error_text else R.color.text_secondary
+                binding.ivHeroOrbPower.imageTintList =
+                    ColorStateList.valueOf(ContextCompat.getColor(this, tint))
+                binding.btnToggleVpn.isEnabled = true
+                binding.btnToggleVpn.contentDescription = getString(R.string.action_connect)
+            }
+            VpnUiState.CONNECTING -> {
+                binding.heroOrbOuterRing.setBackgroundResource(R.drawable.bg_hero_orb_outer_connecting)
+                binding.heroOrbInnerCircle.setBackgroundResource(R.drawable.bg_hero_orb_inner_connecting)
+                binding.ivHeroOrbPower.imageTintList =
+                    ColorStateList.valueOf(ContextCompat.getColor(this, R.color.warning_text))
+                binding.btnToggleVpn.isEnabled = true
+                binding.btnToggleVpn.contentDescription = getString(R.string.action_cancel)
+                startOrbPulse()
+            }
+            VpnUiState.CONNECTED -> {
+                stopOrbPulse()
+                binding.heroOrbOuterRing.setBackgroundResource(R.drawable.bg_hero_orb_outer_connected)
+                binding.heroOrbInnerCircle.setBackgroundResource(R.drawable.bg_hero_orb_inner_connected)
+                binding.ivHeroOrbPower.imageTintList =
+                    ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent_primary))
+                binding.btnToggleVpn.isEnabled = true
+                binding.btnToggleVpn.contentDescription = getString(R.string.action_disconnect)
+            }
+            VpnUiState.DISCONNECTING -> {
+                stopOrbPulse()
+                binding.heroOrbOuterRing.setBackgroundResource(R.drawable.bg_hero_orb_outer_disconnected)
+                binding.heroOrbInnerCircle.setBackgroundResource(R.drawable.bg_hero_orb_inner_disconnected)
+                binding.ivHeroOrbPower.imageTintList =
+                    ColorStateList.valueOf(ContextCompat.getColor(this, R.color.text_secondary))
+                binding.btnToggleVpn.isEnabled = false
+                binding.btnToggleVpn.contentDescription = getString(R.string.status_disconnecting)
+            }
+        }
+    }
+
+    private fun startOrbPulse() {
+        if (orbPulseAnimator?.isRunning == true) return
+        orbPulseAnimator?.cancel()
+        orbPulseAnimator = ObjectAnimator.ofFloat(binding.heroOrbOuterRing, View.ALPHA, 1f, 0.25f).apply {
+            duration = 900L
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            start()
+        }
+    }
+
+    private fun stopOrbPulse() {
+        orbPulseAnimator?.cancel()
+        orbPulseAnimator = null
+        binding.heroOrbOuterRing.alpha = 1f
     }
 
     private fun renderLogsComponentSummary(lb: LayoutTabLogsBinding, snapshot: TunnelSnapshot) {
@@ -1134,23 +1317,14 @@ class MainActivity : AppCompatActivity() {
         lb.btnToggleTun.text = if (snapshot.tunActive) getString(R.string.action_stop_tun) else getString(R.string.action_start_tun)
     }
 
-    private fun updateStatsLoop(snapshot: TunnelSnapshot) {
-        statsJob?.cancel()
-        if ((snapshot.phase != TunnelPhase.VPN_CONNECTED && !snapshot.tunActive) || currentTabId != R.id.nav_home) return
-        val intervalMs = cachedConfig?.statsRefreshIntervalMs ?: 5_000L
-        statsJob = lifecycleScope.launch {
-            while (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                val stats = AetherVpnService.readLiveStats()
-                val elapsedSec = if (snapshot.connectedSinceMs > 0L) {
-                    ((System.currentTimeMillis() - snapshot.connectedSinceMs) / 1000L).coerceAtLeast(0L)
-                } else 0L
-                binding.tvDuration.text = "Duration: ${formatDuration(elapsedSec)}"
-                binding.tvTrafficStats.text =
-                    "TX: ${formatBytes(stats.txBytes)} (${stats.txPackets} pkts)  •  " +
-                    "RX: ${formatBytes(stats.rxBytes)} (${stats.rxPackets} pkts)"
-                delay(intervalMs)
-            }
-        }
+    private fun renderLiveTrafficAndDuration(snapshot: TunnelSnapshot) {
+        val stats = AetherVpnService.readLiveStats()
+        val elapsedSec = if (snapshot.connectedSinceMs > 0L) {
+            ((System.currentTimeMillis() - snapshot.connectedSinceMs) / 1000L).coerceAtLeast(0L)
+        } else 0L
+        binding.tvTrafficDownload.text = "↓ ${HomeTelemetry.formatBytes(stats.rxBytes)}"
+        binding.tvTrafficUpload.text = "↑ ${HomeTelemetry.formatBytes(stats.txBytes)}"
+        binding.tvDuration.text = HomeTelemetry.formatDuration(elapsedSec)
     }
 
     private fun refreshIdentityAndDiagnostics() {
@@ -1216,26 +1390,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun formatBytes(bytes: Long): String {
-        val b = bytes.coerceAtLeast(0L)
-        return when {
-            b < 1024L -> "$b B"
-            b < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", b / 1024.0)
-            b < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.2f MB", b / (1024.0 * 1024.0))
-            else -> String.format(Locale.US, "%.2f GB", b / (1024.0 * 1024.0 * 1024.0))
-        }
-    }
+    private fun formatBytes(bytes: Long): String = HomeTelemetry.formatBytes(bytes)
 
-    private fun formatDuration(seconds: Long): String {
-        val s = seconds % 60L
-        val m = (seconds / 60L) % 60L
-        val h = seconds / 3600L
-        return if (h > 0) {
-            String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
-        } else {
-            String.format(Locale.US, "%02d:%02d", m, s)
-        }
-    }
+    private fun formatDuration(seconds: Long): String = HomeTelemetry.formatDuration(seconds)
 
     private fun showHomeUpdateBadge(release: ReleaseInfo) {
         pendingUpdateRelease = release

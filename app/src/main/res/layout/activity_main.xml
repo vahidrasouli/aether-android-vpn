@@ -13,7 +13,7 @@
         android:layout_weight="1">
 
         <!-- ================================================================= -->
-        <!-- TAB 1: HOME / CONNECT                                             -->
+        <!-- TAB 1: HOME / CONNECT (Phase 2 Modern Minimalist + Hero Orb)      -->
         <!-- ================================================================= -->
         <ScrollView
             android:id="@+id/sectionHome"
@@ -25,236 +25,330 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="20dp">
+                android:paddingStart="20dp"
+                android:paddingTop="18dp"
+                android:paddingEnd="20dp"
+                android:paddingBottom="16dp">
 
-                <!-- Header Row -->
+                <!-- Minimal Top Bar: Aether title (left) + Version/Update Pill (right) -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
-                    <LinearLayout
+                    <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:orientation="vertical">
+                        android:letterSpacing="0.02"
+                        android:text="@string/title_aether_short"
+                        android:textColor="@color/text_primary"
+                        android:textSize="22sp"
+                        android:textStyle="bold" />
 
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="@string/app_name"
-                            android:textColor="@color/text_primary"
-                            android:textSize="22sp"
-                            android:textStyle="bold" />
-
-                        <LinearLayout
-                            android:id="@+id/layoutVersionPill"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="3dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <View
-                                android:id="@+id/viewVersionUpdateDot"
-                                android:layout_width="7dp"
-                                android:layout_height="7dp"
-                                android:layout_marginEnd="6dp"
-                                android:background="@drawable/bg_status_dot"
-                                android:backgroundTint="@color/log_success"
-                                android:visibility="gone" />
-
-                            <TextView
-                                android:id="@+id/tvAppVersion"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="v1.1.0"
-                                android:textColor="@color/accent_primary"
-                                android:textSize="12sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <TextView
-                        android:id="@+id/tvChainPill"
+                    <LinearLayout
+                        android:id="@+id/layoutVersionPill"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_pill_chain"
-                        android:paddingStart="12dp"
-                        android:paddingTop="5dp"
-                        android:paddingEnd="12dp"
-                        android:paddingBottom="5dp"
-                        android:text="WARP Only"
-                        android:textColor="@color/accent_primary"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
+                        android:background="@drawable/bg_delay_pill"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="10dp"
+                        android:paddingTop="4dp"
+                        android:paddingEnd="10dp"
+                        android:paddingBottom="4dp">
+
+                        <View
+                            android:id="@+id/viewVersionUpdateDot"
+                            android:layout_width="7dp"
+                            android:layout_height="7dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/bg_status_dot"
+                            android:backgroundTint="@color/log_success"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/tvAppVersion"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:fontFeatureSettings="tnum"
+                            android:text="v1.1.0"
+                            android:textColor="@color/accent_primary"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
-                <!-- Hero Connect Card -->
-                <com.google.android.material.card.MaterialCardView
-                    style="@style/Widget.Aether.Card"
+                <!-- Center Hero Stage -->
+                <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp">
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingTop="16dp"
+                    android:paddingBottom="12dp">
 
-                    <LinearLayout
+                    <!-- Hero Orb Connect Button (Pure XML LayerDrawables) -->
+                    <FrameLayout
+                        android:id="@+id/btnToggleVpn"
+                        android:layout_width="176dp"
+                        android:layout_height="176dp"
+                        android:clickable="true"
+                        android:contentDescription="@string/action_connect"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackgroundBorderless">
+
+                        <View
+                            android:id="@+id/heroOrbOuterRing"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/bg_hero_orb_outer_disconnected" />
+
+                        <View
+                            android:id="@+id/heroOrbInnerCircle"
+                            android:layout_width="124dp"
+                            android:layout_height="124dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/bg_hero_orb_inner_disconnected" />
+
+                        <ImageView
+                            android:id="@+id/ivHeroOrbPower"
+                            android:layout_width="40dp"
+                            android:layout_height="40dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_power_24"
+                            app:tint="@color/text_secondary" />
+                    </FrameLayout>
+
+                    <!-- Status Headline -->
+                    <TextView
+                        android:id="@+id/tvStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:text="@string/status_disconnected"
+                        android:textColor="@color/text_primary"
+                        android:textSize="20sp"
+                        android:textStyle="bold" />
+
+                    <!-- Feature 1: Live Route Pipeline (Zero CPU/RAM) -->
+                    <TextView
+                        android:id="@+id/tvRoutePipeline"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:ellipsize="end"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Device ➔ WARP"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12.5sp" />
+
+                    <!-- Feature 2 & 3: Smart Traffic Bar + On-Demand Real Delay Pill (Connected-Only) -->
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/cardSmartTelemetry"
+                        style="@style/Widget.Aether.Card"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:padding="20dp">
+                        android:layout_marginTop="18dp"
+                        android:visibility="gone">
 
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
+                            android:orientation="vertical"
+                            android:padding="14dp">
+
+                            <!-- Top Row: Exit IP + On-Demand Delay Pill -->
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/tvPublicIp"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:ellipsize="end"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:maxLines="1"
+                                    android:text="@string/label_ip_unverified"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="11.5sp" />
+
+                                <TextView
+                                    android:id="@+id/tvDelayPill"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:background="@drawable/bg_delay_pill"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:paddingStart="10dp"
+                                    android:paddingTop="4dp"
+                                    android:paddingEnd="10dp"
+                                    android:paddingBottom="4dp"
+                                    android:text="@string/delay_tap_to_test"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="11sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
 
                             <View
-                                android:id="@+id/viewStatusDot"
-                                android:layout_width="10dp"
-                                android:layout_height="10dp"
-                                android:background="@drawable/bg_status_dot" />
+                                android:layout_width="match_parent"
+                                android:layout_height="1dp"
+                                android:layout_marginTop="10dp"
+                                android:layout_marginBottom="10dp"
+                                android:background="@color/outline_variant" />
 
-                            <ProgressBar
-                                android:id="@+id/progressConnecting"
-                                style="?android:attr/progressBarStyleSmall"
-                                android:layout_width="18dp"
-                                android:layout_height="18dp"
-                                android:indeterminateTint="@color/warning_text"
-                                android:visibility="gone" />
-
-                            <TextView
-                                android:id="@+id/tvStatus"
-                                android:layout_width="0dp"
+                            <!-- 3-Column Smart Traffic Bar: Download | Upload | Session Timer -->
+                            <LinearLayout
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="10dp"
-                                android:layout_weight="1"
-                                android:text="@string/status_disconnected"
-                                android:textColor="@color/text_primary"
-                                android:textSize="20sp"
-                                android:textStyle="bold" />
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/tvTrafficDownload"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:gravity="start"
+                                    android:maxLines="1"
+                                    android:text="↓ 0 B"
+                                    android:textColor="@color/accent_primary"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvTrafficUpload"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:text="↑ 0 B"
+                                    android:textColor="@color/accent_secondary"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvDuration"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:fontFamily="monospace"
+                                    android:fontFeatureSettings="tnum"
+                                    android:gravity="end"
+                                    android:maxLines="1"
+                                    android:text="00:00:00"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
                         </LinearLayout>
+                    </com.google.android.material.card.MaterialCardView>
 
-                        <TextView
-                            android:id="@+id/tvProtocol"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
-
-                        <TextView
-                            android:id="@+id/tvGateway"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="3dp"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnToggleVpn"
-                            style="@style/Widget.Aether.Button"
-                            android:layout_width="match_parent"
-                            android:layout_height="52dp"
-                            android:layout_marginTop="18dp"
-                            android:text="@string/action_connect"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <!-- Live Exit & Telemetry Card -->
-                <com.google.android.material.card.MaterialCardView
-                    style="@style/Widget.Aether.Card"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp">
-
-                    <LinearLayout
+                    <!-- Error Card (Hidden unless error) -->
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/cardError"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:padding="16dp">
+                        android:layout_marginTop="14dp"
+                        android:visibility="gone"
+                        app:cardBackgroundColor="@color/error_container"
+                        app:cardCornerRadius="16dp"
+                        app:cardElevation="0dp"
+                        app:strokeColor="@color/error_text"
+                        app:strokeWidth="1dp">
 
                         <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="LIVE EXIT &amp; TELEMETRY"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvPublicIp"
+                            android:id="@+id/tvError"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:fontFamily="monospace"
-                            android:text="@string/label_ip_unverified"
-                            android:textColor="@color/text_primary"
+                            android:padding="14dp"
+                            android:textColor="@color/error_text"
                             android:textSize="13sp" />
+                    </com.google.android.material.card.MaterialCardView>
+                </LinearLayout>
 
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:layout_marginTop="12dp"
-                            android:layout_marginBottom="12dp"
-                            android:background="@color/divider_line" />
-
-                        <TextView
-                            android:id="@+id/tvDuration"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:fontFamily="monospace"
-                            android:text="@string/label_duration_idle"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp" />
-
-                        <TextView
-                            android:id="@+id/tvTrafficStats"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:fontFamily="monospace"
-                            android:text="@string/label_stats_idle"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <!-- Error Card (Hidden unless error) -->
-                <com.google.android.material.card.MaterialCardView
-                    android:id="@+id/cardError"
+                <!-- Feature 4: Thumb-Friendly Quick-Switch Mode Strip near bottom -->
+                <HorizontalScrollView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:visibility="gone"
-                    app:cardBackgroundColor="@color/error_container"
-                    app:cardCornerRadius="14dp"
-                    app:cardElevation="0dp"
-                    app:strokeColor="@color/error_text"
-                    app:strokeWidth="1dp">
+                    android:layout_marginTop="8dp"
+                    android:clipToPadding="false"
+                    android:scrollbars="none">
 
-                    <TextView
-                        android:id="@+id/tvError"
-                        android:layout_width="match_parent"
+                    <com.google.android.material.chip.ChipGroup
+                        android:id="@+id/chipGroupQuickSwitch"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:padding="14dp"
-                        android:textColor="@color/error_text"
-                        android:textSize="13sp" />
-                </com.google.android.material.card.MaterialCardView>
+                        app:selectionRequired="false"
+                        app:singleLine="true"
+                        app:singleSelection="true">
 
-                <!-- Active Profile & Mode Summary -->
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipQuickWarp"
+                            style="@style/Widget.Aether.Chip.Choice.Compact"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checkable="true"
+                            android:text="@string/quick_mode_warp" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipQuickWarpSingbox"
+                            style="@style/Widget.Aether.Chip.Choice.Compact"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checkable="true"
+                            android:text="@string/quick_mode_warp_singbox" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipQuickSoar"
+                            style="@style/Widget.Aether.Chip.Choice.Compact"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checkable="true"
+                            android:text="@string/quick_mode_soar" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipQuickPsiphon"
+                            style="@style/Widget.Aether.Chip.Choice.Compact"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checkable="true"
+                            android:text="@string/quick_mode_psiphon" />
+                    </com.google.android.material.chip.ChipGroup>
+                </HorizontalScrollView>
+
                 <TextView
                     android:id="@+id/tvActiveProfileBadge"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
+                    android:layout_marginTop="8dp"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="11.5sp" />
             </LinearLayout>
         </ScrollView>
+
         <ViewStub
             android:id="@+id/stubSettings"
             android:layout_width="match_parent"
@@ -277,7 +371,7 @@
             android:layout="@layout/layout_tab_soar" />
     </FrameLayout>
 
-    <!-- Bottom Navigation Bar (3 Tabs: Home, Settings, Logs) -->
+    <!-- Bottom Navigation Bar (4 Tabs: Home, Soar, Settings, Logs) -->
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/bottomNav"
         android:layout_width="match_parent"

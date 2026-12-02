@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="@color/hero_orb_connected_glow" />
+        </shape>
+    </item>
+    <item
+        android:bottom="6dp"
+        android:left="6dp"
+        android:right="6dp"
+        android:top="6dp">
+        <shape android:shape="oval">
+            <solid android:color="#1A00D4AA" />
+            <stroke
+                android:width="1.5dp"
+                android:color="@color/hero_orb_connected_ring" />
+        </shape>
+    </item>
+</layer-list>
