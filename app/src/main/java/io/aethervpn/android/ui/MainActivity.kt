@@ -24,12 +24,12 @@ import android.view.ViewOutlineProvider
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -338,7 +338,7 @@ class MainActivity : AppCompatActivity() {
             )
             val navInsets = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
             binding.mainContentRoot.updatePadding(top = topInsets.top)
-            binding.bottomNavBar.updateLayoutParams<ConstraintLayout.LayoutParams> {
+            binding.bottomNavBar.updateLayoutParams<LinearLayout.LayoutParams> {
                 bottomMargin = baseBottomBarMargin + navInsets.bottom
             }
             windowInsets
