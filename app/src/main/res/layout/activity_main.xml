@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
@@ -8,9 +8,12 @@
 
     <FrameLayout
         android:id="@+id/mainContentRoot"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:paddingBottom="84dp">
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintBottom_toTopOf="@id/bottom_nav_bar"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
 
         <!-- ================================================================= -->
         <!-- TAB 1: DISCOVERED COSMIC-GLASS DASHBOARD HOME                     -->
@@ -32,7 +35,7 @@
                 android:paddingEnd="18dp"
                 android:paddingBottom="12dp">
 
-                <!-- Clean Centered Top Bar: DISCOVERED Logo + Compact Glowing Version Pill -->
+                <!-- Clean Centered Top Bar: DISCOVERED Logo -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -46,42 +49,6 @@
                         android:adjustViewBounds="true"
                         android:contentDescription="@string/app_name"
                         android:src="@drawable/logo_discovered_text" />
-
-                    <LinearLayout
-                        android:id="@+id/pillHomeVersion"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:background="@drawable/bg_version_pill_normal"
-                        android:clickable="true"
-                        android:contentDescription="@string/title_software_update"
-                        android:focusable="true"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="11dp"
-                        android:paddingVertical="3.5dp">
-
-                        <ImageView
-                            android:id="@+id/ivHomeVersionRocket"
-                            android:layout_width="13dp"
-                            android:layout_height="13dp"
-                            android:layout_marginEnd="5dp"
-                            android:contentDescription="@null"
-                            android:src="@drawable/ic_rocket_24"
-                            android:visibility="gone"
-                            app:tint="#FFB300" />
-
-                        <TextView
-                            android:id="@+id/tvHomeVersionText"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:fontFamily="monospace"
-                            android:maxLines="1"
-                            android:text="v1.1.0"
-                            android:textColor="#00F0B5"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
                 </LinearLayout>
 
                 <Space
@@ -238,9 +205,10 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
+                                android:fontFeatureSettings="tnum"
                                 android:text="@string/label_tap_to_connect"
                                 android:textColor="@color/text_secondary"
-                                android:textSize="10.5sp" />
+                                android:textSize="11sp" />
                         </LinearLayout>
                     </FrameLayout>
                 </FrameLayout>
@@ -375,33 +343,36 @@
                             android:textColor="@color/text_secondary"
                             android:textSize="12sp" />
 
-                        <TextView
-                            android:id="@+id/tvPublicIp"
+                        <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="8dp"
                             android:layout_weight="1"
-                            android:ellipsize="end"
-                            android:fontFamily="monospace"
-                            android:fontFeatureSettings="tnum"
-                            android:gravity="end"
-                            android:maxLines="1"
-                            android:text="—"
-                            android:textColor="@color/text_primary"
-                            android:textSize="12.5sp"
-                            android:textStyle="bold" />
+                            android:gravity="end|center_vertical"
+                            android:orientation="horizontal">
 
-                        <ImageButton
-                            android:id="@+id/btnCopyIp"
-                            android:layout_width="28dp"
-                            android:layout_height="28dp"
-                            android:layout_marginStart="6dp"
-                            android:background="?attr/selectableItemBackgroundBorderless"
-                            android:contentDescription="@string/action_copy_ip"
-                            android:padding="5dp"
-                            android:scaleType="fitCenter"
-                            android:src="@drawable/ic_content_copy_24"
-                            app:tint="@color/text_secondary" />
+                            <TextView
+                                android:id="@+id/tvPublicIpFlag"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:includeFontPadding="false"
+                                android:textSize="14sp"
+                                android:visibility="gone" />
+
+                            <TextView
+                                android:id="@+id/tvPublicIp"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:fontFamily="monospace"
+                                android:fontFeatureSettings="tnum"
+                                android:maxLines="1"
+                                android:text="—"
+                                android:textColor="@color/text_primary"
+                                android:textSize="12.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
 
@@ -539,47 +510,6 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Centered Duration Pill -->
-                <LinearLayout
-                    android:id="@+id/pillDuration"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center_horizontal"
-                    android:layout_marginTop="10dp"
-                    android:background="@drawable/bg_glass_pill"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="14dp"
-                    android:paddingVertical="6dp">
-
-                    <ImageView
-                        android:layout_width="14dp"
-                        android:layout_height="14dp"
-                        android:contentDescription="@null"
-                        android:src="@drawable/ic_clock_24"
-                        app:tint="@color/cyan_glow" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:text="@string/label_connected_for"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="11.5sp" />
-
-                    <TextView
-                        android:id="@+id/tvDuration"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:fontFamily="monospace"
-                        android:fontFeatureSettings="tnum"
-                        android:text="00:00:00"
-                        android:textColor="@color/text_primary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
                 <!-- Quick-Switch Mode Strip -->
                 <HorizontalScrollView
                     android:layout_width="match_parent"
@@ -629,6 +559,44 @@
                             android:text="@string/quick_mode_psiphon" />
                     </com.google.android.material.chip.ChipGroup>
                 </HorizontalScrollView>
+
+                <!-- Relocated Compact Glowing Version / Update Pill -->
+                <LinearLayout
+                    android:id="@+id/pillHomeVersion"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_version_pill_normal"
+                    android:clickable="true"
+                    android:contentDescription="@string/title_software_update"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="4dp">
+
+                    <ImageView
+                        android:id="@+id/ivHomeVersionRocket"
+                        android:layout_width="13dp"
+                        android:layout_height="13dp"
+                        android:layout_marginEnd="5dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_rocket_24"
+                        android:visibility="gone"
+                        app:tint="#FFB300" />
+
+                    <TextView
+                        android:id="@+id/tvHomeVersionText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:maxLines="1"
+                        android:text="v1.1.0"
+                        android:textColor="#00F0B5"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
 
@@ -654,14 +622,16 @@
             android:layout="@layout/layout_tab_soar" />
     </FrameLayout>
 
-    <!-- Floating Glassy Pill Bottom Navigation Bar -->
+    <!-- Floating Glassy Pill Bottom Navigation Bar (Always Visible) -->
     <FrameLayout
-        android:id="@+id/bottomBarContainer"
-        android:layout_width="match_parent"
+        android:id="@+id/bottom_nav_bar"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:paddingHorizontal="18dp"
-        android:paddingBottom="12dp">
+        android:layout_marginHorizontal="18dp"
+        android:layout_marginBottom="12dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
 
         <com.google.android.material.bottomnavigation.BottomNavigationView
             android:id="@+id/bottomNav"
@@ -676,4 +646,4 @@
             app:labelVisibilityMode="labeled"
             app:menu="@menu/bottom_nav_menu" />
     </FrameLayout>
-</FrameLayout>
+</androidx.constraintlayout.widget.ConstraintLayout>

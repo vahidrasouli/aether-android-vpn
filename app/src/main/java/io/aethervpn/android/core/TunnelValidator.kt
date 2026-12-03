@@ -12,7 +12,8 @@ data class ValidationResult(
     val publicIp: String,
     val warpStatus: String,
     val colo: String,
-    val latencyMs: Long
+    val latencyMs: Long,
+    val countryCode: String = ""
 )
 
 /**
@@ -284,7 +285,8 @@ object TunnelValidator {
                     publicIp = ip,
                     warpStatus = warp,
                     colo = colo.ifBlank { loc },
-                    latencyMs = latencyMs
+                    latencyMs = latencyMs,
+                    countryCode = loc
                 )
             )
         } catch (e: Exception) {

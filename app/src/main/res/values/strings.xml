@@ -129,6 +129,7 @@
     <string name="status_disconnected_subtitle">Tap the orb to secure your connection</string>
     <string name="status_connecting_subtitle">Establishing encrypted tunnel…</string>
     <string name="label_tap_to_connect">Tap to connect</string>
+    <string name="label_tap_to_cancel">Tap to cancel</string>
     <string name="label_tap_to_disconnect">Tap to disconnect</string>
     <string name="label_your_ip">Your IP</string>
     <string name="label_download">Download</string>

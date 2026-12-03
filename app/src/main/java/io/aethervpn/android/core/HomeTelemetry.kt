@@ -178,6 +178,37 @@ object HomeTelemetry {
         return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
     }
 
+    /**
+     * Converts a 2-letter ISO 3166-1 alpha-2 country code (e.g. `"DE"`, `"US"`)
+     * into its regional-indicator flag emoji (e.g. `"🇩🇪"`, `"🇺🇸"`).
+     * Returns `""` for invalid or blank inputs.
+     */
+    fun countryCodeToFlagEmoji(rawCode: String): String {
+        val normalized = rawCode.trim().uppercase(Locale.US)
+        val iso = if (normalized == "UK") "GB" else normalized
+        if (iso.length != 2 || iso[0] !in 'A'..'Z' || iso[1] !in 'A'..'Z') return ""
+        val first = Character.toChars(0x1F1E6 + (iso[0].code - 'A'.code))
+        val second = Character.toChars(0x1F1E6 + (iso[1].code - 'A'.code))
+        return String(first) + String(second)
+    }
+
+    /**
+     * Formats the Hero Orb sublabel for the given [uiState].
+     */
+    fun formatHeroOrbSublabel(
+        uiState: VpnUiState,
+        elapsedSeconds: Long = 0L,
+        disconnectedLabel: String = "Tap to connect",
+        connectingLabel: String = "Tap to cancel"
+    ): String {
+        return when (uiState) {
+            VpnUiState.DISCONNECTED -> disconnectedLabel
+            VpnUiState.CONNECTING -> connectingLabel
+            VpnUiState.CONNECTED -> formatDuration(elapsedSeconds)
+            VpnUiState.DISCONNECTING -> ""
+        }
+    }
+
     fun probeGenerate204(
         socksPort: Int,
         timeoutMs: Int = DEFAULT_TIMEOUT_MS

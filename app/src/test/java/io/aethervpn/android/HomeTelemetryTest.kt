@@ -14,6 +14,7 @@ import io.aethervpn.android.core.SoarRuntimeState
 import io.aethervpn.android.core.TunnelPhase
 import io.aethervpn.android.core.TunnelSnapshot
 import io.aethervpn.android.core.VpnConfig
+import io.aethervpn.android.core.VpnUiState
 import io.aethervpn.android.ui.SparklineMath
 import io.aethervpn.android.vpn.TileStateMapper
 import org.junit.Assert.assertEquals
@@ -229,5 +230,36 @@ class HomeTelemetryTest {
         assertEquals(0.2f, norm[0], 0.001f)
         assertEquals(0.5f, norm[1], 0.001f)
         assertEquals(1.0f, norm[2], 0.001f)
+    }
+
+    @Test
+    fun countryCodeToFlagEmoji_convertsIsoAndHandlesInvalid() {
+        assertEquals("\uD83C\uDDE9\uD83C\uDDEA", HomeTelemetry.countryCodeToFlagEmoji("DE"))
+        assertEquals("\uD83C\uDDFA\uD83C\uDDF8", HomeTelemetry.countryCodeToFlagEmoji("us"))
+        assertEquals("\uD83C\uDDEC\uD83C\uDDE7", HomeTelemetry.countryCodeToFlagEmoji(" uk "))
+        assertEquals("", HomeTelemetry.countryCodeToFlagEmoji(""))
+        assertEquals("", HomeTelemetry.countryCodeToFlagEmoji("   "))
+        assertEquals("", HomeTelemetry.countryCodeToFlagEmoji("USA"))
+        assertEquals("", HomeTelemetry.countryCodeToFlagEmoji("1A"))
+    }
+
+    @Test
+    fun heroOrbSublabel_switchesBetweenTapToConnectAndLiveTimer() {
+        assertEquals(
+            "Tap to connect",
+            HomeTelemetry.formatHeroOrbSublabel(VpnUiState.DISCONNECTED, elapsedSeconds = 99L)
+        )
+        assertEquals(
+            "Tap to cancel",
+            HomeTelemetry.formatHeroOrbSublabel(VpnUiState.CONNECTING, elapsedSeconds = 5L)
+        )
+        assertEquals(
+            "00:24:18",
+            HomeTelemetry.formatHeroOrbSublabel(VpnUiState.CONNECTED, elapsedSeconds = 24L * 60L + 18L)
+        )
+        assertEquals(
+            "",
+            HomeTelemetry.formatHeroOrbSublabel(VpnUiState.DISCONNECTING, elapsedSeconds = 12L)
+        )
     }
 }

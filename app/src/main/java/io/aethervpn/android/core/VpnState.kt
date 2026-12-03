@@ -46,6 +46,7 @@ data class TunnelSnapshot(
     val verifiedPublicIp: String? = null,
     val warpStatus: String? = null,
     val colo: String? = null,
+    val countryCode: String? = null,
     val latencyMs: Long = 0L,
     val errorMessage: String? = null,
     val connectedSinceMs: Long = 0L,

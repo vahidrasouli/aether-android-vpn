@@ -612,14 +612,8 @@ object SingBoxConfigParser {
         "iran" to "IR"
     )
 
-    fun countryCodeToFlagEmoji(rawCode: String): String {
-        val normalized = rawCode.trim().uppercase()
-        val iso = if (normalized == "UK") "GB" else normalized
-        if (iso.length != 2 || iso[0] !in 'A'..'Z' || iso[1] !in 'A'..'Z') return ""
-        val first = Character.toChars(0x1F1E6 + (iso[0].code - 'A'.code))
-        val second = Character.toChars(0x1F1E6 + (iso[1].code - 'A'.code))
-        return String(first) + String(second)
-    }
+    fun countryCodeToFlagEmoji(rawCode: String): String =
+        HomeTelemetry.countryCodeToFlagEmoji(rawCode)
 
     /**
      * Extracts a compact country badge (e.g. `🇩🇪 DE`) from [lastCountry],

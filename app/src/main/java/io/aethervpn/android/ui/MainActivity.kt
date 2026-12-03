@@ -3,14 +3,13 @@ package io.aethervpn.android.ui
 import android.Manifest
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Typeface
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -30,11 +29,13 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -119,6 +120,7 @@ class MainActivity : AppCompatActivity() {
     private var logAdapter: LogAdapter? = null
     private var orbPulseAnimator: ObjectAnimator? = null
     private var delayProbeJob: Job? = null
+    private var ipLookupJob: Job? = null
     private var debounceSaveJob: Job? = null
     private var speedCompareJob: Job? = null
     private var currentTabId: Int = R.id.nav_home
@@ -130,6 +132,9 @@ class MainActivity : AppCompatActivity() {
     private var lastRxBytes: Long = -1L
     private var lastTxBytes: Long = -1L
     private var lastStatsAtMs: Long = 0L
+    private var lastIpLookupSessionMs: Long = 0L
+    private var fallbackPublicIp: String? = null
+    private var fallbackCountryCode: String? = null
 
     private val soarVpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -327,21 +332,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupWindowInsets() {
         val baseBottomBarMargin = (12 * resources.displayMetrics.density).toInt()
-        val baseContentBottom = (84 * resources.displayMetrics.density).toInt()
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { _, windowInsets ->
             val topInsets = windowInsets.getInsets(
                 WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
             )
             val navInsets = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            binding.mainContentRoot.updatePadding(
-                top = topInsets.top,
-                bottom = baseContentBottom + navInsets.bottom
-            )
-            binding.bottomBarContainer.updatePadding(
-                bottom = baseBottomBarMargin + navInsets.bottom
-            )
+            binding.mainContentRoot.updatePadding(top = topInsets.top)
+            binding.bottomNavBar.updateLayoutParams<ConstraintLayout.LayoutParams> {
+                bottomMargin = baseBottomBarMargin + navInsets.bottom
+            }
             windowInsets
         }
+        // Prevent BottomNavigationView from consuming navigationBars bottom padding internally
+        // inside its fixed 60dp height, which would push icons/labels off-screen.
+        ViewCompat.setOnApplyWindowInsetsListener(binding.bottomNav) { _, insets -> insets }
     }
 
     private fun setupBackNavigation() {
@@ -1045,15 +1049,6 @@ class MainActivity : AppCompatActivity() {
             showServersHubSheet()
         }
 
-        binding.btnCopyIp.setOnClickListener {
-            val ipText = binding.tvPublicIp.text?.toString()?.trim().orEmpty()
-            if (ipText.isNotEmpty() && ipText != "—") {
-                val cm = getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("Exit IP", ipText))
-                toast("Copied IP: $ipText")
-            }
-        }
-
         binding.btnToggleVpn.setOnClickListener {
             if (isSoarQuickSelected && vpnUiStateMachine.current == VpnUiState.DISCONNECTED) {
                 val soarState = SoarStateStore.state.value
@@ -1410,11 +1405,43 @@ class MainActivity : AppCompatActivity() {
             effectiveDisconnecting -> VpnUiState.DISCONNECTING
             else -> VpnUiState.DISCONNECTED
         }
-        renderHeroOrb(effectiveOrbState, isError = snapshot.phase == TunnelPhase.ERROR)
+        renderHeroOrb(
+            uiState = effectiveOrbState,
+            isError = snapshot.phase == TunnelPhase.ERROR,
+            connectedSinceMs = snapshot.connectedSinceMs
+        )
 
-        binding.tvPublicIp.text = if (snapshot.verifiedPublicIp != null) {
+        if (!effectiveConnected) {
+            ipLookupJob?.cancel()
+            ipLookupJob = null
+            lastIpLookupSessionMs = 0L
+            fallbackPublicIp = null
+            fallbackCountryCode = null
+        } else if (snapshot.verifiedPublicIp == null &&
+            lastIpLookupSessionMs != snapshot.connectedSinceMs &&
+            ipLookupJob?.isActive != true
+        ) {
+            lastIpLookupSessionMs = snapshot.connectedSinceMs
+            triggerSingleConnectedIpLookup()
+        }
+
+        val displayIp = snapshot.verifiedPublicIp ?: if (effectiveConnected) fallbackPublicIp else null
+        val displayCountryCode = snapshot.countryCode ?: if (effectiveConnected) fallbackCountryCode else null
+        val flagEmoji = if (effectiveConnected && displayIp != null) {
+            HomeTelemetry.countryCodeToFlagEmoji(displayCountryCode.orEmpty())
+        } else {
+            ""
+        }
+        if (flagEmoji.isNotEmpty()) {
+            binding.tvPublicIpFlag.text = flagEmoji
+            binding.tvPublicIpFlag.visibility = View.VISIBLE
+        } else {
+            binding.tvPublicIpFlag.text = ""
+            binding.tvPublicIpFlag.visibility = View.GONE
+        }
+        binding.tvPublicIp.text = if (displayIp != null) {
             val colo = snapshot.colo?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
-            "${snapshot.verifiedPublicIp}$colo"
+            "$displayIp$colo"
         } else {
             "—"
         }
@@ -1432,7 +1459,6 @@ class MainActivity : AppCompatActivity() {
             binding.tvTrafficUpload.text = "0 B/s"
             binding.sparklineDownload.reset()
             binding.sparklineUpload.reset()
-            binding.tvDuration.text = "00:00:00"
             binding.tvDelayPill.text = getString(R.string.delay_tap_short)
             binding.tvDelayPill.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
         }
@@ -1441,7 +1467,35 @@ class MainActivity : AppCompatActivity() {
         updateSpeedCompareButtonVisibility()
     }
 
-    private fun renderHeroOrb(uiState: VpnUiState, isError: Boolean) {
+    private fun triggerSingleConnectedIpLookup() {
+        val socksPort = if (SoarStateStore.state.value.isConnected) {
+            SoarEngineManager.DEFAULT_LISTEN_PORT
+        } else {
+            cachedConfig?.effectiveSocksPort ?: VpnConfig.DEFAULT_SOCKS_PORT
+        }
+        ipLookupJob?.cancel()
+        ipLookupJob = lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                TunnelValidator.validate(
+                    socksPort = socksPort,
+                    requireWarpOverride = false,
+                    maxAttempts = 1
+                )
+            }
+            if (!isActive) return@launch
+            result.onSuccess { verified ->
+                fallbackPublicIp = verified.publicIp
+                fallbackCountryCode = verified.countryCode.ifBlank { null }
+                renderHomeState(VpnStateStore.state.value)
+            }
+        }
+    }
+
+    private fun renderHeroOrb(
+        uiState: VpnUiState,
+        isError: Boolean,
+        connectedSinceMs: Long = 0L
+    ) {
         when (uiState) {
             VpnUiState.DISCONNECTED -> {
                 stopOrbPulse()
@@ -1452,7 +1506,12 @@ class MainActivity : AppCompatActivity() {
                 binding.ivHeroOrbPower.imageTintList =
                     ColorStateList.valueOf(ContextCompat.getColor(this, tint))
                 binding.tvOrbActionLabel.text = getString(R.string.action_connect)
-                binding.tvOrbActionSublabel.text = getString(R.string.label_tap_to_connect)
+                binding.tvOrbActionSublabel.typeface = Typeface.DEFAULT
+                binding.tvOrbActionSublabel.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+                binding.tvOrbActionSublabel.text = HomeTelemetry.formatHeroOrbSublabel(
+                    uiState = VpnUiState.DISCONNECTED,
+                    disconnectedLabel = getString(R.string.label_tap_to_connect)
+                )
                 binding.btnToggleVpn.isEnabled = true
                 binding.btnToggleVpn.contentDescription = getString(R.string.action_connect)
             }
@@ -1462,8 +1521,13 @@ class MainActivity : AppCompatActivity() {
                 binding.heroOrbInnerCircle.setBackgroundResource(R.drawable.bg_hero_orb_inner_connecting)
                 binding.ivHeroOrbPower.imageTintList =
                     ColorStateList.valueOf(ContextCompat.getColor(this, R.color.warning_text))
-                binding.tvOrbActionLabel.text = getString(R.string.action_cancel)
-                binding.tvOrbActionSublabel.text = getString(R.string.status_connecting_badge)
+                binding.tvOrbActionLabel.text = getString(R.string.status_connecting_badge)
+                binding.tvOrbActionSublabel.typeface = Typeface.DEFAULT
+                binding.tvOrbActionSublabel.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+                binding.tvOrbActionSublabel.text = HomeTelemetry.formatHeroOrbSublabel(
+                    uiState = VpnUiState.CONNECTING,
+                    connectingLabel = getString(R.string.label_tap_to_cancel)
+                )
                 binding.btnToggleVpn.isEnabled = true
                 binding.btnToggleVpn.contentDescription = getString(R.string.action_cancel)
                 startOrbPulse()
@@ -1476,7 +1540,15 @@ class MainActivity : AppCompatActivity() {
                 binding.ivHeroOrbPower.imageTintList =
                     ColorStateList.valueOf(ContextCompat.getColor(this, R.color.emerald_glow))
                 binding.tvOrbActionLabel.text = getString(R.string.action_disconnect)
-                binding.tvOrbActionSublabel.text = getString(R.string.label_tap_to_disconnect)
+                binding.tvOrbActionSublabel.typeface = Typeface.MONOSPACE
+                binding.tvOrbActionSublabel.setTextColor(ContextCompat.getColor(this, R.color.emerald_glow))
+                val elapsedSec = if (connectedSinceMs > 0L) {
+                    ((System.currentTimeMillis() - connectedSinceMs) / 1000L).coerceAtLeast(0L)
+                } else 0L
+                binding.tvOrbActionSublabel.text = HomeTelemetry.formatHeroOrbSublabel(
+                    uiState = VpnUiState.CONNECTED,
+                    elapsedSeconds = elapsedSec
+                )
                 binding.btnToggleVpn.isEnabled = true
                 binding.btnToggleVpn.contentDescription = getString(R.string.action_disconnect)
             }
@@ -1488,7 +1560,9 @@ class MainActivity : AppCompatActivity() {
                 binding.ivHeroOrbPower.imageTintList =
                     ColorStateList.valueOf(ContextCompat.getColor(this, R.color.text_secondary))
                 binding.tvOrbActionLabel.text = getString(R.string.status_disconnecting)
-                binding.tvOrbActionSublabel.text = ""
+                binding.tvOrbActionSublabel.typeface = Typeface.DEFAULT
+                binding.tvOrbActionSublabel.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+                binding.tvOrbActionSublabel.text = HomeTelemetry.formatHeroOrbSublabel(VpnUiState.DISCONNECTING)
                 binding.btnToggleVpn.isEnabled = false
                 binding.btnToggleVpn.contentDescription = getString(R.string.status_disconnecting)
             }
@@ -1539,7 +1613,10 @@ class MainActivity : AppCompatActivity() {
         val elapsedSec = if (snapshot.connectedSinceMs > 0L) {
             ((now - snapshot.connectedSinceMs) / 1000L).coerceAtLeast(0L)
         } else 0L
-        binding.tvDuration.text = HomeTelemetry.formatDuration(elapsedSec)
+        binding.tvOrbActionSublabel.text = HomeTelemetry.formatHeroOrbSublabel(
+            uiState = VpnUiState.CONNECTED,
+            elapsedSeconds = elapsedSec
+        )
     }
 
     private fun refreshIdentityAndDiagnostics() {
