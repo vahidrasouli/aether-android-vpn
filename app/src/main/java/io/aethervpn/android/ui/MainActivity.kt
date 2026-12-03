@@ -1476,7 +1476,7 @@ class MainActivity : AppCompatActivity() {
         ipLookupJob?.cancel()
         ipLookupJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                TunnelValidator.validate(
+                TunnelValidator.verifyThroughSocks(
                     socksPort = socksPort,
                     requireWarpOverride = false,
                     maxAttempts = 1
