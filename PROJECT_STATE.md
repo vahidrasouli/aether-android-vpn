@@ -8,6 +8,7 @@
   - **HEV SOCKS5 Tunnel** (`heiher/hev-socks5-tunnel` `2.20.0`, `libhev-socks5-tunnel.so`): TUN-to-SOCKS5 (`127.0.0.1:1819`), `TProxyService` JNI.
   - **Psiphon Tunnel Core** (`scripts/build-psiphon.sh`, Go `1.26.3`): `libpsiphon-tunnel-core.so` executed via `execve()`, patched with `FRONTED-MEEK-CDN-OSSH`, S3/inproxy support.
   - **Sing-box Core** (`scripts/build-singbox.sh`, `v1.12.25`): ARM64 binary/core supporting VLESS/VMess/Trojan/SS/Hysteria2/TUIC/WG/SSH, DNS hijack, mux, and multi-hop chaining.
+  - **Soar DNS Tunnel** (`scripts/build-soar.sh`, `soar-wrapper/`, Go `1.26.3`): `libsoar.so` ARM64 DNS tunnel wrapper for extreme TCP/UDP blocking scenarios.
 - **CI/CD**: `.github/workflows/android-build.yml` (Gradle `8.9`, JDK 17, NDK `26.3.11579264`, `cargo-ndk 3.5.4`, rolling `debug-latest` pre-releases + tag-gated `v*` releases).
 
 ## 2. Completed Milestones & Architectural Decisions

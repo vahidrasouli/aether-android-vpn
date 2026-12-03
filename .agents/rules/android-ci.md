@@ -3,6 +3,13 @@
 - **No Gradle Wrapper Bootstrapping**: `gradle-wrapper.jar` is intentionally omitted; use system `gradle` or rely on CI logs.
 - **CI Log Triage**: When given a GitHub Actions build error, inspect ONLY the file/line referenced in the stack trace or the specific failing script (`scripts/build-*.sh`). Do NOT scan `native/` or `app/src/` broadly.
 - **Keep `PROJECT_STATE.md` Compact**: Always keep `PROJECT_STATE.md` strictly under 120 lines when updating milestones.
-- **Automated CI Log Fetching (Zero Full-Log Reads)**: When autonomously investigating a failed GitHub Actions run (`gh run view` or GitHub MCP), NEVER fetch full job logs (`--log`). ALWAYS use `gh run view <run-id> --log-failed | tail -n 80` (or inspect only `::error::` annotations) so only the final failure trace enters context.
+- **Banned Browser for GitHub**: NEVER open the browser (`browser_subagent`) to inspect GitHub Actions, PRs, or logs. Always use the `gh` CLI in terminal.
+- **Surgical CI Log Extraction**: When checking a failed GitHub Actions run, NEVER fetch full logs. Run:
+  `gh run view <run-id> --log-failed | grep -E "^.*(e: file://|ERROR:|::error::|FAILURE:)" -A 3 | tail -n 60`
+  This extracts ONLY the exact compiler error lines and skips Gradle stack traces completely.
 - **Stop-After-Root-Cause**: Once the failing step and stack trace are identified from the 80-line tail, inspect ONLY the exact file and line number mentioned—do NOT run broad searches across `app/` or `native/`.
+- **Direct File Inspection**: Inspect `.kt` and `.xml` files directly via file-read tools rather than writing temporary Python scripts in `scratch/` to parse bindings.
+- **Architecture & UI Constraints**: This project strictly uses **Kotlin + XML ViewBinding + Material 3** (NO Jetpack Compose). Never introduce Compose dependencies, annotations, or UI components.
+- **Native ABI & 16KB Page Alignment**: Target ABI is strictly `arm64-v8a` (`minSdk 26`, `targetSdk 35`). Any native C/C++/Rust/Go linker change must preserve **16KB ELF PT_LOAD alignment** (verified in CI via `readelf -l`).
+- **Four-Engine Coexistence**: Maintain clean separation across the 4 native cores in `app/src/main/jniLibs/arm64-v8a/`: `libaether_jni.so` (Rust WARP/MASQUE), `libsing-box.so` (v1.12.25), `libpsiphon-tunnel-core.so`, and `libsoar.so` (DNS tunnel), bridged via `libhev-socks5-tunnel.so`.
 - **Direct File Inspection**: Inspect `.kt` and `.xml` files directly via file-read tools rather than writing temporary Python scripts in `scratch/` to parse bindings.

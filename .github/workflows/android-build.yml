@@ -59,7 +59,7 @@ jobs:
           validate-wrappers: false
 
       - name: Fail-fast Kotlin compilation and unit tests
-        run: gradle --max-workers=2 --quiet --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest
+        run: gradle --max-workers=2 --quiet :app:compileDebugKotlin :app:testDebugUnitTest
 
       - name: Cache compiled ARM64 libaether_jni.so
         id: cache-aether-jni
@@ -307,7 +307,7 @@ jobs:
           echo "libpsiphon-tunnel-core.so ELF properties (ELFCLASS64, EM_AARCH64) & FRONTED-MEEK-CDN-OSSH verified."
 
       - name: Assemble ARM64 Debug APK (bounded workers)
-        run: gradle --max-workers=2 --quiet --stacktrace :app:assembleDebug
+        run: gradle --max-workers=2 --quiet :app:assembleDebug
 
       - name: Verify APK structure and native libraries
         run: |
