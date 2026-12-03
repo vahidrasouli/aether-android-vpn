@@ -14,7 +14,13 @@ data class SingBoxProfile(
     val lastExitIp: String? = null,
     val lastCountry: String? = null,
     val subscriptionId: String? = null,
-    val subscriptionName: String? = null
+    val subscriptionName: String? = null,
+    val tlsFragmentEnabled: Boolean = false,
+    val tlsFragmentFallbackDelay: String = "500ms",
+    val utlsEnabled: Boolean = false,
+    val utlsFingerprint: String = "chrome",
+    val echEnabled: Boolean = false,
+    val echConfig: String = ""
 )
 
 data class SingBoxSubscription(
@@ -62,7 +68,13 @@ object SingBoxProfileRepository {
                             lastExitIp = o.optString("lastExitIp").takeIf { it.isNotBlank() },
                             lastCountry = o.optString("lastCountry").takeIf { it.isNotBlank() },
                             subscriptionId = o.optString("subscriptionId").takeIf { it.isNotBlank() },
-                            subscriptionName = o.optString("subscriptionName").takeIf { it.isNotBlank() }
+                            subscriptionName = o.optString("subscriptionName").takeIf { it.isNotBlank() },
+                            tlsFragmentEnabled = o.optBoolean("tlsFragmentEnabled", false),
+                            tlsFragmentFallbackDelay = o.optString("tlsFragmentFallbackDelay").ifBlank { "500ms" },
+                            utlsEnabled = o.optBoolean("utlsEnabled", false),
+                            utlsFingerprint = o.optString("utlsFingerprint").ifBlank { "chrome" },
+                            echEnabled = o.optBoolean("echEnabled", false),
+                            echConfig = o.optString("echConfig", "")
                         )
                     )
                 }
@@ -96,6 +108,12 @@ object SingBoxProfileRepository {
                 if (!p.lastCountry.isNullOrBlank()) put("lastCountry", p.lastCountry)
                 if (!p.subscriptionId.isNullOrBlank()) put("subscriptionId", p.subscriptionId)
                 if (!p.subscriptionName.isNullOrBlank()) put("subscriptionName", p.subscriptionName)
+                if (p.tlsFragmentEnabled) put("tlsFragmentEnabled", true)
+                if (p.tlsFragmentFallbackDelay != "500ms") put("tlsFragmentFallbackDelay", p.tlsFragmentFallbackDelay)
+                if (p.utlsEnabled) put("utlsEnabled", true)
+                if (p.utlsFingerprint != "chrome") put("utlsFingerprint", p.utlsFingerprint)
+                if (p.echEnabled) put("echEnabled", true)
+                if (p.echConfig.isNotBlank()) put("echConfig", p.echConfig)
             })
         }
         val subArr = JSONArray()
@@ -126,7 +144,13 @@ object SingBoxProfileRepository {
             id = UUID.randomUUID().toString(),
             name = parsed.name,
             protocol = parsed.protocol,
-            rawUriOrJson = rawUriOrJson.trim()
+            rawUriOrJson = rawUriOrJson.trim(),
+            tlsFragmentEnabled = parsed.tlsFragmentEnabled,
+            tlsFragmentFallbackDelay = parsed.tlsFragmentFallbackDelay,
+            utlsEnabled = parsed.utlsEnabled,
+            utlsFingerprint = parsed.utlsFingerprint,
+            echEnabled = parsed.echEnabled,
+            echConfig = parsed.echConfig
         )
         val current = load(filesDir)
         val updated = current.copy(
@@ -201,7 +225,13 @@ object SingBoxProfileRepository {
                 protocol = parsed.protocol,
                 rawUriOrJson = rawLine,
                 subscriptionId = subscriptionId,
-                subscriptionName = subName
+                subscriptionName = subName,
+                tlsFragmentEnabled = parsed.tlsFragmentEnabled,
+                tlsFragmentFallbackDelay = parsed.tlsFragmentFallbackDelay,
+                utlsEnabled = parsed.utlsEnabled,
+                utlsFingerprint = parsed.utlsFingerprint,
+                echEnabled = parsed.echEnabled,
+                echConfig = parsed.echConfig
             )
         }
         val keptProfiles = current.profiles.filterNot { it.subscriptionId == subscriptionId }
@@ -235,7 +265,13 @@ object SingBoxProfileRepository {
                 protocol = parsed.protocol,
                 rawUriOrJson = rawLine,
                 subscriptionId = subscriptionId,
-                subscriptionName = subscriptionName
+                subscriptionName = subscriptionName,
+                tlsFragmentEnabled = parsed.tlsFragmentEnabled,
+                tlsFragmentFallbackDelay = parsed.tlsFragmentFallbackDelay,
+                utlsEnabled = parsed.utlsEnabled,
+                utlsFingerprint = parsed.utlsFingerprint,
+                echEnabled = parsed.echEnabled,
+                echConfig = parsed.echConfig
             )
         }
         val current = load(filesDir)
@@ -304,7 +340,13 @@ object SingBoxProfileRepository {
                     rawUriOrJson = trimmedRaw,
                     lastPingMs = if (uriChanged) null else existing.lastPingMs,
                     lastExitIp = if (uriChanged) null else existing.lastExitIp,
-                    lastCountry = if (uriChanged) null else existing.lastCountry
+                    lastCountry = if (uriChanged) null else existing.lastCountry,
+                    tlsFragmentEnabled = if (uriChanged) parsed.tlsFragmentEnabled else existing.tlsFragmentEnabled,
+                    tlsFragmentFallbackDelay = if (uriChanged) parsed.tlsFragmentFallbackDelay else existing.tlsFragmentFallbackDelay,
+                    utlsEnabled = if (uriChanged) parsed.utlsEnabled else existing.utlsEnabled,
+                    utlsFingerprint = if (uriChanged) parsed.utlsFingerprint else existing.utlsFingerprint,
+                    echEnabled = if (uriChanged) parsed.echEnabled else existing.echEnabled,
+                    echConfig = if (uriChanged) parsed.echConfig else existing.echConfig
                 )
                 updatedProfile = next
                 next

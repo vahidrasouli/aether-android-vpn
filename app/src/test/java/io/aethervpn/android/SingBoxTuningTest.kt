@@ -286,4 +286,106 @@ class SingBoxTuningTest {
         val hy2Runtime = JSONObject(SingBoxConfigParser.buildRuntimeConfig(sampleHy2Uri, config = cfg).getOrThrow())
         assertFalse(hy2Runtime.getJSONArray("outbounds").getJSONObject(0).has("multiplex"))
     }
+
+    @Test
+    fun standardTlsOutboundEmitsFragmentUtlsAndEchInSingBox112Json() {
+        val autoEchCfg = VpnConfig(
+            sbTlsFragment = true,
+            sbTlsFragmentFallbackDelay = "350ms",
+            sbUtlsEnabled = true,
+            sbUtlsFingerprint = "firefox",
+            sbEchEnabled = true,
+            sbEchConfig = ""
+        )
+        val autoRuntime = JSONObject(
+            SingBoxConfigParser.buildRuntimeConfig(sampleVlessUri, config = autoEchCfg).getOrThrow()
+        )
+        val autoTls = autoRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
+        assertTrue(autoTls.getBoolean("fragment"))
+        assertEquals("350ms", autoTls.getString("fragment_fallback_delay"))
+        val utls = autoTls.getJSONObject("utls")
+        assertTrue(utls.getBoolean("enabled"))
+        assertEquals("firefox", utls.getString("fingerprint"))
+        val autoEch = autoTls.getJSONObject("ech")
+        assertTrue(autoEch.getBoolean("enabled"))
+        assertFalse(autoEch.has("config"))
+
+        val customEchCfg = autoEchCfg.copy(sbEchConfig = "AEj+DQBEAQAgACBW...base64==")
+        val customRuntime = JSONObject(
+            SingBoxConfigParser.buildRuntimeConfig(sampleHy2Uri, config = customEchCfg).getOrThrow()
+        )
+        val customTls = customRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
+        assertTrue(customTls.getBoolean("fragment"))
+        assertEquals("350ms", customTls.getString("fragment_fallback_delay"))
+        assertEquals("firefox", customTls.getJSONObject("utls").getString("fingerprint"))
+        val customEch = customTls.getJSONObject("ech")
+        assertTrue(customEch.getBoolean("enabled"))
+        assertEquals("AEj+DQBEAQAgACBW...base64==", customEch.getJSONArray("config").getString(0))
+    }
+
+    @Test
+    fun realityOutboundIncludesUtlsAndStrictlyExcludesFragmentAndEch() {
+        val realityUri =
+            "vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?security=reality&sni=www.example.com&pbk=pubKey123&sid=ab12#RealityTest"
+        val cfg = VpnConfig(
+            sbTlsFragment = true,
+            sbTlsFragmentFallbackDelay = "500ms",
+            sbUtlsEnabled = true,
+            sbUtlsFingerprint = "ios",
+            sbEchEnabled = true,
+            sbEchConfig = "custom-ech"
+        )
+        val runtime = JSONObject(
+            SingBoxConfigParser.buildRuntimeConfig(realityUri, config = cfg).getOrThrow()
+        )
+        val tls = runtime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
+        assertTrue(tls.getJSONObject("reality").getBoolean("enabled"))
+        val utls = tls.getJSONObject("utls")
+        assertTrue(utls.getBoolean("enabled"))
+        assertEquals("ios", utls.getString("fingerprint"))
+        assertFalse(tls.has("fragment"))
+        assertFalse(tls.has("fragment_fallback_delay"))
+        assertFalse(tls.has("ech"))
+    }
+
+    @Test
+    fun nonTlsOutboundRemainsUnaffectedByTlsAntiCensorship() {
+        val ssUri = "ss://YWVzLTEyOC1nY206cGFzc3dvcmQ=@198.51.100.20:8388#PlainSS"
+        val cfg = VpnConfig(
+            sbTlsFragment = true,
+            sbTlsFragmentFallbackDelay = "500ms",
+            sbUtlsEnabled = true,
+            sbUtlsFingerprint = "chrome",
+            sbEchEnabled = true,
+            sbEchConfig = "custom-ech"
+        )
+        val runtime = JSONObject(
+            SingBoxConfigParser.buildRuntimeConfig(ssUri, config = cfg).getOrThrow()
+        )
+        val outbound = runtime.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("shadowsocks", outbound.getString("type"))
+        assertFalse(outbound.has("tls"))
+    }
+
+    @Test
+    fun uriQueryParametersFpEchAndFragmentParseAccurately() {
+        val uri =
+            "vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?security=tls&sni=cdn.example.com&fp=safari&ech=auto&fragment=250ms#ParamTest"
+        val parsed = SingBoxConfigParser.parse(uri).getOrThrow()
+        assertTrue(parsed.utlsEnabled)
+        assertEquals("safari", parsed.utlsFingerprint)
+        assertTrue(parsed.echEnabled)
+        assertEquals("", parsed.echConfig)
+        assertTrue(parsed.tlsFragmentEnabled)
+        assertEquals("250ms", parsed.tlsFragmentFallbackDelay)
+
+        val runtime = JSONObject(
+            SingBoxConfigParser.buildRuntimeConfig(uri, config = VpnConfig()).getOrThrow()
+        )
+        val tls = runtime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
+        assertEquals("safari", tls.getJSONObject("utls").getString("fingerprint"))
+        assertTrue(tls.getBoolean("fragment"))
+        assertEquals("250ms", tls.getString("fragment_fallback_delay"))
+        assertTrue(tls.getJSONObject("ech").getBoolean("enabled"))
+    }
 }

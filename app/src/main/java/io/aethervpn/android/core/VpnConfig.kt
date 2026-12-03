@@ -280,6 +280,11 @@ data class VpnConfig(
     val sbConnectTimeoutSec: Int = 10,
     val sbTcpFastOpen: Boolean = false,
     val sbTlsFragment: Boolean = false,
+    val sbTlsFragmentFallbackDelay: String = "500ms",
+    val sbUtlsEnabled: Boolean = false,
+    val sbUtlsFingerprint: String = "chrome",
+    val sbEchEnabled: Boolean = false,
+    val sbEchConfig: String = "",
     val sbLogLevel: String = "warn",
     val sbSpeedTestUrl: String = DEFAULT_SB_SPEED_TEST_URL
 ) {
@@ -509,6 +514,12 @@ data class VpnConfig(
 
     fun resetSingBoxTuningDefaults(): VpnConfig =
         applySingBoxTuningPreset(SingBoxTuningPreset.BALANCED).copy(
+            sbTlsFragment = false,
+            sbTlsFragmentFallbackDelay = "500ms",
+            sbUtlsEnabled = false,
+            sbUtlsFingerprint = "chrome",
+            sbEchEnabled = false,
+            sbEchConfig = "",
             sbSpeedTestUrl = DEFAULT_SB_SPEED_TEST_URL
         )
 
@@ -631,6 +642,11 @@ data class VpnConfig(
             put("sbConnectTimeoutSec", sbConnectTimeoutSec)
             put("sbTcpFastOpen", sbTcpFastOpen)
             put("sbTlsFragment", sbTlsFragment)
+            put("sbTlsFragmentFallbackDelay", sbTlsFragmentFallbackDelay)
+            put("sbUtlsEnabled", sbUtlsEnabled)
+            put("sbUtlsFingerprint", sbUtlsFingerprint)
+            put("sbEchEnabled", sbEchEnabled)
+            put("sbEchConfig", sbEchConfig)
             put("sbLogLevel", sbLogLevel)
             put("sbSpeedTestUrl", effectiveSbSpeedTestUrl())
         }.toString(2)
@@ -638,6 +654,16 @@ data class VpnConfig(
 
     companion object {
         const val LOOPBACK_HOST = "127.0.0.1"
+        val UTLS_FINGERPRINTS = listOf(
+            "chrome",
+            "firefox",
+            "safari",
+            "ios",
+            "android",
+            "edge",
+            "random",
+            "randomized"
+        )
 
         val LOOPBACK_INET4: InetAddress by lazy {
             try {
@@ -796,6 +822,11 @@ data class VpnConfig(
                 sbConnectTimeoutSec = o.optInt("sbConnectTimeoutSec", 10).coerceIn(3, 60),
                 sbTcpFastOpen = o.optBoolean("sbTcpFastOpen", false),
                 sbTlsFragment = o.optBoolean("sbTlsFragment", false),
+                sbTlsFragmentFallbackDelay = o.optString("sbTlsFragmentFallbackDelay", "500ms").trim().ifBlank { "500ms" },
+                sbUtlsEnabled = o.optBoolean("sbUtlsEnabled", false),
+                sbUtlsFingerprint = o.optString("sbUtlsFingerprint", "chrome").trim().ifBlank { "chrome" },
+                sbEchEnabled = o.optBoolean("sbEchEnabled", false),
+                sbEchConfig = o.optString("sbEchConfig", "").trim(),
                 sbLogLevel = o.optString("sbLogLevel", "warn").ifBlank { "warn" },
                 sbSpeedTestUrl = o.optString("sbSpeedTestUrl", DEFAULT_SB_SPEED_TEST_URL)
                     .trim()
@@ -870,6 +901,17 @@ data class VpnConfig(
                 sbConnectTimeoutSec = p.getInt("sb_connect_timeout_sec", 10).coerceIn(3, 60),
                 sbTcpFastOpen = p.getBoolean("sb_tcp_fast_open", false),
                 sbTlsFragment = p.getBoolean("sb_tls_fragment", false),
+                sbTlsFragmentFallbackDelay = p.getString("sb_tls_fragment_fallback_delay", "500ms")
+                    .orEmpty()
+                    .trim()
+                    .ifBlank { "500ms" },
+                sbUtlsEnabled = p.getBoolean("sb_utls_enabled", false),
+                sbUtlsFingerprint = p.getString("sb_utls_fingerprint", "chrome")
+                    .orEmpty()
+                    .trim()
+                    .ifBlank { "chrome" },
+                sbEchEnabled = p.getBoolean("sb_ech_enabled", false),
+                sbEchConfig = p.getString("sb_ech_config", "").orEmpty().trim(),
                 sbLogLevel = p.getString("sb_log_level", "warn").orEmpty().ifBlank { "warn" },
                 sbSpeedTestUrl = p.getString("sb_speed_test_url", DEFAULT_SB_SPEED_TEST_URL)
                     .orEmpty()
@@ -945,6 +987,11 @@ data class VpnConfig(
                 .putInt("sb_connect_timeout_sec", config.sbConnectTimeoutSec)
                 .putBoolean("sb_tcp_fast_open", config.sbTcpFastOpen)
                 .putBoolean("sb_tls_fragment", config.sbTlsFragment)
+                .putString("sb_tls_fragment_fallback_delay", config.sbTlsFragmentFallbackDelay.trim().ifBlank { "500ms" })
+                .putBoolean("sb_utls_enabled", config.sbUtlsEnabled)
+                .putString("sb_utls_fingerprint", config.sbUtlsFingerprint.trim().ifBlank { "chrome" })
+                .putBoolean("sb_ech_enabled", config.sbEchEnabled)
+                .putString("sb_ech_config", config.sbEchConfig.trim())
                 .putString("sb_log_level", config.sbLogLevel)
                 .putString("sb_speed_test_url", config.effectiveSbSpeedTestUrl())
                 .apply()

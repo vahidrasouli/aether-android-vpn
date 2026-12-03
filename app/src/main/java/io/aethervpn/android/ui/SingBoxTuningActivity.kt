@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
+import android.widget.ArrayAdapter
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -42,6 +43,8 @@ class SingBoxTuningActivity : AppCompatActivity() {
 
     private var activeSnackbar: Snackbar? = null
     private var bypassDomainsDebounceJob: Job? = null
+    private var tlsFragmentDelayDebounceJob: Job? = null
+    private var echConfigDebounceJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -227,6 +230,67 @@ class SingBoxTuningActivity : AppCompatActivity() {
             if (isBindingUi) return@setOnCheckedChangeListener
             updateConfig { it.copy(sbMultiplexEnabled = isChecked) }
         }
+
+        binding.switchSbTlsFragment.setOnCheckedChangeListener { _, isChecked ->
+            binding.tilSbTlsFragmentDelay.isEnabled = isChecked
+            binding.etSbTlsFragmentDelay.isEnabled = isChecked
+            if (isBindingUi) return@setOnCheckedChangeListener
+            updateConfig { it.copy(sbTlsFragment = isChecked) }
+        }
+
+        binding.etSbTlsFragmentDelay.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (isBindingUi) return
+                val nextValue = s?.toString()?.trim().orEmpty().ifBlank { "500ms" }
+                tlsFragmentDelayDebounceJob?.cancel()
+                tlsFragmentDelayDebounceJob = lifecycleScope.launch {
+                    delay(450L)
+                    updateConfig { it.copy(sbTlsFragmentFallbackDelay = nextValue) }
+                }
+            }
+        })
+
+        val utlsAdapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_dropdown_item_1line,
+            VpnConfig.UTLS_FINGERPRINTS
+        )
+        binding.actvSbUtlsFingerprint.setAdapter(utlsAdapter)
+        binding.actvSbUtlsFingerprint.setOnItemClickListener { _, _, position, _ ->
+            if (isBindingUi) return@setOnItemClickListener
+            val selected = VpnConfig.UTLS_FINGERPRINTS.getOrElse(position) { "chrome" }
+            updateConfig { it.copy(sbUtlsFingerprint = selected) }
+        }
+
+        binding.switchSbUtls.setOnCheckedChangeListener { _, isChecked ->
+            binding.tilSbUtlsFingerprint.isEnabled = isChecked
+            binding.actvSbUtlsFingerprint.isEnabled = isChecked
+            if (isBindingUi) return@setOnCheckedChangeListener
+            updateConfig { it.copy(sbUtlsEnabled = isChecked) }
+        }
+
+        binding.switchSbEch.setOnCheckedChangeListener { _, isChecked ->
+            binding.tilSbEchConfig.isEnabled = isChecked
+            binding.etSbEchConfig.isEnabled = isChecked
+            if (isBindingUi) return@setOnCheckedChangeListener
+            updateConfig { it.copy(sbEchEnabled = isChecked) }
+        }
+
+        binding.etSbEchConfig.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (isBindingUi) return
+                val nextValue = s?.toString()?.trim().orEmpty()
+                echConfigDebounceJob?.cancel()
+                echConfigDebounceJob = lifecycleScope.launch {
+                    delay(450L)
+                    updateConfig { it.copy(sbEchConfig = nextValue) }
+                }
+            }
+        })
 
         binding.chipGroupSbLogLevel.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingUi) return@setOnCheckedStateChangeListener
@@ -424,6 +488,24 @@ class SingBoxTuningActivity : AppCompatActivity() {
             )
             binding.switchSbTcpFastOpen.isChecked = cfg.sbTcpFastOpen
             binding.switchSbMultiplex.isChecked = cfg.sbMultiplexEnabled
+            binding.switchSbTlsFragment.isChecked = cfg.sbTlsFragment
+            binding.tilSbTlsFragmentDelay.isEnabled = cfg.sbTlsFragment
+            binding.etSbTlsFragmentDelay.isEnabled = cfg.sbTlsFragment
+            if (binding.etSbTlsFragmentDelay.text?.toString().orEmpty() != cfg.sbTlsFragmentFallbackDelay) {
+                binding.etSbTlsFragmentDelay.setText(cfg.sbTlsFragmentFallbackDelay)
+            }
+            binding.switchSbUtls.isChecked = cfg.sbUtlsEnabled
+            binding.tilSbUtlsFingerprint.isEnabled = cfg.sbUtlsEnabled
+            binding.actvSbUtlsFingerprint.isEnabled = cfg.sbUtlsEnabled
+            if (binding.actvSbUtlsFingerprint.text?.toString().orEmpty() != cfg.sbUtlsFingerprint) {
+                binding.actvSbUtlsFingerprint.setText(cfg.sbUtlsFingerprint, false)
+            }
+            binding.switchSbEch.isChecked = cfg.sbEchEnabled
+            binding.tilSbEchConfig.isEnabled = cfg.sbEchEnabled
+            binding.etSbEchConfig.isEnabled = cfg.sbEchEnabled
+            if (binding.etSbEchConfig.text?.toString().orEmpty() != cfg.sbEchConfig) {
+                binding.etSbEchConfig.setText(cfg.sbEchConfig)
+            }
             binding.chipGroupSbLogLevel.check(
                 when (cfg.sbLogLevel) {
                     "error" -> R.id.chipSbLogError

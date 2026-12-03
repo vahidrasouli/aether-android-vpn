@@ -10,7 +10,13 @@ data class ParsedSingBoxProfile(
     val name: String,
     val protocol: String,
     val isFullConfig: Boolean,
-    val outboundOrFullJson: JSONObject
+    val outboundOrFullJson: JSONObject,
+    val tlsFragmentEnabled: Boolean = false,
+    val tlsFragmentFallbackDelay: String = "500ms",
+    val utlsEnabled: Boolean = false,
+    val utlsFingerprint: String = "chrome",
+    val echEnabled: Boolean = false,
+    val echConfig: String = ""
 )
 
 data class BulkSingBoxParseResult(
@@ -216,8 +222,8 @@ object SingBoxConfigParser {
                             ob.put("detour", UPSTREAM_SOCKS_TAG)
                             detourApplied = true
                         }
-                        if (config.sbTlsFragment && !isSystemType) {
-                            applyTlsFragmentIfEnabled(ob)
+                        if (!isSystemType) {
+                            applyTlsAntiCensorship(ob, config, parsed)
                         }
                         if (isWarpToSingBox && !isSystemType) {
                             applyWarpChainHysteria2Defaults(ob, config)
@@ -235,13 +241,13 @@ object SingBoxConfigParser {
                     }
                     newOutbounds.put(buildUpstreamSocksOutbound(effectiveUpstreamSocksPort))
                     put("outbounds", newOutbounds)
-                } else if (config.sbTlsFragment) {
+                } else {
                     val existingOutbounds = optJSONArray("outbounds")
                     if (existingOutbounds != null) {
                         for (i in 0 until existingOutbounds.length()) {
                             val ob = existingOutbounds.optJSONObject(i) ?: continue
                             if (ob.optString("type") !in SYSTEM_OUTBOUND_TYPES) {
-                                applyTlsFragmentIfEnabled(ob)
+                                applyTlsAntiCensorship(ob, config, parsed)
                             }
                         }
                     }
@@ -267,9 +273,7 @@ object SingBoxConfigParser {
                         put("max_connections", 4)
                     })
                 }
-                if (config.sbTlsFragment) {
-                    applyTlsFragmentIfEnabled(this)
-                }
+                applyTlsAntiCensorship(this, config, parsed)
                 if (isWarpToSingBox) {
                     applyWarpChainHysteria2Defaults(this, config)
                 }
@@ -801,6 +805,7 @@ object SingBoxConfigParser {
     private val TCP_BASED_OUTBOUND_TYPES = setOf("vmess", "vless", "trojan", "shadowsocks", "socks", "http")
     private val MULTIPLEX_SUPPORTED_TYPES = setOf("vmess", "vless", "trojan", "shadowsocks")
     private val QUIC_OUTBOUND_TYPES = setOf("hysteria2", "hy2", "tuic")
+    private val TLS_ELIGIBLE_OUTBOUND_TYPES = setOf("vless", "trojan", "vmess", "hysteria2", "tuic")
 
     fun isQuicOutbound(rawUriOrJson: String, fallbackProtocol: String = ""): Boolean {
         val parsed = parse(rawUriOrJson).getOrNull()
@@ -937,7 +942,19 @@ object SingBoxConfigParser {
             buildTransportObject(params)?.let { put("transport", it) }
         }
 
-        return ParsedSingBoxProfile(name = name, protocol = "VLESS", isFullConfig = false, outboundOrFullJson = outbound)
+        val tlsParams = extractTlsAntiCensorshipParams(params)
+        return ParsedSingBoxProfile(
+            name = name,
+            protocol = "VLESS",
+            isFullConfig = false,
+            outboundOrFullJson = outbound,
+            tlsFragmentEnabled = tlsParams.tlsFragmentEnabled,
+            tlsFragmentFallbackDelay = tlsParams.tlsFragmentFallbackDelay,
+            utlsEnabled = tlsParams.utlsEnabled,
+            utlsFingerprint = tlsParams.utlsFingerprint,
+            echEnabled = tlsParams.echEnabled,
+            echConfig = tlsParams.echConfig
+        )
     }
 
     private fun parseVmess(uriStr: String, customName: String?): ParsedSingBoxProfile {
@@ -964,6 +981,8 @@ object SingBoxConfigParser {
         v.optString("sni").takeIf { it.isNotBlank() }?.let { params["sni"] = it }
         v.optString("alpn").takeIf { it.isNotBlank() }?.let { params["alpn"] = it }
         v.optString("fp").takeIf { it.isNotBlank() }?.let { params["fp"] = it }
+        v.optString("ech").takeIf { it.isNotBlank() }?.let { params["ech"] = it }
+        v.optString("fragment").takeIf { it.isNotBlank() }?.let { params["fragment"] = it }
 
         val outbound = JSONObject().apply {
             put("type", "vmess")
@@ -979,7 +998,19 @@ object SingBoxConfigParser {
             buildTransportObject(params)?.let { put("transport", it) }
         }
 
-        return ParsedSingBoxProfile(name = name, protocol = "VMess", isFullConfig = false, outboundOrFullJson = outbound)
+        val tlsParams = extractTlsAntiCensorshipParams(params)
+        return ParsedSingBoxProfile(
+            name = name,
+            protocol = "VMess",
+            isFullConfig = false,
+            outboundOrFullJson = outbound,
+            tlsFragmentEnabled = tlsParams.tlsFragmentEnabled,
+            tlsFragmentFallbackDelay = tlsParams.tlsFragmentFallbackDelay,
+            utlsEnabled = tlsParams.utlsEnabled,
+            utlsFingerprint = tlsParams.utlsFingerprint,
+            echEnabled = tlsParams.echEnabled,
+            echConfig = tlsParams.echConfig
+        )
     }
 
     private fun parseTrojan(uriStr: String, customName: String?): ParsedSingBoxProfile {
@@ -1005,7 +1036,19 @@ object SingBoxConfigParser {
             buildTransportObject(params)?.let { put("transport", it) }
         }
 
-        return ParsedSingBoxProfile(name = name, protocol = "Trojan", isFullConfig = false, outboundOrFullJson = outbound)
+        val tlsParams = extractTlsAntiCensorshipParams(params)
+        return ParsedSingBoxProfile(
+            name = name,
+            protocol = "Trojan",
+            isFullConfig = false,
+            outboundOrFullJson = outbound,
+            tlsFragmentEnabled = tlsParams.tlsFragmentEnabled,
+            tlsFragmentFallbackDelay = tlsParams.tlsFragmentFallbackDelay,
+            utlsEnabled = tlsParams.utlsEnabled,
+            utlsFingerprint = tlsParams.utlsFingerprint,
+            echEnabled = tlsParams.echEnabled,
+            echConfig = tlsParams.echConfig
+        )
     }
 
     private fun parseShadowsocks(uriStr: String, customName: String?): ParsedSingBoxProfile {
@@ -1109,7 +1152,19 @@ object SingBoxConfigParser {
             })
         }
 
-        return ParsedSingBoxProfile(name = name, protocol = "HY2", isFullConfig = false, outboundOrFullJson = outbound)
+        val tlsParams = extractTlsAntiCensorshipParams(params)
+        return ParsedSingBoxProfile(
+            name = name,
+            protocol = "HY2",
+            isFullConfig = false,
+            outboundOrFullJson = outbound,
+            tlsFragmentEnabled = tlsParams.tlsFragmentEnabled,
+            tlsFragmentFallbackDelay = tlsParams.tlsFragmentFallbackDelay,
+            utlsEnabled = tlsParams.utlsEnabled,
+            utlsFingerprint = tlsParams.utlsFingerprint,
+            echEnabled = tlsParams.echEnabled,
+            echConfig = tlsParams.echConfig
+        )
     }
 
     private fun parseHysteria1(uriStr: String, customName: String?): ParsedSingBoxProfile {
@@ -1404,11 +1459,102 @@ object SingBoxConfigParser {
         return String(Base64.getDecoder().decode(padded), Charsets.UTF_8)
     }
 
-    private fun applyTlsFragmentIfEnabled(outbound: JSONObject) {
+    private data class TlsAntiCensorshipParams(
+        val tlsFragmentEnabled: Boolean = false,
+        val tlsFragmentFallbackDelay: String = "500ms",
+        val utlsEnabled: Boolean = false,
+        val utlsFingerprint: String = "chrome",
+        val echEnabled: Boolean = false,
+        val echConfig: String = ""
+    )
+
+    private fun extractTlsAntiCensorshipParams(params: Map<String, String>): TlsAntiCensorshipParams {
+        val rawFp = params["fp"]?.trim().orEmpty()
+        val utlsEnabled = rawFp.isNotEmpty()
+        val utlsFingerprint = if (utlsEnabled) rawFp else "chrome"
+
+        val rawEch = params["ech"]?.trim().orEmpty()
+        val (echEnabled, echConfig) = when {
+            rawEch.isEmpty() || rawEch == "0" || rawEch.equals("false", ignoreCase = true) -> false to ""
+            isTruthy(rawEch) || rawEch.equals("auto", ignoreCase = true) -> true to ""
+            else -> true to rawEch
+        }
+
+        val rawFrag = params["fragment"]?.trim().orEmpty()
+        val (fragEnabled, fragDelay) = when {
+            rawFrag.isEmpty() || rawFrag == "0" || rawFrag.equals("false", ignoreCase = true) -> false to "500ms"
+            isTruthy(rawFrag) -> true to "500ms"
+            else -> true to rawFrag
+        }
+
+        return TlsAntiCensorshipParams(
+            tlsFragmentEnabled = fragEnabled,
+            tlsFragmentFallbackDelay = fragDelay,
+            utlsEnabled = utlsEnabled,
+            utlsFingerprint = utlsFingerprint,
+            echEnabled = echEnabled,
+            echConfig = echConfig
+        )
+    }
+
+    private fun applyTlsAntiCensorship(
+        outbound: JSONObject,
+        config: VpnConfig,
+        parsed: ParsedSingBoxProfile? = null
+    ) {
+        if (outbound.optString("type").lowercase() !in TLS_ELIGIBLE_OUTBOUND_TYPES) return
         val tls = outbound.optJSONObject("tls") ?: return
         if (!tls.optBoolean("enabled", false)) return
-        tls.put("fragment", true)
-        tls.put("fragment_fallback_delay", "500ms")
+
+        val isReality = tls.optJSONObject("reality")?.optBoolean("enabled", false) == true
+
+        // uTLS applies to BOTH standard TLS and Reality outbounds.
+        val utlsEnabled = config.sbUtlsEnabled || (parsed?.utlsEnabled == true)
+        if (utlsEnabled) {
+            val selectedFp = when {
+                config.sbUtlsEnabled -> config.sbUtlsFingerprint.trim().ifBlank { "chrome" }
+                else -> parsed?.utlsFingerprint?.trim().orEmpty().ifBlank { "chrome" }
+            }
+            if (config.sbUtlsEnabled || !tls.has("utls")) {
+                tls.put("utls", JSONObject().apply {
+                    put("enabled", true)
+                    put("fingerprint", selectedFp)
+                })
+            }
+        }
+
+        // TLS Fragmentation and ECH apply STRICTLY to standard TLS only (never Reality).
+        if (isReality) return
+
+        val fragEnabled = config.sbTlsFragment || (parsed?.tlsFragmentEnabled == true)
+        if (fragEnabled) {
+            val delay = when {
+                config.sbTlsFragment -> config.sbTlsFragmentFallbackDelay.trim()
+                else -> parsed?.tlsFragmentFallbackDelay?.trim().orEmpty()
+            }
+            tls.put("fragment", true)
+            if (delay.isNotBlank()) {
+                tls.put("fragment_fallback_delay", delay)
+            }
+        }
+
+        val echEnabled = config.sbEchEnabled || (parsed?.echEnabled == true)
+        if (echEnabled) {
+            val rawConfig = when {
+                config.sbEchEnabled && config.sbEchConfig.isNotBlank() -> config.sbEchConfig.trim()
+                parsed?.echEnabled == true -> parsed.echConfig.trim()
+                else -> ""
+            }
+            tls.put("ech", JSONObject().apply {
+                put("enabled", true)
+                if (rawConfig.isNotBlank()) {
+                    val configLines = rawConfig.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                    if (configLines.isNotEmpty()) {
+                        put("config", JSONArray(configLines))
+                    }
+                }
+            })
+        }
     }
 
     private fun isTruthy(value: String?): Boolean {
