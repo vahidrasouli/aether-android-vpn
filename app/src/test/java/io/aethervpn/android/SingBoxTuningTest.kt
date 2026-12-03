@@ -3,6 +3,8 @@ package io.aethervpn.android
 import io.aethervpn.android.core.SingBoxBlockQuicMode
 import io.aethervpn.android.core.SingBoxConfigParser
 import io.aethervpn.android.core.SingBoxEngineManager
+import io.aethervpn.android.core.SingBoxProfileRepository
+import io.aethervpn.android.core.SingBoxRuleSetManager
 import io.aethervpn.android.core.SingBoxTuningPreset
 import io.aethervpn.android.core.VpnConfig
 import org.json.JSONObject
@@ -10,9 +12,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class SingBoxTuningTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private val sampleVlessUri =
         "vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?type=tcp&security=tls#TestVless"
@@ -387,5 +394,141 @@ class SingBoxTuningTest {
         assertTrue(tls.getBoolean("fragment"))
         assertEquals("250ms", tls.getString("fragment_fallback_delay"))
         assertTrue(tls.getJSONObject("ech").getBoolean("enabled"))
+    }
+
+    @Test
+    fun srsRuleSetAndCacheFileEmitValidSingBox112JsonWithLocalFallback() {
+        val ruleSetsDir = tempFolder.newFolder("rulesets")
+        val cacheDbFile = java.io.File(tempFolder.root, "singbox_cache.db")
+        val preCachedAds = java.io.File(ruleSetsDir, "${SingBoxRuleSetManager.TAG_ADS}.srs").apply {
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+        }
+
+        val runtime = JSONObject(
+            SingBoxConfigParser.buildRuntimeConfig(
+                rawUriOrJson = sampleVlessUri,
+                adBlockSrsEnabled = true,
+                bypassDomesticLanEnabled = true,
+                ruleSetsDir = ruleSetsDir,
+                cacheDbFile = cacheDbFile
+            ).getOrThrow()
+        )
+
+        val cacheFile = runtime.getJSONObject("experimental").getJSONObject("cache_file")
+        assertTrue(cacheFile.getBoolean("enabled"))
+        assertEquals(cacheDbFile.absolutePath, cacheFile.getString("path"))
+
+        val ruleSets = runtime.getJSONObject("route").getJSONArray("rule_set")
+        assertEquals(3, ruleSets.length())
+
+        val adsSet = ruleSets.getJSONObject(0)
+        assertEquals(SingBoxRuleSetManager.TAG_ADS, adsSet.getString("tag"))
+        assertEquals("binary", adsSet.getString("format"))
+        assertEquals("local", adsSet.getString("type"))
+        assertEquals(preCachedAds.absolutePath, adsSet.getString("path"))
+
+        val geositeIr = ruleSets.getJSONObject(1)
+        assertEquals(SingBoxRuleSetManager.TAG_GEOSITE_IR, geositeIr.getString("tag"))
+        assertEquals("binary", geositeIr.getString("format"))
+        assertEquals("remote", geositeIr.getString("type"))
+        assertEquals("proxy", geositeIr.getString("download_detour"))
+
+        val geoipIr = ruleSets.getJSONObject(2)
+        assertEquals(SingBoxRuleSetManager.TAG_GEOIP_IR, geoipIr.getString("tag"))
+        assertEquals("binary", geoipIr.getString("format"))
+        assertEquals("remote", geoipIr.getString("type"))
+        assertEquals("proxy", geoipIr.getString("download_detour"))
+    }
+
+    @Test
+    fun adBlockSrsEnabledEmitsRejectActionWithoutLegacyBlockOutbound() {
+        val runtime = JSONObject(
+            SingBoxConfigParser.buildRuntimeConfig(
+                rawUriOrJson = sampleVlessUri,
+                adBlockSrsEnabled = true
+            ).getOrThrow()
+        )
+
+        val rules = runtime.getJSONObject("route").getJSONArray("rules")
+        val ruleList = (0 until rules.length()).map { rules.getJSONObject(it) }
+        val adRule = ruleList.firstOrNull {
+            val rs = it.optJSONArray("rule_set")
+            rs != null && rs.length() == 1 && rs.getString(0) == SingBoxRuleSetManager.TAG_ADS
+        }
+        assertTrue("AdBlock .srs rule must exist", adRule != null)
+        assertEquals("reject", adRule!!.getString("action"))
+        assertFalse("Deprecated outbound=block must not be emitted", adRule.has("outbound"))
+    }
+
+    @Test
+    fun bypassDomesticLanEnabledEmitsDirectRulesAndPreservesDnsAndFinalProxy() {
+        val runtime = JSONObject(
+            SingBoxConfigParser.buildRuntimeConfig(
+                rawUriOrJson = sampleVlessUri,
+                bypassDomesticLanEnabled = true
+            ).getOrThrow()
+        )
+
+        val route = runtime.getJSONObject("route")
+        assertEquals("proxy", route.getString("final"))
+        val rules = route.getJSONArray("rules")
+        val ruleList = (0 until rules.length()).map { rules.getJSONObject(it) }
+
+        assertTrue(
+            ruleList.any { it.optBoolean("ip_is_private", false) && it.optString("outbound") == "direct" }
+        )
+        assertTrue(
+            ruleList.any {
+                val rs = it.optJSONArray("rule_set")
+                rs != null &&
+                    rs.length() == 2 &&
+                    rs.getString(0) == SingBoxRuleSetManager.TAG_GEOSITE_IR &&
+                    rs.getString(1) == SingBoxRuleSetManager.TAG_GEOIP_IR &&
+                    it.optString("outbound") == "direct"
+            }
+        )
+        assertTrue(ruleList.any { it.optString("protocol") == "dns" && it.optString("action") == "hijack-dns" })
+        assertEquals("dns-remote", runtime.getJSONObject("dns").getString("final"))
+    }
+
+    @Test
+    fun disabledSrsTogglesOmitRuleSetEntriesAndPersistInRepository() {
+        val runtime = JSONObject(
+            SingBoxConfigParser.buildRuntimeConfig(
+                rawUriOrJson = sampleVlessUri,
+                adBlockSrsEnabled = false,
+                bypassDomesticLanEnabled = false
+            ).getOrThrow()
+        )
+        val route = runtime.getJSONObject("route")
+        assertFalse(route.has("rule_set"))
+
+        val repoDir = tempFolder.newFolder("repo_srs")
+        val initial = SingBoxProfileRepository.load(repoDir)
+        assertFalse(initial.adBlockSrsEnabled)
+        assertFalse(initial.bypassDomesticLanEnabled)
+
+        val updated = SingBoxProfileRepository.updateRuleSetTuning(
+            filesDir = repoDir,
+            adBlockSrsEnabled = true,
+            bypassDomesticLanEnabled = true
+        )
+        assertTrue(updated.adBlockSrsEnabled)
+        assertTrue(updated.bypassDomesticLanEnabled)
+
+        val reloaded = SingBoxProfileRepository.load(repoDir)
+        assertTrue(reloaded.adBlockSrsEnabled)
+        assertTrue(reloaded.bypassDomesticLanEnabled)
+
+        // Verify cache manager status & clear
+        val rsDir = tempFolder.newFolder("rs_cache")
+        val dbFile = java.io.File(tempFolder.root, "singbox_cache.db")
+        assertEquals("Not cached", SingBoxRuleSetManager.getCacheStatus(rsDir, dbFile))
+        java.io.File(rsDir, "geosite-ir.srs").writeBytes(ByteArray(2048))
+        dbFile.writeBytes(ByteArray(1024))
+        val status = SingBoxRuleSetManager.getCacheStatus(rsDir, dbFile)
+        assertTrue(status.contains("KB"))
+        assertTrue(SingBoxRuleSetManager.clearCache(rsDir, dbFile))
+        assertEquals("Not cached", SingBoxRuleSetManager.getCacheStatus(rsDir, dbFile))
     }
 }

@@ -21,12 +21,13 @@
   - Phase 2 `ChainOrchestrator`: multi-hop chaining across Sing-box <-> WARP <-> Psiphon, plus Sing-box Only mode.
   - Tuned 1.12 DNS/routing (port-53 DNS hijack, TCP port 53 remote DNS, HEV `mapdns` disabled & MTU 1500 in Sing-box Only mode, 15s dial timeout, relaxed Go GC), subscription/bypass/mux, QR share/scan (`QrCodeHelper`), and bulk export.
   - Added TLS Fragmentation, uTLS fingerprint, and ECH support (`78719ae`) across `SingBoxConfigParser`, `SingBoxProfileRepository`, `VpnConfig`, `SingBoxTuningActivity`, and `SingBoxTuningTest`.
+  - Added Sing-box 1.12.25 binary rule-set (`.srs`) support: `SingBoxRuleSetManager` (`filesDir/rulesets`, `cacheDir/singbox_cache.db`), `SingBoxProfileRepository` flags (`adBlockSrsEnabled`, `bypassDomesticLanEnabled`), `SingBoxConfigParser` (`experimental.cache_file`, `route.rule_set` with local fallback & `download_detour`, `action: "reject"` AdBlock, `ip_is_private` + `geosite-ir`/`geoip-ir` direct bypass), Material 3 UI in `SingBoxTuningActivity`, and `SingBoxTuningTest` coverage.
 - **In-App Updater & Deterministic Delta Updates** (`1fb57ec`..`9a59007`): `UpdateManager` with dual-channel (stable/debug) updates, resumable downloads, download cancellation, `BsPatch` (`bsdiff`) binary delta patching, and CI-cached `libaether_jni.so` (`9a59007`) for deterministic delta patches.
 - **UI, Diagnostics & CI Rules** (`f93a542`..`86a0f17`): `TunnelValidator.verifyThroughSocks` connected IP lookup, `LinearLayout` root in `activity_main.xml` (no `ConstraintLayout` dependency), Logs tab clipboard import fix, and `.github/workflows/android-build.yml` + `.agents/rules/android-ci.md` rules (surgical CI logs, agent token optimization, and banned browser inspection).
 
 ## 3. Current State & Known Issues/Blockers
-- **Repo State**: `main` branch at commit `78719ae` (HEAD), 17 JUnit test files in `app/src/test/java/io/aethervpn/android/`.
-- **Recent Changes**: Latest commits (`0827473`..`78719ae`) added Sing-box TLS Fragmentation/uTLS/ECH (`78719ae`), enforced surgical CI log rules & banned browser inspection (`86a0f17`), cached `libaether_jni.so` for deterministic delta patches (`9a59007`), updated to 2-tab responsive home UI with orb timer/flag/SOAR settings (`5b07495`, `98719f9`), and fixed `MainActivity` IP lookup, `LinearLayout` root, and clipboard imports.
+- **Repo State**: `main` branch updated with Sing-box 1.12 `.srs` rule-set support, 17 JUnit test files in `app/src/test/java/io/aethervpn/android/`.
+- **Recent Changes**: Added Sing-box 1.12 `.srs` binary rule-set AdBlock/domestic-LAN routing & `cache_file` (`SingBoxRuleSetManager`, `SingBoxConfigParser`, `SingBoxProfileRepository`, `SingBoxTuningActivity`, `SingBoxTuningTest`); previous commits (`0827473`..`78719ae`) added TLS Fragmentation/uTLS/ECH (`78719ae`), enforced surgical CI log rules (`86a0f17`), cached `libaether_jni.so` (`9a59007`), and updated to 2-tab responsive home UI (`5b07495`, `98719f9`).
 - **Known Limitations / Unverified Areas**:
   - `gradle/wrapper/gradle-wrapper.jar` is not committed in `gradle/wrapper/` (CI uses `gradle/actions/setup-gradle@v4` with Gradle `8.9`; local builds require pre-installed Gradle `8.9` or bootstrapping the wrapper).
   - `docs/README.md` and `docs/VERIFICATION_AND_LIMITATIONS.md` reflect pre-Sing-box/Psiphon architecture and need updating if used as user-facing docs.
@@ -34,6 +35,6 @@
   - `arti-client` (Tor) remains excluded (`default-features = false`) for APK/RAM efficiency; Zero Trust OTP UI is not wired.
 
 ## 4. Next Planned Steps
-- Verify CI build and all 17 unit test suites (including `SingBoxTuningTest` TLS Fragmentation/uTLS/ECH cases) pass on `78719ae` (`android-build.yml`).
+- Verify CI build and all 17 unit test suites (including `SingBoxTuningTest` `.srs` rule-set and TLS Fragmentation/uTLS/ECH cases) pass on `main` (`android-build.yml`).
 - Run physical ARM64 device smoke & benchmark tests (`scripts/benchmark-device.sh`) covering Sing-box Only mode (MTU 1500, TCP remote DNS), multi-hop chains, and `bsdiff` delta updates.
 - Sync `README.md` / `docs/` with the current Sing-box 1.12, Psiphon, and `UpdateManager` architecture when preparing the next release tag.

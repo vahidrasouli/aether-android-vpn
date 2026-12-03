@@ -32,7 +32,9 @@ data class SingBoxSubscription(
 data class SingBoxProfileStoreState(
     val activeProfileId: String? = null,
     val profiles: List<SingBoxProfile> = emptyList(),
-    val subscriptions: List<SingBoxSubscription> = emptyList()
+    val subscriptions: List<SingBoxSubscription> = emptyList(),
+    val adBlockSrsEnabled: Boolean = false,
+    val bypassDomesticLanEnabled: Boolean = false
 ) {
     val activeProfile: SingBoxProfile?
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
@@ -89,7 +91,15 @@ object SingBoxProfileRepository {
                     add(SingBoxSubscription(id = id, name = name, url = url))
                 }
             }
-            SingBoxProfileStoreState(activeProfileId = activeId, profiles = list, subscriptions = subs)
+            val adBlockSrsEnabled = root.optBoolean("adBlockSrsEnabled", false)
+            val bypassDomesticLanEnabled = root.optBoolean("bypassDomesticLanEnabled", false)
+            SingBoxProfileStoreState(
+                activeProfileId = activeId,
+                profiles = list,
+                subscriptions = subs,
+                adBlockSrsEnabled = adBlockSrsEnabled,
+                bypassDomesticLanEnabled = bypassDomesticLanEnabled
+            )
         }.getOrDefault(SingBoxProfileStoreState())
     }
 
@@ -129,6 +139,12 @@ object SingBoxProfileRepository {
             put("profiles", arr)
             if (state.subscriptions.isNotEmpty()) {
                 put("subscriptions", subArr)
+            }
+            if (state.adBlockSrsEnabled) {
+                put("adBlockSrsEnabled", true)
+            }
+            if (state.bypassDomesticLanEnabled) {
+                put("bypassDomesticLanEnabled", true)
             }
         }
         file.writeText(root.toString(2), Charsets.UTF_8)
@@ -378,8 +394,24 @@ object SingBoxProfileRepository {
         } else {
             current.activeProfileId
         }
-        val updated = SingBoxProfileStoreState(activeProfileId = nextActive, profiles = remaining)
+        val updated = current.copy(activeProfileId = nextActive, profiles = remaining)
         save(filesDir, updated)
+        return updated
+    }
+
+    fun updateRuleSetTuning(
+        filesDir: File,
+        adBlockSrsEnabled: Boolean? = null,
+        bypassDomesticLanEnabled: Boolean? = null
+    ): SingBoxProfileStoreState {
+        val current = load(filesDir)
+        val updated = current.copy(
+            adBlockSrsEnabled = adBlockSrsEnabled ?: current.adBlockSrsEnabled,
+            bypassDomesticLanEnabled = bypassDomesticLanEnabled ?: current.bypassDomesticLanEnabled
+        )
+        if (updated != current) {
+            save(filesDir, updated)
+        }
         return updated
     }
 

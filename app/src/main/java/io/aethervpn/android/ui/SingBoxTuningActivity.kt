@@ -15,6 +15,8 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import io.aethervpn.android.R
 import io.aethervpn.android.core.SingBoxBlockQuicMode
+import io.aethervpn.android.core.SingBoxProfileRepository
+import io.aethervpn.android.core.SingBoxRuleSetManager
 import io.aethervpn.android.core.SingBoxTuningPreset
 import io.aethervpn.android.core.TunnelPhase
 import io.aethervpn.android.core.VpnConfig
@@ -56,8 +58,16 @@ class SingBoxTuningActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 val base = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@SingBoxTuningActivity) }
                 val reset = base.resetSingBoxTuningDefaults()
+                withContext(Dispatchers.IO) {
+                    SingBoxProfileRepository.updateRuleSetTuning(
+                        filesDir = filesDir,
+                        adBlockSrsEnabled = false,
+                        bypassDomesticLanEnabled = false
+                    )
+                }
                 persistConfigAsync(reset)
                 bindConfigToUi(reset)
+                bindRuleSetUi(adBlockSrsEnabled = false, bypassDomesticLanEnabled = false)
             }
         }
 
@@ -65,9 +75,20 @@ class SingBoxTuningActivity : AppCompatActivity() {
         setupListeners()
 
         lifecycleScope.launch {
-            val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@SingBoxTuningActivity) }
+            val (cfg, repoState, cacheStatus) = withContext(Dispatchers.IO) {
+                Triple(
+                    VpnConfig.load(this@SingBoxTuningActivity),
+                    SingBoxProfileRepository.load(filesDir),
+                    SingBoxRuleSetManager.getCacheStatus(this@SingBoxTuningActivity)
+                )
+            }
             cachedConfig = cfg
             bindConfigToUi(cfg)
+            bindRuleSetUi(
+                adBlockSrsEnabled = repoState.adBlockSrsEnabled,
+                bypassDomesticLanEnabled = repoState.bypassDomesticLanEnabled,
+                cacheStatus = cacheStatus
+            )
         }
     }
 
@@ -195,6 +216,31 @@ class SingBoxTuningActivity : AppCompatActivity() {
         binding.switchSbBypassIrDomains.setOnCheckedChangeListener { _, isChecked ->
             if (isBindingUi) return@setOnCheckedChangeListener
             updateConfig { it.copy(sbBypassIrDomains = isChecked) }
+        }
+
+        binding.switchSbAdBlockSrs.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingUi) return@setOnCheckedChangeListener
+            updateRuleSetTuning(adBlockSrsEnabled = isChecked)
+        }
+
+        binding.switchSbBypassDomesticLan.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingUi) return@setOnCheckedChangeListener
+            updateRuleSetTuning(bypassDomesticLanEnabled = isChecked)
+        }
+
+        binding.btnSbClearRuleSetCache.setOnClickListener {
+            lifecycleScope.launch {
+                val status = withContext(Dispatchers.IO) {
+                    SingBoxRuleSetManager.clearCache(this@SingBoxTuningActivity)
+                    SingBoxRuleSetManager.getCacheStatus(this@SingBoxTuningActivity)
+                }
+                binding.tvSbRuleSetCacheStatus.text = status
+                Snackbar.make(
+                    binding.singBoxTuningRoot,
+                    "Rule-set cache cleared; will refresh on next connect",
+                    Snackbar.LENGTH_SHORT
+                ).show()
+            }
         }
 
         binding.etSbCustomBypassDomains.addTextChangedListener(object : TextWatcher {
@@ -388,6 +434,42 @@ class SingBoxTuningActivity : AppCompatActivity() {
                 }
             }
             .show()
+    }
+
+    private fun updateRuleSetTuning(
+        adBlockSrsEnabled: Boolean? = null,
+        bypassDomesticLanEnabled: Boolean? = null
+    ) {
+        lifecycleScope.launch {
+            binding.tvSbAutoSaveStatus.text = "Saving…"
+            withContext(Dispatchers.IO) {
+                SingBoxProfileRepository.updateRuleSetTuning(
+                    filesDir = filesDir,
+                    adBlockSrsEnabled = adBlockSrsEnabled,
+                    bypassDomesticLanEnabled = bypassDomesticLanEnabled
+                )
+            }
+            binding.tvSbAutoSaveStatus.text = "Saved"
+            notifyReconnectIfVpnActive()
+        }
+    }
+
+    private fun bindRuleSetUi(
+        adBlockSrsEnabled: Boolean,
+        bypassDomesticLanEnabled: Boolean,
+        cacheStatus: String? = null
+    ) {
+        val prev = isBindingUi
+        isBindingUi = true
+        try {
+            binding.switchSbAdBlockSrs.isChecked = adBlockSrsEnabled
+            binding.switchSbBypassDomesticLan.isChecked = bypassDomesticLanEnabled
+            if (cacheStatus != null) {
+                binding.tvSbRuleSetCacheStatus.text = cacheStatus
+            }
+        } finally {
+            isBindingUi = prev
+        }
     }
 
     private fun updateConfig(transform: (VpnConfig) -> VpnConfig) {

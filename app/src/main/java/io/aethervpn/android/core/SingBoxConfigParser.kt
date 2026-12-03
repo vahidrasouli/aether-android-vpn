@@ -2,6 +2,7 @@ package io.aethervpn.android.core
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Base64
@@ -181,7 +182,11 @@ object SingBoxConfigParser {
         rawUriOrJson: String,
         listenPort: Int = VpnConfig.SING_BOX_SOCKS_PORT,
         upstreamSocksPort: Int? = null,
-        config: VpnConfig = VpnConfig()
+        config: VpnConfig = VpnConfig(),
+        adBlockSrsEnabled: Boolean = false,
+        bypassDomesticLanEnabled: Boolean = false,
+        ruleSetsDir: File? = null,
+        cacheDbFile: File? = null
     ): Result<String> = runCatching {
         val effectiveUpstreamSocksPort = upstreamSocksPort
         val isWarpToSingBox = effectiveUpstreamSocksPort == VpnConfig.DEFAULT_SOCKS_PORT ||
@@ -206,6 +211,10 @@ object SingBoxConfigParser {
 
                 optJSONObject("route")?.put("auto_detect_interface", false)
                 optJSONObject("dns")?.put("strategy", "ipv4_only")
+                val exp = optJSONObject("experimental") ?: JSONObject().also { put("experimental", it) }
+                if (!exp.has("cache_file")) {
+                    exp.put("cache_file", buildCacheFileObject(cacheDbFile))
+                }
 
                 if (effectiveUpstreamSocksPort != null) {
                     val existingOutbounds = optJSONArray("outbounds") ?: JSONArray()
@@ -331,7 +340,19 @@ object SingBoxConfigParser {
                         put("tag", "direct")
                     })
                 })
+                put("experimental", JSONObject().apply {
+                    put("cache_file", buildCacheFileObject(cacheDbFile))
+                })
+                val ruleSetArray = buildRuleSetArray(
+                    adBlockSrsEnabled = adBlockSrsEnabled,
+                    bypassDomesticLanEnabled = bypassDomesticLanEnabled,
+                    downloadDetour = "proxy",
+                    ruleSetsDir = ruleSetsDir
+                )
                 put("route", JSONObject().apply {
+                    if (ruleSetArray.length() > 0) {
+                        put("rule_set", ruleSetArray)
+                    }
                     put("rules", JSONArray().apply {
                         put(JSONObject().apply {
                             put("port", 53)
@@ -341,6 +362,27 @@ object SingBoxConfigParser {
                             put("protocol", "dns")
                             put("action", "hijack-dns")
                         })
+                        if (adBlockSrsEnabled) {
+                            put(JSONObject().apply {
+                                put("rule_set", JSONArray().apply {
+                                    put(SingBoxRuleSetManager.TAG_ADS)
+                                })
+                                put("action", "reject")
+                            })
+                        }
+                        if (bypassDomesticLanEnabled) {
+                            put(JSONObject().apply {
+                                put("ip_is_private", true)
+                                put("outbound", "direct")
+                            })
+                            put(JSONObject().apply {
+                                put("rule_set", JSONArray().apply {
+                                    put(SingBoxRuleSetManager.TAG_GEOSITE_IR)
+                                    put(SingBoxRuleSetManager.TAG_GEOIP_IR)
+                                })
+                                put("outbound", "direct")
+                            })
+                        }
                         if (config.sbBypassIrDomains) {
                             put(JSONObject().apply {
                                 put("domain_suffix", JSONArray().apply { put(".ir") })
@@ -369,6 +411,71 @@ object SingBoxConfigParser {
             }
         }
         root.toString(2)
+    }
+
+    private fun buildCacheFileObject(cacheDbFile: File?): JSONObject {
+        val path = cacheDbFile?.absolutePath ?: "singbox_cache.db"
+        return JSONObject().apply {
+            put("enabled", true)
+            put("path", path)
+        }
+    }
+
+    private fun buildRuleSetArray(
+        adBlockSrsEnabled: Boolean,
+        bypassDomesticLanEnabled: Boolean,
+        downloadDetour: String,
+        ruleSetsDir: File?
+    ): JSONArray = JSONArray().apply {
+        if (adBlockSrsEnabled) {
+            put(
+                buildRuleSetEntry(
+                    tag = SingBoxRuleSetManager.TAG_ADS,
+                    url = SingBoxRuleSetManager.URL_ADS,
+                    downloadDetour = downloadDetour,
+                    ruleSetsDir = ruleSetsDir
+                )
+            )
+        }
+        if (bypassDomesticLanEnabled) {
+            put(
+                buildRuleSetEntry(
+                    tag = SingBoxRuleSetManager.TAG_GEOSITE_IR,
+                    url = SingBoxRuleSetManager.URL_GEOSITE_IR,
+                    downloadDetour = downloadDetour,
+                    ruleSetsDir = ruleSetsDir
+                )
+            )
+            put(
+                buildRuleSetEntry(
+                    tag = SingBoxRuleSetManager.TAG_GEOIP_IR,
+                    url = SingBoxRuleSetManager.URL_GEOIP_IR,
+                    downloadDetour = downloadDetour,
+                    ruleSetsDir = ruleSetsDir
+                )
+            )
+        }
+    }
+
+    private fun buildRuleSetEntry(
+        tag: String,
+        url: String,
+        downloadDetour: String,
+        ruleSetsDir: File?
+    ): JSONObject {
+        val localFile = ruleSetsDir?.let { File(it, "$tag.srs") }
+        return JSONObject().apply {
+            put("tag", tag)
+            put("format", "binary")
+            if (localFile != null && localFile.isFile && localFile.length() > 0L) {
+                put("type", "local")
+                put("path", localFile.absolutePath)
+            } else {
+                put("type", "remote")
+                put("url", url)
+                put("download_detour", downloadDetour)
+            }
+        }
     }
 
     /**

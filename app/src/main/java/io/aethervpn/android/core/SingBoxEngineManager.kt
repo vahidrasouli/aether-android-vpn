@@ -91,11 +91,16 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 IllegalStateException("Sing-box binary (libsing-box.so) not found in nativeLibraryDir")
             )
 
+        val storeState = SingBoxProfileRepository.load(context.filesDir)
         val runtimeJsonResult = SingBoxConfigParser.buildRuntimeConfig(
             rawUriOrJson = rawUriOrJson,
             listenPort = listenPort,
             upstreamSocksPort = upstreamSocksPort,
-            config = config
+            config = config,
+            adBlockSrsEnabled = storeState.adBlockSrsEnabled,
+            bypassDomesticLanEnabled = storeState.bypassDomesticLanEnabled,
+            ruleSetsDir = SingBoxRuleSetManager.getRuleSetsDir(context),
+            cacheDbFile = SingBoxRuleSetManager.getCacheDbFile(context)
         )
         if (runtimeJsonResult.isFailure) {
             return Result.failure(
