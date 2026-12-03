@@ -13,3 +13,9 @@
 - **Native ABI & 16KB Page Alignment**: Target ABI is strictly `arm64-v8a` (`minSdk 26`, `targetSdk 35`). Any native C/C++/Rust/Go linker change must preserve **16KB ELF PT_LOAD alignment** (verified in CI via `readelf -l`).
 - **Four-Engine Coexistence**: Maintain clean separation across the 4 native cores in `app/src/main/jniLibs/arm64-v8a/`: `libaether_jni.so` (Rust WARP/MASQUE), `libsing-box.so` (v1.12.25), `libpsiphon-tunnel-core.so`, and `libsoar.so` (DNS tunnel), bridged via `libhev-socks5-tunnel.so`.
 - **Direct File Inspection**: Inspect `.kt` and `.xml` files directly via file-read tools rather than writing temporary Python scripts in `scratch/` to parse bindings.
+## Mandatory End-of-Task State Sync (Definition of Done)
+- **Auto-Sync `PROJECT_STATE.md` Before Finishing**: You are FORBIDDEN from declaring any feature, refactor, or bugfix complete until you have updated `PROJECT_STATE.md` in-place (strictly under 120 lines) to record:
+  1. Newly added features, protocols, or UI screens under **Completed Milestones**.
+  2. Latest commit/branch status and any remaining unverified items under **Current State**.
+  3. Accurate branding (**DISCOVERED**) and all 4 native engines (`libaether_jni.so`, `libsing-box.so`, `libpsiphon-tunnel-core.so`, `libsoar.so`).
+- **Session Bootstrapping**: In every new chat, read `PROJECT_STATE.md` first before touching any source file, and treat it as the single source of truth for everything built so far.

@@ -13,18 +13,20 @@
 
 ## 2. Completed Milestones & Architectural Decisions
 - **Core VPN & Native Stabilization** (`bc4e957`..`76b5f61`): Dual-stack TUN (`198.18.0.1/30`, `fd00:ae7::1/126`), 16KB ELF alignment, `libc++_shared.so` bundling, direct RFC 1928 SOCKS5 client, kernel TUN bypass, fail-closed teardown (`HevTunnelManager` -> TUN -> engine).
-- **3-Tab M3 UI, Split Tunnel & Iran Direct** (`a8c699c`..`c79329e`): Native XML 3-tab UI, per-app split tunneling (`AppSplitTunnelActivity`, `SplitTunnelPlanner`), `iran_cidrs.txt` direct routing (`CidrRoutePlanner`), network-loss & Wi-Fi/cellular recovery.
-- **Psiphon Bundling & MASQUE Hardening** (`5f73e46`..`c873430`): Patched `psiphon-tunnel-core` with `FRONTED-MEEK-CDN-OSSH`, Android DNS injection for direct Psiphon, H2 upstream fallback/EOF fixes, pre-TUN `TunnelValidator` + 3-stage proxy test.
+- **UI, 2-Tab Nav & Settings** (`a8c699c`..`98719f9`): Responsive native XML Material 3 UI evolved to 2-tab nav, circular orb ripple with integrated timer, version pill, IP country flag, bottom bar insets, Settings SOAR/Logs, per-app split tunneling (`AppSplitTunnelActivity`, `SplitTunnelPlanner`), `iran_cidrs.txt` direct routing (`CidrRoutePlanner`), and `SparklineMath` NaN sanitization.
+- **Psiphon & Soar DNS Tunnel** (`5f73e46`..`5b07495`): Patched `psiphon-tunnel-core` with `FRONTED-MEEK-CDN-OSSH`, Android DNS injection, H2 upstream fallback/EOF fixes, pre-TUN `TunnelValidator` + 3-stage proxy test, and `libsoar.so` Soar DNS tunnel integration.
 - **Engine & Performance Lab + Diagnostics** (`aae20a1`..`f87615d`): `EngineLabActivity` runtime tunables, `DiagnosticsLog` smart deduplication (2000-line buffer), upstream watchdog, Psiphon S3 probe, `CacheHygiene`.
-- **Sing-box 1.12 Integration & Multi-Hop Chaining** (`3c5ea3d`..`9e0056d`):
+- **Sing-box 1.12 Integration & Multi-Hop Chaining** (`3c5ea3d`..`78719ae`):
   - Integrated ARM64 `sing-box` `v1.12.25` with `SingBoxEngineManager`, `SingBoxConfigParser`, `SingBoxProfileRepository`, `SingBoxProfilesActivity`, and `SingBoxTuningActivity`.
   - Phase 2 `ChainOrchestrator`: multi-hop chaining across Sing-box <-> WARP <-> Psiphon, plus Sing-box Only mode.
   - Tuned 1.12 DNS/routing (port-53 DNS hijack, TCP port 53 remote DNS, HEV `mapdns` disabled & MTU 1500 in Sing-box Only mode, 15s dial timeout, relaxed Go GC), subscription/bypass/mux, QR share/scan (`QrCodeHelper`), and bulk export.
-- **In-App Updater & Delta Updates** (`1fb57ec`..`95ad4e7`): `UpdateManager` with dual-channel (stable/debug) updates, resumable downloads, download cancellation, and `BsPatch` (`bsdiff`) binary delta patching.
+  - Added TLS Fragmentation, uTLS fingerprint, and ECH support (`78719ae`) across `SingBoxConfigParser`, `SingBoxProfileRepository`, `VpnConfig`, `SingBoxTuningActivity`, and `SingBoxTuningTest`.
+- **In-App Updater & Deterministic Delta Updates** (`1fb57ec`..`9a59007`): `UpdateManager` with dual-channel (stable/debug) updates, resumable downloads, download cancellation, `BsPatch` (`bsdiff`) binary delta patching, and CI-cached `libaether_jni.so` (`9a59007`) for deterministic delta patches.
+- **UI, Diagnostics & CI Rules** (`f93a542`..`86a0f17`): `TunnelValidator.verifyThroughSocks` connected IP lookup, `LinearLayout` root in `activity_main.xml` (no `ConstraintLayout` dependency), Logs tab clipboard import fix, and `.github/workflows/android-build.yml` + `.agents/rules/android-ci.md` rules (surgical CI logs, agent token optimization, and banned browser inspection).
 
 ## 3. Current State & Known Issues/Blockers
-- **Repo State**: Clean `main` branch tracking `origin/main` at commit `9e0056d` (57 commits total), 17 JUnit test files in `app/src/test/java/io/aethervpn/android/`.
-- **Recent Fixes**: Latest commits (`95ad4e7`..`9e0056d`) switched Sing-box remote DNS to TCP port 53, added `bsdiff` delta updates, and updated `SingBoxTuningTest` assertions.
+- **Repo State**: `main` branch at commit `78719ae` (HEAD), 17 JUnit test files in `app/src/test/java/io/aethervpn/android/`.
+- **Recent Changes**: Latest commits (`0827473`..`78719ae`) added Sing-box TLS Fragmentation/uTLS/ECH (`78719ae`), enforced surgical CI log rules & banned browser inspection (`86a0f17`), cached `libaether_jni.so` for deterministic delta patches (`9a59007`), updated to 2-tab responsive home UI with orb timer/flag/SOAR settings (`5b07495`, `98719f9`), and fixed `MainActivity` IP lookup, `LinearLayout` root, and clipboard imports.
 - **Known Limitations / Unverified Areas**:
   - `gradle/wrapper/gradle-wrapper.jar` is not committed in `gradle/wrapper/` (CI uses `gradle/actions/setup-gradle@v4` with Gradle `8.9`; local builds require pre-installed Gradle `8.9` or bootstrapping the wrapper).
   - `docs/README.md` and `docs/VERIFICATION_AND_LIMITATIONS.md` reflect pre-Sing-box/Psiphon architecture and need updating if used as user-facing docs.
@@ -32,6 +34,6 @@
   - `arti-client` (Tor) remains excluded (`default-features = false`) for APK/RAM efficiency; Zero Trust OTP UI is not wired.
 
 ## 4. Next Planned Steps
-- Verify CI build and all 17 unit test suites pass on `9e0056d` (`android-build.yml`).
+- Verify CI build and all 17 unit test suites (including `SingBoxTuningTest` TLS Fragmentation/uTLS/ECH cases) pass on `78719ae` (`android-build.yml`).
 - Run physical ARM64 device smoke & benchmark tests (`scripts/benchmark-device.sh`) covering Sing-box Only mode (MTU 1500, TCP remote DNS), multi-hop chains, and `bsdiff` delta updates.
 - Sync `README.md` / `docs/` with the current Sing-box 1.12, Psiphon, and `UpdateManager` architecture when preparing the next release tag.
