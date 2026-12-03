@@ -431,12 +431,20 @@ class SingBoxTuningTest {
         assertEquals(SingBoxRuleSetManager.TAG_GEOSITE_IR, geositeIr.getString("tag"))
         assertEquals("binary", geositeIr.getString("format"))
         assertEquals("remote", geositeIr.getString("type"))
+        assertEquals(
+            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ir.srs",
+            geositeIr.getString("url")
+        )
         assertEquals("proxy", geositeIr.getString("download_detour"))
 
         val geoipIr = ruleSets.getJSONObject(2)
         assertEquals(SingBoxRuleSetManager.TAG_GEOIP_IR, geoipIr.getString("tag"))
         assertEquals("binary", geoipIr.getString("format"))
         assertEquals("remote", geoipIr.getString("type"))
+        assertEquals(
+            "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ir.srs",
+            geoipIr.getString("url")
+        )
         assertEquals("proxy", geoipIr.getString("download_detour"))
     }
 
@@ -530,5 +538,52 @@ class SingBoxTuningTest {
         assertTrue(status.contains("KB"))
         assertTrue(SingBoxRuleSetManager.clearCache(rsDir, dbFile))
         assertEquals("Not cached", SingBoxRuleSetManager.getCacheStatus(rsDir, dbFile))
+    }
+
+    @Test
+    fun readinessTimeoutExpandsTo40sOnlyWhenRemoteRuleSetsAreActive() {
+        val rsDir = tempFolder.newFolder("rs_timeout")
+        assertEquals(
+            15_000L,
+            SingBoxEngineManager.resolveReadinessTimeoutMs(
+                adBlockSrsEnabled = false,
+                bypassDomesticLanEnabled = false,
+                ruleSetsDir = rsDir
+            )
+        )
+        assertEquals(
+            40_000L,
+            SingBoxEngineManager.resolveReadinessTimeoutMs(
+                adBlockSrsEnabled = true,
+                bypassDomesticLanEnabled = false,
+                ruleSetsDir = rsDir
+            )
+        )
+        assertEquals(
+            40_000L,
+            SingBoxEngineManager.resolveReadinessTimeoutMs(
+                adBlockSrsEnabled = false,
+                bypassDomesticLanEnabled = true,
+                ruleSetsDir = rsDir
+            )
+        )
+
+        java.io.File(rsDir, "${SingBoxRuleSetManager.TAG_ADS}.srs").writeBytes(ByteArray(64))
+        assertEquals(
+            15_000L,
+            SingBoxEngineManager.resolveReadinessTimeoutMs(
+                adBlockSrsEnabled = true,
+                bypassDomesticLanEnabled = false,
+                ruleSetsDir = rsDir
+            )
+        )
+        assertEquals(
+            40_000L,
+            SingBoxEngineManager.resolveReadinessTimeoutMs(
+                adBlockSrsEnabled = true,
+                bypassDomesticLanEnabled = true,
+                ruleSetsDir = rsDir
+            )
+        )
     }
 }

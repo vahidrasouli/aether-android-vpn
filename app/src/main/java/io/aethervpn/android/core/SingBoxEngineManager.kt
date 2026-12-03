@@ -80,7 +80,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         rawUriOrJson: String,
         listenPort: Int = VpnConfig.SING_BOX_SOCKS_PORT,
         upstreamSocksPort: Int? = null,
-        readinessTimeoutMs: Long = 15_000L
+        readinessTimeoutMs: Long? = null
     ): Result<Unit> {
         if (!config.singBoxEnabled) {
             return Result.failure(IllegalStateException("Sing-box is disabled (master switch OFF)"))
@@ -92,6 +92,12 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             )
 
         val storeState = SingBoxProfileRepository.load(context.filesDir)
+        val ruleSetsDir = SingBoxRuleSetManager.getRuleSetsDir(context)
+        val effectiveReadinessTimeoutMs = readinessTimeoutMs ?: resolveReadinessTimeoutMs(
+            adBlockSrsEnabled = storeState.adBlockSrsEnabled,
+            bypassDomesticLanEnabled = storeState.bypassDomesticLanEnabled,
+            ruleSetsDir = ruleSetsDir
+        )
         val runtimeJsonResult = SingBoxConfigParser.buildRuntimeConfig(
             rawUriOrJson = rawUriOrJson,
             listenPort = listenPort,
@@ -99,7 +105,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             config = config,
             adBlockSrsEnabled = storeState.adBlockSrsEnabled,
             bypassDomesticLanEnabled = storeState.bypassDomesticLanEnabled,
-            ruleSetsDir = SingBoxRuleSetManager.getRuleSetsDir(context),
+            ruleSetsDir = ruleSetsDir,
             cacheDbFile = SingBoxRuleSetManager.getCacheDbFile(context)
         )
         if (runtimeJsonResult.isFailure) {
@@ -144,7 +150,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         activeProcess = proc
         startLogPump(proc, "SingBox")
 
-        val deadline = System.currentTimeMillis() + readinessTimeoutMs
+        val deadline = System.currentTimeMillis() + effectiveReadinessTimeoutMs
         var backoffMs = 100L
         while (System.currentTimeMillis() < deadline) {
             if (!proc.isAlive) {
@@ -212,7 +218,42 @@ class SingBoxEngineManager(private val privateDataDir: File) {
 
     companion object {
         internal const val STOP_GRACE_MS = 150L
+        internal const val DEFAULT_READINESS_TIMEOUT_MS = 15_000L
+        internal const val REMOTE_RULESET_READINESS_TIMEOUT_MS = 40_000L
         internal const val EPHEMERAL_TEST_TIMEOUT_MS = 6_000L
+
+        private fun isRuleSetCached(ruleSetsDir: File?, tag: String): Boolean {
+            val file = ruleSetsDir?.let { File(it, "$tag.srs") } ?: return false
+            return file.isFile && file.length() > 0L
+        }
+
+        internal fun hasRemoteRuleSets(
+            adBlockSrsEnabled: Boolean,
+            bypassDomesticLanEnabled: Boolean,
+            ruleSetsDir: File? = null
+        ): Boolean {
+            if (adBlockSrsEnabled && !isRuleSetCached(ruleSetsDir, SingBoxRuleSetManager.TAG_ADS)) {
+                return true
+            }
+            if (bypassDomesticLanEnabled && (
+                    !isRuleSetCached(ruleSetsDir, SingBoxRuleSetManager.TAG_GEOSITE_IR) ||
+                    !isRuleSetCached(ruleSetsDir, SingBoxRuleSetManager.TAG_GEOIP_IR)
+                )
+            ) {
+                return true
+            }
+            return false
+        }
+
+        internal fun resolveReadinessTimeoutMs(
+            adBlockSrsEnabled: Boolean,
+            bypassDomesticLanEnabled: Boolean,
+            ruleSetsDir: File? = null
+        ): Long = if (hasRemoteRuleSets(adBlockSrsEnabled, bypassDomesticLanEnabled, ruleSetsDir)) {
+            REMOTE_RULESET_READINESS_TIMEOUT_MS
+        } else {
+            DEFAULT_READINESS_TIMEOUT_MS
+        }
 
         private val ANSI_ESCAPE_REGEX = Regex("\\u001B\\[[0-9;]*m")
         private val SINGBOX_PREFIX_REGEX = Regex(

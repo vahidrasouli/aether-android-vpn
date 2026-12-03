@@ -19,7 +19,7 @@ object SingBoxRuleSetManager {
     const val URL_ADS =
         "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs"
     const val URL_GEOSITE_IR =
-        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-ir.srs"
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ir.srs"
     const val URL_GEOIP_IR =
         "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ir.srs"
 
