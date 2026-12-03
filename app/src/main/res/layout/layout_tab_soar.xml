@@ -13,13 +13,24 @@
         android:orientation="vertical"
         android:padding="14dp">
 
-        <!-- Header Row: Title + Live Status Pill -->
+        <!-- Header Row: Back + Title + Live Status Pill -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="2dp">
+
+            <ImageButton
+                android:id="@+id/btnSoarBack"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginEnd="6dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/nav_settings"
+                android:padding="6dp"
+                android:src="@drawable/ic_arrow_back_24"
+                app:tint="@color/text_primary" />
 
             <LinearLayout
                 android:layout_width="0dp"

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Outline
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -18,15 +19,23 @@ import android.os.Debug
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.Spinner
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -179,9 +188,21 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        setupWindowInsets()
+        setupBackNavigation()
         setupNavigation()
         soarTabController = SoarTabController(this) { prepIntent ->
             soarVpnPermissionLauncher.launch(prepIntent)
@@ -304,14 +325,56 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupWindowInsets() {
+        val baseBottomBarMargin = (12 * resources.displayMetrics.density).toInt()
+        val baseContentBottom = (84 * resources.displayMetrics.density).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { _, windowInsets ->
+            val topInsets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val navInsets = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            binding.mainContentRoot.updatePadding(
+                top = topInsets.top,
+                bottom = baseContentBottom + navInsets.bottom
+            )
+            binding.bottomBarContainer.updatePadding(
+                bottom = baseBottomBarMargin + navInsets.bottom
+            )
+            windowInsets
+        }
+    }
+
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    currentTabId == R.id.nav_soar || currentTabId == R.id.nav_logs -> {
+                        switchToInlineTab(R.id.nav_settings)
+                    }
+                    currentTabId != R.id.nav_home -> {
+                        binding.bottomNav.selectedItemId = R.id.nav_home
+                    }
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                        isEnabled = true
+                    }
+                }
+            }
+        })
+    }
+
     private fun setupNavigation() {
         binding.bottomNav.setOnItemSelectedListener { item ->
-            if (item.itemId == R.id.nav_servers) {
-                showServersHubSheet()
-                return@setOnItemSelectedListener false
-            }
             switchToInlineTab(item.itemId)
             true
+        }
+        binding.bottomNav.setOnItemReselectedListener { item ->
+            if (item.itemId == R.id.nav_settings &&
+                (currentTabId == R.id.nav_soar || currentTabId == R.id.nav_logs)
+            ) {
+                switchToInlineTab(R.id.nav_settings)
+            }
         }
     }
 
@@ -399,6 +462,9 @@ class MainActivity : AppCompatActivity() {
         val view = binding.stubLogs.inflate()
         val lb = LayoutTabLogsBinding.bind(view)
         logsBinding = lb
+        lb.btnLogsBack.setOnClickListener {
+            switchToInlineTab(R.id.nav_settings)
+        }
         setupLogRecyclerView(lb)
         setupLogsActions(lb)
         renderLogs(DiagnosticsLog.logsFlow.value)
@@ -411,6 +477,9 @@ class MainActivity : AppCompatActivity() {
         val view = binding.stubSoar.inflate()
         val soarBinding = LayoutTabSoarBinding.bind(view)
         soarRootView = soarBinding.root
+        soarBinding.btnSoarBack.setOnClickListener {
+            switchToInlineTab(R.id.nav_settings)
+        }
         soarTabController.bindView(soarBinding)
         return soarBinding.root
     }
@@ -949,33 +1018,27 @@ class MainActivity : AppCompatActivity() {
         binding.sparklineDownload.setLineColor(ContextCompat.getColor(this, R.color.cyan_glow))
         binding.sparklineUpload.setLineColor(ContextCompat.getColor(this, R.color.emerald_glow))
 
-        binding.btnHomeMenu.setOnClickListener { view ->
-            val popup = android.widget.PopupMenu(this, view)
-            popup.menu.add(0, 1, 0, "Logs & Diagnostics")
-            popup.menu.add(0, 2, 1, "Sing-box Profiles")
-            popup.menu.add(0, 3, 2, "Soar DNS Tunnel")
-            popup.menu.add(0, 4, 3, "Engine & Performance Lab")
-            val updateTitle = if (pendingUpdateRelease != null) {
-                "Software Update (New Available)"
-            } else {
-                "Software Update"
-            }
-            popup.menu.add(0, 5, 4, updateTitle)
-            popup.setOnMenuItemClickListener { item ->
-                when (item.itemId) {
-                    1 -> switchToInlineTab(R.id.nav_logs)
-                    2 -> startActivity(Intent(this, SingBoxProfilesActivity::class.java))
-                    3 -> switchToInlineTab(R.id.nav_soar)
-                    4 -> startActivity(Intent(this, EngineLabActivity::class.java))
-                    5 -> startActivity(Intent(this, UpdateActivity::class.java))
-                }
-                true
-            }
-            popup.show()
+        binding.tvHomeVersionText.text = "v${BuildConfig.VERSION_NAME}"
+        binding.pillHomeVersion.setOnClickListener {
+            startActivity(Intent(this, UpdateActivity::class.java))
         }
 
-        binding.btnHomeSettings.setOnClickListener {
-            binding.bottomNav.selectedItemId = R.id.nav_settings
+        binding.btnToggleVpn.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setOval(0, 0, view.width, view.height)
+            }
+        }
+        binding.btnToggleVpn.clipToOutline = true
+        binding.btnToggleVpn.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90L).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+                }
+            }
+            false
         }
 
         binding.rowRouteSelector.setOnClickListener {
@@ -1125,6 +1188,14 @@ class MainActivity : AppCompatActivity() {
 
         sb.cardSingBox.setOnClickListener {
             startActivity(Intent(this, SingBoxProfilesActivity::class.java))
+        }
+
+        sb.cardSoar.setOnClickListener {
+            switchToInlineTab(R.id.nav_soar)
+        }
+
+        sb.cardLogs.setOnClickListener {
+            switchToInlineTab(R.id.nav_logs)
         }
 
         sb.switchSingBoxEnabled.setOnCheckedChangeListener { _, isChecked ->
@@ -1540,7 +1611,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun showHomeUpdateBadge(release: ReleaseInfo) {
         pendingUpdateRelease = release
-        binding.viewVersionUpdateDot.visibility = View.VISIBLE
+        binding.pillHomeVersion.animate()
+            .alpha(0.65f)
+            .setDuration(120L)
+            .withEndAction {
+                if (isFinishing || isDestroyed) return@withEndAction
+                binding.pillHomeVersion.setBackgroundResource(R.drawable.bg_version_pill_update)
+                binding.ivHomeVersionRocket.visibility = View.VISIBLE
+                binding.tvHomeVersionText.text = "v${release.versionName}"
+                binding.tvHomeVersionText.setTextColor(Color.parseColor("#FFB300"))
+                binding.pillHomeVersion.animate().alpha(1f).setDuration(180L).start()
+            }
+            .start()
         settingsBinding?.let { applySettingsUpdateBadge(it, release) }
     }
 

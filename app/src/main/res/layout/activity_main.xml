@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/cosmic_bg">
@@ -14,11 +15,12 @@
         <!-- ================================================================= -->
         <!-- TAB 1: DISCOVERED COSMIC-GLASS DASHBOARD HOME                     -->
         <!-- ================================================================= -->
-        <ScrollView
+        <androidx.core.widget.NestedScrollView
             android:id="@+id/sectionHome"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:fillViewport="true"
+            android:overScrollMode="never"
             android:scrollbars="none">
 
             <LinearLayout
@@ -26,88 +28,72 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:paddingStart="18dp"
-                android:paddingTop="14dp"
+                android:paddingTop="12dp"
                 android:paddingEnd="18dp"
-                android:paddingBottom="16dp">
+                android:paddingBottom="12dp">
 
-                <!-- Top Bar: Circular Glassy Menu/Update (Left) + DISCOVERED Logo (Center) + Circular Glassy Settings (Right) -->
+                <!-- Clean Centered Top Bar: DISCOVERED Logo + Compact Glowing Version Pill -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
 
-                    <FrameLayout
-                        android:id="@+id/btnHomeMenu"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
-                        android:background="@drawable/bg_glass_circle"
-                        android:clickable="true"
-                        android:contentDescription="@string/action_more_options"
-                        android:focusable="true"
-                        android:foreground="?attr/selectableItemBackgroundBorderless">
+                    <ImageView
+                        android:id="@+id/ivHomeLogo"
+                        android:layout_width="wrap_content"
+                        android:layout_height="20dp"
+                        android:adjustViewBounds="true"
+                        android:contentDescription="@string/app_name"
+                        android:src="@drawable/logo_discovered_text" />
 
-                        <ImageView
-                            android:layout_width="20dp"
-                            android:layout_height="20dp"
-                            android:layout_gravity="center"
-                            android:contentDescription="@null"
-                            android:src="@drawable/ic_menu_24"
-                            app:tint="@color/text_primary" />
-
-                        <View
-                            android:id="@+id/viewVersionUpdateDot"
-                            android:layout_width="8dp"
-                            android:layout_height="8dp"
-                            android:layout_gravity="top|end"
-                            android:layout_marginTop="6dp"
-                            android:layout_marginEnd="6dp"
-                            android:background="@drawable/bg_status_dot"
-                            android:backgroundTint="@color/log_success"
-                            android:visibility="gone" />
-                    </FrameLayout>
-
-                    <FrameLayout
-                        android:layout_width="0dp"
+                    <LinearLayout
+                        android:id="@+id/pillHomeVersion"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:paddingHorizontal="12dp">
-
-                        <ImageView
-                            android:id="@+id/ivHomeLogo"
-                            android:layout_width="wrap_content"
-                            android:layout_height="20dp"
-                            android:layout_gravity="center"
-                            android:adjustViewBounds="true"
-                            android:contentDescription="@string/app_name"
-                            android:src="@drawable/logo_discovered_text" />
-                    </FrameLayout>
-
-                    <FrameLayout
-                        android:id="@+id/btnHomeSettings"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
-                        android:background="@drawable/bg_glass_circle"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_version_pill_normal"
                         android:clickable="true"
-                        android:contentDescription="@string/nav_settings"
+                        android:contentDescription="@string/title_software_update"
                         android:focusable="true"
-                        android:foreground="?attr/selectableItemBackgroundBorderless">
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="11dp"
+                        android:paddingVertical="3.5dp">
 
                         <ImageView
-                            android:layout_width="20dp"
-                            android:layout_height="20dp"
-                            android:layout_gravity="center"
+                            android:id="@+id/ivHomeVersionRocket"
+                            android:layout_width="13dp"
+                            android:layout_height="13dp"
+                            android:layout_marginEnd="5dp"
                             android:contentDescription="@null"
-                            android:src="@drawable/ic_settings_24"
-                            app:tint="@color/text_primary" />
-                    </FrameLayout>
+                            android:src="@drawable/ic_rocket_24"
+                            android:visibility="gone"
+                            app:tint="#FFB300" />
+
+                        <TextView
+                            android:id="@+id/tvHomeVersionText"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:maxLines="1"
+                            android:text="v1.1.0"
+                            android:textColor="#00F0B5"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
+
+                <Space
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="0.4"
+                    android:minHeight="8dp" />
 
                 <!-- Connection Status Pill + Flanked Subtitle -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
                     android:gravity="center_horizontal"
                     android:orientation="vertical">
 
@@ -142,7 +128,7 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="7dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
                         android:paddingHorizontal="16dp">
@@ -170,15 +156,22 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <Space
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="0.6"
+                    android:minHeight="6dp" />
+
                 <!-- Central Glowing Hero Orb + Dotted World Map -->
                 <FrameLayout
+                    android:id="@+id/heroOrbContainer"
                     android:layout_width="match_parent"
-                    android:layout_height="224dp"
-                    android:layout_marginTop="6dp">
+                    android:layout_height="wrap_content"
+                    android:minHeight="196dp">
 
                     <ImageView
                         android:layout_width="match_parent"
-                        android:layout_height="176dp"
+                        android:layout_height="156dp"
                         android:layout_gravity="center"
                         android:contentDescription="@null"
                         android:scaleType="fitCenter"
@@ -186,21 +179,21 @@
 
                     <View
                         android:id="@+id/viewOrbGlowBackdrop"
-                        android:layout_width="250dp"
-                        android:layout_height="250dp"
+                        android:layout_width="224dp"
+                        android:layout_height="224dp"
                         android:layout_gravity="center"
                         android:alpha="0.35"
                         android:background="@drawable/bg_cosmic_radial_glow" />
 
                     <FrameLayout
                         android:id="@+id/btnToggleVpn"
-                        android:layout_width="192dp"
-                        android:layout_height="192dp"
+                        android:layout_width="176dp"
+                        android:layout_height="176dp"
                         android:layout_gravity="center"
                         android:clickable="true"
                         android:contentDescription="@string/action_connect"
                         android:focusable="true"
-                        android:foreground="?attr/selectableItemBackgroundBorderless">
+                        android:foreground="@drawable/bg_hero_orb_ripple">
 
                         <View
                             android:id="@+id/heroOrbOuterRing"
@@ -210,8 +203,8 @@
 
                         <View
                             android:id="@+id/heroOrbInnerCircle"
-                            android:layout_width="142dp"
-                            android:layout_height="142dp"
+                            android:layout_width="130dp"
+                            android:layout_height="130dp"
                             android:layout_gravity="center"
                             android:background="@drawable/bg_hero_orb_inner_disconnected" />
 
@@ -252,15 +245,20 @@
                     </FrameLayout>
                 </FrameLayout>
 
+                <Space
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="0.6"
+                    android:minHeight="6dp" />
+
                 <!-- Active Route / Server Glassy Card -->
                 <LinearLayout
                     android:id="@+id/cardActiveRoute"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
                     android:background="@drawable/bg_glass_card"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="13dp">
 
                     <LinearLayout
                         android:id="@+id/rowRouteSelector"
@@ -632,7 +630,7 @@
                     </com.google.android.material.chip.ChipGroup>
                 </HorizontalScrollView>
             </LinearLayout>
-        </ScrollView>
+        </androidx.core.widget.NestedScrollView>
 
         <ViewStub
             android:id="@+id/stubSettings"
@@ -658,6 +656,7 @@
 
     <!-- Floating Glassy Pill Bottom Navigation Bar -->
     <FrameLayout
+        android:id="@+id/bottomBarContainer"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
@@ -667,7 +666,7 @@
         <com.google.android.material.bottomnavigation.BottomNavigationView
             android:id="@+id/bottomNav"
             android:layout_width="match_parent"
-            android:layout_height="62dp"
+            android:layout_height="60dp"
             android:background="@drawable/bg_floating_bottom_bar"
             android:elevation="8dp"
             app:itemActiveIndicatorStyle="@style/Widget.Aether.NavIndicator"
