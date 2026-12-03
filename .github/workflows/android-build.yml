@@ -61,15 +61,25 @@ jobs:
       - name: Fail-fast Kotlin compilation and unit tests
         run: gradle --max-workers=2 --quiet --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest
 
+      - name: Cache compiled ARM64 libaether_jni.so
+        id: cache-aether-jni
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs/arm64-v8a/libaether_jni.so
+          key: aether-jni-${{ hashFiles('native/aether/**', 'native/aether-jni/**', 'scripts/build-natives.sh') }}-ndk-${{ env.ANDROID_NDK_VERSION }}-arm64-v1
+
       - name: Set up Rust (aarch64-linux-android)
+        if: steps.cache-aether-jni.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
 
       - name: Generate Cargo lockfile for JNI crate
+        if: steps.cache-aether-jni.outputs.cache-hit != 'true'
         run: cargo generate-lockfile --manifest-path native/aether-jni/Cargo.toml
 
       - name: Cache Rust & Cargo build artifacts
+        if: steps.cache-aether-jni.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "native/aether-jni -> target"
@@ -86,6 +96,7 @@ jobs:
           key: hev-socks5-tunnel-${{ env.HEV_VERSION }}-${{ env.ANDROID_NDK_VERSION }}
 
       - name: Cache cargo-ndk binary
+        if: steps.cache-aether-jni.outputs.cache-hit != 'true'
         id: cache-cargo-ndk
         uses: actions/cache@v4
         with:
@@ -93,7 +104,7 @@ jobs:
           key: cargo-ndk-3.5.4
 
       - name: Install cargo-ndk
-        if: steps.cache-cargo-ndk.outputs.cache-hit != 'true'
+        if: steps.cache-aether-jni.outputs.cache-hit != 'true' && steps.cache-cargo-ndk.outputs.cache-hit != 'true'
         run: cargo install cargo-ndk --version 3.5.4 --locked
 
       - name: Set up Go (for Psiphon compilation)
@@ -182,6 +193,7 @@ jobs:
       - name: Build ARM64 native libraries (Aether + pinned HEV 2.20.0)
         env:
           ANDROID_NDK_HOME: "${{ env.ANDROID_HOME }}/ndk/${{ env.ANDROID_NDK_VERSION }}"
+          SKIP_AETHER_JNI_BUILD: ${{ steps.cache-aether-jni.outputs.cache-hit == 'true' && '1' || '0' }}
         run: |
           LOG=$(mktemp)
           if ! bash scripts/build-natives.sh >"$LOG" 2>&1; then

@@ -15,22 +15,26 @@ if [ -z "${ANDROID_NDK_HOME:-}" ]; then
   exit 1
 fi
 
-command -v cargo-ndk >/dev/null 2>&1 || {
-  echo "[!] cargo-ndk not found. Install with: cargo install cargo-ndk" >&2
-  exit 1
-}
-
 mkdir -p "${JNILIBS_ARM64}"
 
-echo "[1/3] Building libaether_jni.so (arm64-v8a, 16KB page-aligned, -j ${BUILD_JOBS})..."
-pushd "${ROOT_DIR}/native/aether-jni" >/dev/null
-rustup target add aarch64-linux-android >/dev/null 2>&1 || true
-RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,defs ${RUSTFLAGS:-}" cargo ndk \
-  -t arm64-v8a \
-  -p "${ANDROID_API}" \
-  -o "${ROOT_DIR}/app/src/main/jniLibs" \
-  build --release -j "${BUILD_JOBS}"
-popd >/dev/null
+if [ "${SKIP_AETHER_JNI_BUILD:-0}" = "1" ] && [ -s "${JNILIBS_ARM64}/libaether_jni.so" ]; then
+  echo "[1/3] Skipping libaether_jni.so build (restored from CI cache)."
+else
+  command -v cargo-ndk >/dev/null 2>&1 || {
+    echo "[!] cargo-ndk not found. Install with: cargo install cargo-ndk" >&2
+    exit 1
+  }
+
+  echo "[1/3] Building libaether_jni.so (arm64-v8a, 16KB page-aligned, -j ${BUILD_JOBS})..."
+  pushd "${ROOT_DIR}/native/aether-jni" >/dev/null
+  rustup target add aarch64-linux-android >/dev/null 2>&1 || true
+  RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,defs ${RUSTFLAGS:-}" cargo ndk \
+    -t arm64-v8a \
+    -p "${ANDROID_API}" \
+    -o "${ROOT_DIR}/app/src/main/jniLibs" \
+    build --release -j "${BUILD_JOBS}"
+  popd >/dev/null
+fi
 
 echo "[2/3] Building libhev-socks5-tunnel.so (arm64-v8a, -j ${BUILD_JOBS})..."
 if [ ! -d "${ROOT_DIR}/native/hev-socks5-tunnel/jni" ]; then
