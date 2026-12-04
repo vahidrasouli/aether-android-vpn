@@ -822,8 +822,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     }
                     if (res.isSuccess) {
                         serverPreviewCache.remove(editingProfile.id)
-                        richBadgeCache.remove(editingProfile.id)
-                        countryBadgeCache.remove(editingProfile.id)
+                        protocolBadgeCache.remove(editingProfile.id)
                         dialog.dismiss()
                         refreshAll()
                         showSnack("Updated ${res.getOrThrow().name}")
