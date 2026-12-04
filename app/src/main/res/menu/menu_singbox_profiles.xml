@@ -14,6 +14,10 @@
         android:title="@string/action_test_all"
         app:showAsAction="always" />
     <item
+        android:id="@+id/action_select_profiles"
+        android:title="Select"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_sort_ping"
         android:title="@string/action_sort_ping"
         app:showAsAction="never" />

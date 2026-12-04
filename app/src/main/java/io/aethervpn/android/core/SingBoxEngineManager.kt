@@ -672,6 +672,8 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                     synchronized(outputTail) { recentLines.toList() }
                 }
                 block(ephemeralPort, totalDeadline, recentLogsProvider)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 Result.failure(e)
             } finally {

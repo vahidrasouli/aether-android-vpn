@@ -132,9 +132,13 @@ class SoarTabController(
         isViewBound = true
 
         binding.rvSoarProfiles.layoutManager = LinearLayoutManager(activity)
+        binding.rvSoarProfiles.setItemViewCacheSize(8)
+        (binding.rvSoarProfiles.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         binding.rvSoarProfiles.adapter = profilesAdapter
 
         binding.rvSoarPacks.layoutManager = LinearLayoutManager(activity)
+        binding.rvSoarPacks.setItemViewCacheSize(8)
+        (binding.rvSoarPacks.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         binding.rvSoarPacks.adapter = packsAdapter
 
         syncWorkersControls(scannerWorkers, isEditable = true)

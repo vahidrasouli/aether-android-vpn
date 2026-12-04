@@ -217,15 +217,20 @@
                     android:layout_weight="0.6"
                     android:minHeight="6dp" />
 
-                <!-- Active Route / Server Glassy Card -->
+                <!-- VPN CONTROL Dark Glassmorphism Accordion Panel -->
                 <LinearLayout
                     android:id="@+id/cardActiveRoute"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="@drawable/bg_glass_card"
+                    android:background="@drawable/bg_vpn_control_glass"
+                    android:gravity="start"
+                    android:layoutDirection="ltr"
                     android:orientation="vertical"
-                    android:padding="13dp">
+                    android:padding="12dp"
+                    android:textAlignment="viewStart"
+                    android:textDirection="ltr">
 
+                    <!-- Collapsed Header Row (Always Visible) -->
                     <LinearLayout
                         android:id="@+id/rowRouteSelector"
                         android:layout_width="match_parent"
@@ -233,61 +238,110 @@
                         android:clickable="true"
                         android:focusable="true"
                         android:foreground="?attr/selectableItemBackground"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
+                        android:gravity="start|center_vertical"
+                        android:layoutDirection="ltr"
+                        android:orientation="horizontal"
+                        android:textDirection="ltr">
 
                         <FrameLayout
-                            android:layout_width="36dp"
-                            android:layout_height="36dp"
-                            android:background="@drawable/bg_glass_circle">
+                            android:layout_width="34dp"
+                            android:layout_height="34dp"
+                            android:background="@drawable/bg_vpn_control_section"
+                            android:layoutDirection="ltr">
 
                             <ImageView
+                                android:id="@+id/ivVpnControlShield"
                                 android:layout_width="18dp"
                                 android:layout_height="18dp"
                                 android:layout_gravity="center"
                                 android:contentDescription="@null"
-                                android:src="@drawable/ic_tunnel_24"
-                                app:tint="@color/cyan_glow" />
+                                android:src="@drawable/ic_vpn_shield_24"
+                                app:tint="#8DD8FF" />
                         </FrameLayout>
 
                         <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:layout_marginStart="12dp"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/tvRouteTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:ellipsize="end"
-                                android:maxLines="1"
-                                android:text="WARP"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvRouteSubtitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="1dp"
-                                android:ellipsize="end"
-                                android:maxLines="1"
-                                android:text="MASQUE • HTTP/3"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11.5sp" />
-                        </LinearLayout>
-
-                        <ImageView
-                            android:id="@+id/ivSignalBars"
-                            android:layout_width="16dp"
-                            android:layout_height="16dp"
+                            android:layout_marginStart="10dp"
                             android:layout_marginEnd="6dp"
-                            android:contentDescription="@null"
-                            android:src="@drawable/ic_signal_bars_24"
-                            app:tint="@color/emerald_glow" />
+                            android:layout_weight="1"
+                            android:gravity="start"
+                            android:layoutDirection="ltr"
+                            android:orientation="vertical"
+                            android:textAlignment="viewStart"
+                            android:textDirection="ltr">
+
+                            <LinearLayout
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:gravity="start|center_vertical"
+                                android:layoutDirection="ltr"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/tvVpnControlTitle"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:gravity="start"
+                                    android:letterSpacing="0.06"
+                                    android:maxLines="1"
+                                    android:text="VPN CONTROL"
+                                    android:textAlignment="viewStart"
+                                    android:textColor="#FFFFFF"
+                                    android:textDirection="ltr"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvVpnControlStatusPill"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:background="@drawable/bg_vpn_status_off"
+                                    android:gravity="center"
+                                    android:maxLines="1"
+                                    android:paddingHorizontal="7dp"
+                                    android:paddingVertical="1.5dp"
+                                    android:text="OFF"
+                                    android:textColor="#91A8C4"
+                                    android:textDirection="ltr"
+                                    android:textSize="9.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="3dp"
+                                android:gravity="start|center_vertical"
+                                android:layoutDirection="ltr"
+                                android:orientation="horizontal"
+                                android:textDirection="ltr">
+
+                                <ImageView
+                                    android:id="@+id/ivVpnControlActiveSection"
+                                    android:layout_width="13dp"
+                                    android:layout_height="13dp"
+                                    android:layout_marginEnd="5dp"
+                                    android:contentDescription="@null"
+                                    android:src="@drawable/ic_cloud_24"
+                                    app:tint="#8DD8FF" />
+
+                                <TextView
+                                    android:id="@+id/tvVpnControlRoute"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:ellipsize="end"
+                                    android:gravity="start"
+                                    android:maxLines="1"
+                                    android:text="WARP &gt; MASQUE (HTTP/3 QUIC)"
+                                    android:textAlignment="viewStart"
+                                    android:textColor="#91A8C4"
+                                    android:textDirection="ltr"
+                                    android:textSize="11.5sp" />
+                            </LinearLayout>
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/tvDelayPill"
@@ -298,20 +352,304 @@
                             android:focusable="true"
                             android:fontFamily="monospace"
                             android:fontFeatureSettings="tnum"
-                            android:paddingHorizontal="9dp"
-                            android:paddingVertical="4dp"
+                            android:paddingHorizontal="8dp"
+                            android:paddingVertical="3.5dp"
                             android:text="@string/delay_tap_short"
-                            android:textColor="@color/text_primary"
-                            android:textSize="11sp"
+                            android:textColor="#FFFFFF"
+                            android:textDirection="ltr"
+                            android:textSize="10.5sp"
                             android:textStyle="bold" />
 
                         <ImageView
+                            android:id="@+id/ivVpnControlChevron"
                             android:layout_width="18dp"
                             android:layout_height="18dp"
                             android:layout_marginStart="6dp"
                             android:contentDescription="@null"
+                            android:rotation="90"
                             android:src="@drawable/ic_chevron_right_24"
-                            app:tint="@color/text_secondary" />
+                            app:tint="#91A8C4" />
+                    </LinearLayout>
+
+                    <!-- Expanded Single-Open Accordion Body -->
+                    <LinearLayout
+                        android:id="@+id/layoutVpnControlBody"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="start"
+                        android:layoutDirection="ltr"
+                        android:orientation="vertical"
+                        android:textAlignment="viewStart"
+                        android:textDirection="ltr"
+                        android:visibility="gone">
+
+                        <!-- 1. Sing-Box Section -->
+                        <LinearLayout
+                            android:id="@+id/sectionVpnSingBox"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_vpn_control_section"
+                            android:gravity="start"
+                            android:layoutDirection="ltr"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="6dp">
+
+                            <LinearLayout
+                                android:id="@+id/headerVpnSingBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:background="?attr/selectableItemBackground"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="start|center_vertical"
+                                android:layoutDirection="ltr"
+                                android:minHeight="34dp"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:layout_width="16dp"
+                                    android:layout_height="16dp"
+                                    android:contentDescription="@null"
+                                    android:src="@drawable/ic_singbox_boxes_24"
+                                    app:tint="#8DD8FF" />
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:layout_weight="1"
+                                    android:gravity="start"
+                                    android:maxLines="1"
+                                    android:text="Sing-Box"
+                                    android:textAlignment="viewStart"
+                                    android:textColor="#FFFFFF"
+                                    android:textDirection="ltr"
+                                    android:textSize="12.5sp"
+                                    android:textStyle="bold" />
+
+                                <ImageView
+                                    android:id="@+id/ivChevronSingBox"
+                                    android:layout_width="16dp"
+                                    android:layout_height="16dp"
+                                    android:contentDescription="@null"
+                                    android:rotation="90"
+                                    android:src="@drawable/ic_chevron_right_24"
+                                    app:tint="#91A8C4" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/listVpnSingBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:gravity="start"
+                                android:layoutDirection="ltr"
+                                android:orientation="vertical"
+                                android:visibility="gone" />
+                        </LinearLayout>
+
+                        <!-- 2. Psiphon Section -->
+                        <LinearLayout
+                            android:id="@+id/sectionVpnPsiphon"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_vpn_control_section"
+                            android:gravity="start"
+                            android:layoutDirection="ltr"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="6dp">
+
+                            <LinearLayout
+                                android:id="@+id/headerVpnPsiphon"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:background="?attr/selectableItemBackground"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="start|center_vertical"
+                                android:layoutDirection="ltr"
+                                android:minHeight="34dp"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:layout_width="16dp"
+                                    android:layout_height="16dp"
+                                    android:contentDescription="@null"
+                                    android:src="@drawable/ic_vpn_shield_24"
+                                    app:tint="#C2A6FF" />
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:layout_weight="1"
+                                    android:gravity="start"
+                                    android:maxLines="1"
+                                    android:text="Psiphon"
+                                    android:textAlignment="viewStart"
+                                    android:textColor="#FFFFFF"
+                                    android:textDirection="ltr"
+                                    android:textSize="12.5sp"
+                                    android:textStyle="bold" />
+
+                                <ImageView
+                                    android:id="@+id/ivChevronPsiphon"
+                                    android:layout_width="16dp"
+                                    android:layout_height="16dp"
+                                    android:contentDescription="@null"
+                                    android:rotation="90"
+                                    android:src="@drawable/ic_chevron_right_24"
+                                    app:tint="#91A8C4" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/listVpnPsiphon"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:gravity="start"
+                                android:layoutDirection="ltr"
+                                android:orientation="vertical"
+                                android:visibility="gone" />
+                        </LinearLayout>
+
+                        <!-- 3. WARP Section -->
+                        <LinearLayout
+                            android:id="@+id/sectionVpnWarp"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_vpn_control_section"
+                            android:gravity="start"
+                            android:layoutDirection="ltr"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="6dp">
+
+                            <LinearLayout
+                                android:id="@+id/headerVpnWarp"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:background="?attr/selectableItemBackground"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="start|center_vertical"
+                                android:layoutDirection="ltr"
+                                android:minHeight="34dp"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:layout_width="16dp"
+                                    android:layout_height="16dp"
+                                    android:contentDescription="@null"
+                                    android:src="@drawable/ic_cloud_24"
+                                    app:tint="#8DD8FF" />
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:layout_weight="1"
+                                    android:gravity="start"
+                                    android:maxLines="1"
+                                    android:text="WARP"
+                                    android:textAlignment="viewStart"
+                                    android:textColor="#FFFFFF"
+                                    android:textDirection="ltr"
+                                    android:textSize="12.5sp"
+                                    android:textStyle="bold" />
+
+                                <ImageView
+                                    android:id="@+id/ivChevronWarp"
+                                    android:layout_width="16dp"
+                                    android:layout_height="16dp"
+                                    android:contentDescription="@null"
+                                    android:rotation="90"
+                                    android:src="@drawable/ic_chevron_right_24"
+                                    app:tint="#91A8C4" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/listVpnWarp"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:gravity="start"
+                                android:layoutDirection="ltr"
+                                android:orientation="vertical"
+                                android:visibility="gone" />
+                        </LinearLayout>
+
+                        <!-- 4. SOAR Section -->
+                        <LinearLayout
+                            android:id="@+id/sectionVpnSoar"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_vpn_control_section"
+                            android:gravity="start"
+                            android:layoutDirection="ltr"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="6dp">
+
+                            <LinearLayout
+                                android:id="@+id/headerVpnSoar"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:background="?attr/selectableItemBackground"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="start|center_vertical"
+                                android:layoutDirection="ltr"
+                                android:minHeight="34dp"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:layout_width="16dp"
+                                    android:layout_height="16dp"
+                                    android:contentDescription="@null"
+                                    android:src="@drawable/ic_soar_orbit_24"
+                                    app:tint="#C2A6FF" />
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:layout_weight="1"
+                                    android:gravity="start"
+                                    android:maxLines="1"
+                                    android:text="SOAR"
+                                    android:textAlignment="viewStart"
+                                    android:textColor="#FFFFFF"
+                                    android:textDirection="ltr"
+                                    android:textSize="12.5sp"
+                                    android:textStyle="bold" />
+
+                                <ImageView
+                                    android:id="@+id/ivChevronSoar"
+                                    android:layout_width="16dp"
+                                    android:layout_height="16dp"
+                                    android:contentDescription="@null"
+                                    android:rotation="90"
+                                    android:src="@drawable/ic_chevron_right_24"
+                                    app:tint="#91A8C4" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/listVpnSoar"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:gravity="start"
+                                android:layoutDirection="ltr"
+                                android:orientation="vertical"
+                                android:visibility="gone" />
+                        </LinearLayout>
                     </LinearLayout>
 
                     <View

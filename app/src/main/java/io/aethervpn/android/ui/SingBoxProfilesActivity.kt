@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
@@ -15,6 +16,7 @@ import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -55,6 +57,7 @@ import io.aethervpn.android.databinding.DialogExportSingboxJsonBinding
 import io.aethervpn.android.databinding.DialogShareQrBinding
 import io.aethervpn.android.databinding.DialogSingboxAddMenuBinding
 import io.aethervpn.android.databinding.ItemSingboxProfileBinding
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -67,6 +70,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.NumberFormat
@@ -79,12 +83,14 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
     private var storeState = SingBoxProfileStoreState()
     private val testingIds = ConcurrentHashMap.newKeySet<String>()
-    private val testProgressMap = ConcurrentHashMap<String, Int?>()
+    private val testProgressMap = ConcurrentHashMap<String, Int>()
     private val testErrors = ConcurrentHashMap<String, String>()
     private val testSpeeds = ConcurrentHashMap<String, String>()
     private val serverPreviewCache = ConcurrentHashMap<String, String>()
     private val protocolBadgeCache = ConcurrentHashMap<String, String>()
     private var profileById: Map<String, SingBoxProfile> = emptyMap()
+    private var isSelectionMode = false
+    private val multiSelectedIds = LinkedHashSet<String>()
     private var listBuildJob: Job? = null
     private val countFormat: NumberFormat by lazy { NumberFormat.getIntegerInstance() }
     private var selectedTabId: String = SingBoxProfileRepository.TAB_ALL_ID
@@ -198,6 +204,10 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     showTestAllWorkerDialog()
                     true
                 }
+                R.id.action_select_profiles -> {
+                    enterSelectionMode()
+                    true
+                }
                 R.id.action_sort_ping -> {
                     sortByPing()
                     true
@@ -236,6 +246,20 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         binding.btnCancelTestAll.setOnClickListener {
             cancelTestAll()
         }
+
+        binding.btnSelectAll.setOnClickListener { selectAllVisibleProfiles() }
+        binding.btnDeleteSelected.setOnClickListener { confirmDeleteSelectedProfiles() }
+        binding.btnCancelSelect.setOnClickListener { exitSelectionMode() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (isSelectionMode) {
+                    exitSelectionMode()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
 
         binding.rvSingBoxProfiles.layoutManager = LinearLayoutManager(this)
         binding.rvSingBoxProfiles.setHasFixedSize(true)
@@ -496,7 +520,9 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     pingText = pingText,
                     pingColor = pingColor,
                     isSelected = p.id == activeId,
-                    speedText = testSpeeds[p.id]
+                    speedText = testSpeeds[p.id],
+                    isMultiSelected = isSelectionMode && multiSelectedIds.contains(p.id),
+                    inSelectionMode = isSelectionMode
                 )
             )
         }
@@ -1492,67 +1518,165 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
     }
 
+    private fun enterSelectionMode(initialProfileId: String? = null) {
+        isSelectionMode = true
+        multiSelectedIds.clear()
+        if (initialProfileId != null) {
+            multiSelectedIds.add(initialProfileId)
+        }
+        updateMultiSelectBar()
+        submitProfilesList()
+    }
+
+    private fun exitSelectionMode() {
+        isSelectionMode = false
+        multiSelectedIds.clear()
+        updateMultiSelectBar()
+        submitProfilesList()
+    }
+
+    private fun toggleProfileSelection(profileId: String) {
+        if (!multiSelectedIds.add(profileId)) {
+            multiSelectedIds.remove(profileId)
+        }
+        updateMultiSelectBar()
+        submitProfilesList()
+    }
+
+    private fun selectAllVisibleProfiles() {
+        val visible = SingBoxProfileRepository.filterProfilesByTab(storeState.profiles, selectedTabId)
+        visible.forEach { multiSelectedIds.add(it.id) }
+        updateMultiSelectBar()
+        submitProfilesList()
+    }
+
+    private fun updateMultiSelectBar() {
+        if (!isSelectionMode) {
+            binding.layoutMultiSelectBar.visibility = View.GONE
+            return
+        }
+        binding.layoutMultiSelectBar.visibility = View.VISIBLE
+        val count = multiSelectedIds.size
+        binding.tvSelectedCount.text = "$count selected"
+        binding.btnDeleteSelected.isEnabled = count > 0
+    }
+
+    private fun confirmDeleteSelectedProfiles() {
+        val idsToDelete = multiSelectedIds.toSet()
+        if (idsToDelete.isEmpty()) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Delete Selected Configs")
+            .setMessage("Delete ${idsToDelete.size} selected config(s)?")
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_delete) { _, _ ->
+                lifecycleScope.launch {
+                    val updated = withContext(Dispatchers.IO) {
+                        SingBoxProfileRepository.deleteProfiles(filesDir, idsToDelete)
+                    }
+                    idsToDelete.forEach { id ->
+                        testingIds.remove(id)
+                        testProgressMap.remove(id)
+                        testErrors.remove(id)
+                        testSpeeds.remove(id)
+                        serverPreviewCache.remove(id)
+                        protocolBadgeCache.remove(id)
+                    }
+                    storeState = updated
+                    profileById = updated.profiles.associateBy { it.id }
+                    isSelectionMode = false
+                    multiSelectedIds.clear()
+                    updateMultiSelectBar()
+                    renderTabs()
+                    renderList()
+                    showSnack("Deleted ${idsToDelete.size} config(s)")
+                }
+            }
+            .show()
+    }
+
     private fun runProfileTest(profile: SingBoxProfile) {
-        if (testingIds.contains(profile.id)) return
-        testingIds.add(profile.id)
-        testProgressMap[profile.id] = null
+        if (!testingIds.add(profile.id)) return
+        testProgressMap.remove(profile.id)
         testErrors.remove(profile.id)
         testSpeeds.remove(profile.id)
         submitProfilesList()
 
         lifecycleScope.launch {
-            val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@SingBoxProfilesActivity) }
-            val result = withContext(Dispatchers.IO) {
-                SingBoxEngineManager.runEphemeralTraceAndSpeedTest(
-                    context = this@SingBoxProfilesActivity,
-                    config = cfg,
-                    rawUriOrJson = profile.rawUriOrJson,
-                    onSpeedProgress = { progress ->
-                        runOnUiThread {
-                            if (testingIds.contains(profile.id)) {
-                                testProgressMap[profile.id] = progress.percent
-                                testSpeeds[profile.id] = SingBoxEngineManager.formatSpeedRate(progress.kbPerSec)
-                                submitProfilesList()
+            var lastProgressUiMs = 0L
+            try {
+                val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@SingBoxProfilesActivity) }
+                val result = withContext(Dispatchers.IO) {
+                    withTimeoutOrNull(42_000L) {
+                        SingBoxEngineManager.runEphemeralTraceAndSpeedTest(
+                            context = this@SingBoxProfilesActivity,
+                            config = cfg,
+                            rawUriOrJson = profile.rawUriOrJson,
+                            onSpeedProgress = { progress ->
+                                val now = SystemClock.uptimeMillis()
+                                if (now - lastProgressUiMs >= 350L || progress.percent >= 100) {
+                                    lastProgressUiMs = now
+                                    if (testingIds.contains(profile.id)) {
+                                        testProgressMap[profile.id] = progress.percent
+                                        testSpeeds[profile.id] = SingBoxEngineManager.formatSpeedRate(progress.kbPerSec)
+                                        runOnUiThread {
+                                            if (!isFinishing && !isDestroyed && testingIds.contains(profile.id)) {
+                                                submitProfilesList()
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        }
+                        )
+                    } ?: Result.failure(IllegalStateException("Config test timed out"))
+                }
+                if (result.isSuccess) {
+                    val res = result.getOrThrow()
+                    val v = res.validation
+                    val speedProbeErr = res.speedProbe.exceptionOrNull()
+                    val speedLabel = if (res.speedProbe.isSuccess) {
+                        SingBoxEngineManager.formatSpeedRate(res.speedProbe.getOrThrow().kbPerSec)
+                    } else if (speedProbeErr is SpeedProbeStalledException) {
+                        "${speedProbeErr.percentReached}% • ${SingBoxEngineManager.formatSpeedRate(speedProbeErr.partialKbPerSec)}"
+                    } else {
+                        SingBoxEngineManager.formatCompactSpeedBadge(res.speedProbe)
                     }
-                )
-            }
-            testingIds.remove(profile.id)
-            testProgressMap.remove(profile.id)
-            if (result.isSuccess) {
-                val res = result.getOrThrow()
-                val v = res.validation
-                val speedProbeErr = res.speedProbe.exceptionOrNull()
-                val speedLabel = if (res.speedProbe.isSuccess) {
-                    SingBoxEngineManager.formatSpeedRate(res.speedProbe.getOrThrow().kbPerSec)
-                } else if (speedProbeErr is SpeedProbeStalledException) {
-                    "${speedProbeErr.percentReached}% • ${SingBoxEngineManager.formatSpeedRate(speedProbeErr.partialKbPerSec)}"
-                } else {
-                    SingBoxEngineManager.formatCompactSpeedBadge(res.speedProbe)
-                }
-                testSpeeds[profile.id] = speedLabel
-                val updatedState = withContext(Dispatchers.IO) {
-                    SingBoxProfileRepository.updateTestResult(
-                        filesDir = filesDir,
-                        profileId = profile.id,
-                        pingMs = v.latencyMs,
-                        exitIp = v.publicIp,
-                        country = v.colo
+                    testSpeeds[profile.id] = speedLabel
+                    val updatedState = withContext(Dispatchers.IO) {
+                        SingBoxProfileRepository.updateTestResult(
+                            filesDir = filesDir,
+                            profileId = profile.id,
+                            pingMs = v.latencyMs,
+                            exitIp = v.publicIp,
+                            country = v.colo
+                        )
+                    }
+                    storeState = updatedState
+                    profileById = updatedState.profiles.associateBy { it.id }
+                    DiagnosticsLog.record(
+                        "SingBox",
+                        "Test '${profile.name}' (Direct): ${v.publicIp} • ${v.latencyMs}ms • $speedLabel"
                     )
+                    if (!isFinishing && !isDestroyed) {
+                        showSnack("${v.publicIp} • ${v.latencyMs}ms • $speedLabel")
+                    }
+                } else {
+                    val err = result.exceptionOrNull()?.message ?: "Trace test failed"
+                    DiagnosticsLog.record("SingBox", "Test '${profile.name}' (Direct) failed: $err")
+                    testErrors[profile.id] = err
                 }
-                storeState = updatedState
-                DiagnosticsLog.record(
-                    "SingBox",
-                    "Test '${profile.name}' (Direct): ${v.publicIp} • ${v.latencyMs}ms • $speedLabel"
-                )
-                showSnack("${v.publicIp} • ${v.latencyMs}ms • $speedLabel")
-            } else {
-                val err = result.exceptionOrNull()?.message ?: "Trace test failed"
-                DiagnosticsLog.record("SingBox", "Test '${profile.name}' (Direct) failed: $err")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val err = t.message ?: t.javaClass.simpleName
+                DiagnosticsLog.record("SingBox", "Test '${profile.name}' error: $err")
                 testErrors[profile.id] = err
+            } finally {
+                testingIds.remove(profile.id)
+                testProgressMap.remove(profile.id)
+                if (!isFinishing && !isDestroyed) {
+                    submitProfilesList()
+                }
             }
-            submitProfilesList()
         }
     }
 
@@ -1606,7 +1730,9 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         val pingText: String,
         val pingColor: Int,
         val isSelected: Boolean,
-        val speedText: String? = null
+        val speedText: String? = null,
+        val isMultiSelected: Boolean = false,
+        val inSelectionMode: Boolean = false
     )
 
     private object ProfileDiffCallback : DiffUtil.ItemCallback<SingBoxProfileUiItem>() {
@@ -1639,9 +1765,13 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             val b = holder.itemBinding
 
             b.viewSelectedAccent.visibility = if (item.isSelected) View.VISIBLE else View.INVISIBLE
+            val highlighted = if (item.inSelectionMode) item.isMultiSelected else item.isSelected
             b.cardProfileItem.setBackgroundResource(
-                if (item.isSelected) R.drawable.bg_singbox_row_selected else R.drawable.bg_singbox_row
+                if (highlighted) R.drawable.bg_singbox_row_selected else R.drawable.bg_singbox_row
             )
+            b.cbMultiSelect.visibility = if (item.inSelectionMode) View.VISIBLE else View.GONE
+            b.cbMultiSelect.isChecked = item.isMultiSelected
+            b.btnMoreProfile.visibility = if (item.inSelectionMode) View.INVISIBLE else View.VISIBLE
             b.tvProfileName.text = item.name
             b.tvProtocolBadge.text = item.protocolBadge
             b.tvServerPreview.text = item.hostPort
@@ -1656,6 +1786,10 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             }
 
             b.cardProfileItem.setOnClickListener {
+                if (isSelectionMode) {
+                    toggleProfileSelection(item.id)
+                    return@setOnClickListener
+                }
                 lifecycleScope.launch {
                     val updated = withContext(Dispatchers.IO) {
                         SingBoxProfileRepository.setSelectedTab(filesDir, selectedTabId)
@@ -1665,6 +1799,15 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     profileById = updated.profiles.associateBy { it.id }
                     submitProfilesList()
                 }
+            }
+
+            b.cardProfileItem.setOnLongClickListener {
+                if (!isSelectionMode) {
+                    enterSelectionMode(item.id)
+                } else {
+                    toggleProfileSelection(item.id)
+                }
+                true
             }
 
             b.btnMoreProfile.setOnClickListener { anchor ->

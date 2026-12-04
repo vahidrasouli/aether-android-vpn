@@ -20,14 +20,19 @@ import android.os.Debug
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.transition.AutoTransition
+import android.transition.TransitionManager
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Spinner
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,6 +63,12 @@ import io.aethervpn.android.core.DelayProbeResult
 import io.aethervpn.android.core.DiagnosticsLog
 import io.aethervpn.android.core.HevMode
 import io.aethervpn.android.core.HomeTelemetry
+import io.aethervpn.android.core.SoarProfileStore
+import io.aethervpn.android.core.SoarProfileStoreState
+import io.aethervpn.android.core.VpnControlAccordionState
+import io.aethervpn.android.core.VpnControlCatalog
+import io.aethervpn.android.core.VpnControlSection
+import io.aethervpn.android.core.VpnControlStatusBadge
 import io.aethervpn.android.core.IdentityRepository
 import io.aethervpn.android.core.IpFamily
 import io.aethervpn.android.core.NoizeProfile
@@ -161,6 +172,11 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var cachedActiveSingBoxProfile: SingBoxProfile? = null
 
+    @Volatile
+    private var cachedSoarStoreState: SoarProfileStoreState = SoarProfileStoreState()
+
+    private var vpnControlState = VpnControlAccordionState()
+
     private var activeSnackbar: Snackbar? = null
     private val vpnUiStateMachine = VpnUiStateMachine()
 
@@ -259,7 +275,7 @@ class MainActivity : AppCompatActivity() {
             requestNotificationPermissionIfNeeded()
 
             lifecycleScope.launch {
-                val (cfg, activeProfile) = withContext(Dispatchers.IO) {
+                val (cfg, activeProfile, soarStore) = withContext(Dispatchers.IO) {
                     val prefs = getSharedPreferences(CacheHygiene.PREFS_NAME, MODE_PRIVATE)
                     val purged = CacheHygiene.purgeStaleCacheOnVersionChange(
                         prefs = prefs,
@@ -274,10 +290,15 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         UpdateManager.cleanupInstalledApks(cacheDir)
                     }
-                    VpnConfig.load(this@MainActivity) to SingBoxProfileRepository.load(filesDir).activeProfile
+                    Triple(
+                        VpnConfig.load(this@MainActivity),
+                        SingBoxProfileRepository.load(filesDir).activeProfile,
+                        SoarProfileStore.load(filesDir)
+                    )
                 }
                 cachedConfig = cfg
                 cachedActiveSingBoxProfile = activeProfile
+                cachedSoarStoreState = soarStore
                 initialLoadCompleted = true
                 loadConfigIntoUi(cfg)
             }
@@ -296,16 +317,22 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         if (!initialLoadCompleted) return
         lifecycleScope.launch {
-            val (cfg, activeProfile) = withContext(Dispatchers.IO) {
-                VpnConfig.load(this@MainActivity) to SingBoxProfileRepository.load(filesDir).activeProfile
+            val (cfg, activeProfile, soarStore) = withContext(Dispatchers.IO) {
+                Triple(
+                    VpnConfig.load(this@MainActivity),
+                    SingBoxProfileRepository.load(filesDir).activeProfile,
+                    SoarProfileStore.load(filesDir)
+                )
             }
             cachedActiveSingBoxProfile = activeProfile
+            cachedSoarStoreState = soarStore
             if (cfg != cachedConfig) {
                 cachedConfig = cfg
                 loadConfigIntoUi(cfg)
             } else {
                 refreshSingBoxSummary(cfg, activeProfile)
                 updateHomeBadges(cfg, activeProfile)
+                renderRoutePipeline(cfg, activeProfile)
             }
         }
     }
@@ -417,36 +444,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showServersHubSheet() {
-        val options = arrayOf(
-            "Sing-box Profiles (VLESS / VMess / Trojan / HY2 / TUIC)",
-            "Soar DNS Tunnel",
-            "WARP (MASQUE HTTP/3)",
-            "Psiphon Core",
-            "Logs & Diagnostics",
-            "Software Update"
+    private fun toggleVpnControlPanel() {
+        TransitionManager.beginDelayedTransition(
+            binding.cardActiveRoute,
+            AutoTransition().apply { duration = 160L }
         )
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Servers & Tunnels")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> startActivity(Intent(this, SingBoxProfilesActivity::class.java))
-                    1 -> switchToInlineTab(R.id.nav_soar)
-                    2 -> {
-                        applyQuickSwitchMode(QuickSwitchMode.WARP)
-                        switchToInlineTab(R.id.nav_home)
-                        binding.bottomNav.selectedItemId = R.id.nav_home
-                    }
-                    3 -> {
-                        applyQuickSwitchMode(QuickSwitchMode.PSIPHON)
-                        switchToInlineTab(R.id.nav_home)
-                        binding.bottomNav.selectedItemId = R.id.nav_home
-                    }
-                    4 -> switchToInlineTab(R.id.nav_logs)
-                    5 -> startActivity(Intent(this, UpdateActivity::class.java))
-                }
-            }
-            .show()
+        vpnControlState = vpnControlState.togglePanel()
+        renderVpnControlAccordion(cachedConfig)
+    }
+
+    private fun toggleVpnControlSection(section: VpnControlSection) {
+        TransitionManager.beginDelayedTransition(
+            binding.layoutVpnControlBody,
+            AutoTransition().apply { duration = 150L }
+        )
+        vpnControlState = vpnControlState.toggleSection(section)
+        renderVpnControlAccordion(cachedConfig)
+    }
+
+    private fun setupVpnControlAccordion() {
+        binding.rowRouteSelector.setOnClickListener { toggleVpnControlPanel() }
+        binding.headerVpnSingBox.setOnClickListener { toggleVpnControlSection(VpnControlSection.SINGBOX) }
+        binding.headerVpnPsiphon.setOnClickListener { toggleVpnControlSection(VpnControlSection.PSIPHON) }
+        binding.headerVpnWarp.setOnClickListener { toggleVpnControlSection(VpnControlSection.WARP) }
+        binding.headerVpnSoar.setOnClickListener { toggleVpnControlSection(VpnControlSection.SOAR) }
     }
 
     private fun ensureSettingsInflated(): LayoutTabSettingsBinding {
@@ -496,6 +517,8 @@ class MainActivity : AppCompatActivity() {
         }
         lb.rvLogs.layoutManager = layoutManager
         lb.rvLogs.setHasFixedSize(true)
+        lb.rvLogs.setItemViewCacheSize(24)
+        (lb.rvLogs.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         val adapter = LogAdapter()
         logAdapter = adapter
         lb.rvLogs.adapter = adapter
@@ -960,38 +983,250 @@ class MainActivity : AppCompatActivity() {
         cfg: VpnConfig? = cachedConfig,
         activeProfile: SingBoxProfile? = cachedActiveSingBoxProfile
     ) {
-        val resolvedCfg = cfg ?: return
         val soarState = SoarStateStore.state.value
-        when {
-            isSoarQuickSelected || soarState.isActive -> {
-                binding.tvRouteTitle.text = soarState.profileName.ifBlank { "Soar" }
-                val active = soarState.activeResolvers
-                val total = soarState.totalResolvers
-                binding.tvRouteSubtitle.text = if (active != null && total != null && total > 0) {
-                    "DNS Tunnel • $active/$total resolvers"
-                } else {
-                    "DNS Tunnel"
+        val badge = VpnControlCatalog.resolveStatusBadge(VpnStateStore.state.value, soarState)
+        binding.tvVpnControlStatusPill.text = badge.label
+        when (badge) {
+            VpnControlStatusBadge.ON -> {
+                binding.tvVpnControlStatusPill.setBackgroundResource(R.drawable.bg_vpn_status_on)
+                binding.tvVpnControlStatusPill.setTextColor(Color.parseColor("#3DD598"))
+            }
+            VpnControlStatusBadge.CONNECTING -> {
+                binding.tvVpnControlStatusPill.setBackgroundResource(R.drawable.bg_vpn_status_connecting)
+                binding.tvVpnControlStatusPill.setTextColor(Color.parseColor("#8DD8FF"))
+            }
+            VpnControlStatusBadge.OFF -> {
+                binding.tvVpnControlStatusPill.setBackgroundResource(R.drawable.bg_vpn_status_off)
+                binding.tvVpnControlStatusPill.setTextColor(Color.parseColor("#91A8C4"))
+            }
+        }
+
+        val resolvedCfg = cfg ?: return
+        val collapsed = VpnControlCatalog.formatCollapsedRoute(
+            config = resolvedCfg,
+            soarState = soarState,
+            soarStoreState = cachedSoarStoreState,
+            isSoarSelected = isSoarQuickSelected
+        )
+        binding.tvVpnControlRoute.text = collapsed.text
+        val (iconRes, iconTint) = when (collapsed.section) {
+            VpnControlSection.SINGBOX -> R.drawable.ic_singbox_boxes_24 to "#8DD8FF"
+            VpnControlSection.PSIPHON -> R.drawable.ic_vpn_shield_24 to "#C2A6FF"
+            VpnControlSection.WARP -> R.drawable.ic_cloud_24 to "#8DD8FF"
+            VpnControlSection.SOAR -> R.drawable.ic_soar_orbit_24 to "#C2A6FF"
+        }
+        binding.ivVpnControlActiveSection.setImageResource(iconRes)
+        binding.ivVpnControlActiveSection.setColorFilter(Color.parseColor(iconTint))
+        renderVpnControlAccordion(resolvedCfg)
+    }
+
+    private fun renderVpnControlAccordion(cfg: VpnConfig? = cachedConfig) {
+        binding.layoutVpnControlBody.visibility = if (vpnControlState.isExpanded) View.VISIBLE else View.GONE
+        binding.ivVpnControlChevron.rotation = if (vpnControlState.isExpanded) 270f else 90f
+        if (!vpnControlState.isExpanded) return
+
+        val open = vpnControlState.openSection
+        updateAccordionSectionUi(
+            section = VpnControlSection.SINGBOX,
+            isOpen = open == VpnControlSection.SINGBOX,
+            chevron = binding.ivChevronSingBox,
+            container = binding.listVpnSingBox,
+            cfg = cfg
+        )
+        updateAccordionSectionUi(
+            section = VpnControlSection.PSIPHON,
+            isOpen = open == VpnControlSection.PSIPHON,
+            chevron = binding.ivChevronPsiphon,
+            container = binding.listVpnPsiphon,
+            cfg = cfg
+        )
+        updateAccordionSectionUi(
+            section = VpnControlSection.WARP,
+            isOpen = open == VpnControlSection.WARP,
+            chevron = binding.ivChevronWarp,
+            container = binding.listVpnWarp,
+            cfg = cfg
+        )
+        updateAccordionSectionUi(
+            section = VpnControlSection.SOAR,
+            isOpen = open == VpnControlSection.SOAR,
+            chevron = binding.ivChevronSoar,
+            container = binding.listVpnSoar,
+            cfg = cfg
+        )
+    }
+
+    private fun updateAccordionSectionUi(
+        section: VpnControlSection,
+        isOpen: Boolean,
+        chevron: ImageView,
+        container: LinearLayout,
+        cfg: VpnConfig?
+    ) {
+        chevron.rotation = if (isOpen) 270f else 90f
+        container.visibility = if (isOpen) View.VISIBLE else View.GONE
+        if (!isOpen) return
+
+        val resolvedCfg = cfg ?: return
+        container.removeAllViews()
+        when (section) {
+            VpnControlSection.SINGBOX -> {
+                VpnControlCatalog.singBoxOptions.forEach { opt ->
+                    val selected = !isSoarQuickSelected &&
+                        resolvedCfg.singBoxEnabled &&
+                        resolvedCfg.chainMode == opt.value
+                    container.addView(
+                        buildVpnControlRow(opt.label, selected) {
+                            val updated = VpnControlCatalog.applySingBoxChain(resolvedCfg, opt.value)
+                            applyVpnControlConfigUpdate(updated)
+                        }
+                    )
                 }
             }
-            resolvedCfg.singBoxEnabled -> {
-                binding.tvRouteTitle.text = activeProfile?.name ?: "Sing-box"
-                val proto = activeProfile?.let { RoutePipelineFormatter.shortProtocolTag(it.protocol) } ?: "Sing-box"
-                binding.tvRouteSubtitle.text = "$proto • ${resolvedCfg.chainMode.label}"
-            }
-            resolvedCfg.psiphonMode != PsiphonMode.OFF -> {
-                binding.tvRouteTitle.text = if (resolvedCfg.psiphonMode == PsiphonMode.PSIPHON_ONLY) {
-                    "Psiphon"
-                } else {
-                    resolvedCfg.psiphonMode.label
+            VpnControlSection.PSIPHON -> {
+                VpnControlCatalog.psiphonOptions.forEach { opt ->
+                    val selected = !isSoarQuickSelected &&
+                        !resolvedCfg.singBoxEnabled &&
+                        resolvedCfg.psiphonMode == opt.value
+                    container.addView(
+                        buildVpnControlRow(opt.label, selected) {
+                            val updated = VpnControlCatalog.applyPsiphonMode(resolvedCfg, opt.value)
+                            applyVpnControlConfigUpdate(updated)
+                        }
+                    )
                 }
-                binding.tvRouteSubtitle.text = "${resolvedCfg.psiphonProtocol.label} • ${resolvedCfg.psiphonMode.label}"
             }
-            else -> {
-                binding.tvRouteTitle.text = "WARP"
-                binding.tvRouteSubtitle.text = resolvedCfg.protocol.label
+            VpnControlSection.WARP -> {
+                VpnControlCatalog.warpOptions.forEach { opt ->
+                    val selected = !isSoarQuickSelected &&
+                        !resolvedCfg.singBoxEnabled &&
+                        resolvedCfg.psiphonMode == PsiphonMode.OFF &&
+                        resolvedCfg.protocol == opt.value
+                    container.addView(
+                        buildVpnControlRow(opt.label, selected) {
+                            val updated = VpnControlCatalog.applyWarpProtocol(resolvedCfg, opt.value)
+                            applyVpnControlConfigUpdate(updated)
+                        }
+                    )
+                }
+            }
+            VpnControlSection.SOAR -> {
+                container.addView(buildSoarBlackoutHeaderRow())
+                val profiles = cachedSoarStoreState.profiles
+                if (profiles.isEmpty()) {
+                    val emptyHint = TextView(this).apply {
+                        layoutDirection = View.LAYOUT_DIRECTION_LTR
+                        textDirection = View.TEXT_DIRECTION_LTR
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                        text = "No SOAR configs"
+                        textSize = 11.5f
+                        setTextColor(Color.parseColor("#91A8C4"))
+                        setPadding(dp(10), dp(6), dp(10), dp(6))
+                    }
+                    container.addView(emptyHint)
+                } else {
+                    val activeId = cachedSoarStoreState.activeProfileId
+                    val soarActive = isSoarQuickSelected || SoarStateStore.state.value.isActive
+                    profiles.forEach { profile ->
+                        val selected = soarActive && profile.id == activeId
+                        container.addView(
+                            buildVpnControlRow(profile.name, selected) {
+                                isSoarQuickSelected = true
+                                cachedSoarStoreState = cachedSoarStoreState.copy(activeProfileId = profile.id)
+                                lifecycleScope.launch {
+                                    val updatedStore = withContext(Dispatchers.IO) {
+                                        SoarProfileStore.setActiveProfile(filesDir, profile.id)
+                                    }
+                                    cachedSoarStoreState = updatedStore
+                                    syncQuickSwitchChips(resolvedCfg)
+                                    renderRoutePipeline(resolvedCfg)
+                                }
+                            }
+                        )
+                    }
+                }
             }
         }
     }
+
+    private fun applyVpnControlConfigUpdate(updated: VpnConfig) {
+        isSoarQuickSelected = false
+        cachedConfig = updated
+        lifecycleScope.launch {
+            persistConfigAsync(updated)
+            syncQuickSwitchChips(updated)
+            renderRoutePipeline(updated)
+            notifyReconnectIfVpnActive()
+        }
+    }
+
+    private fun buildSoarBlackoutHeaderRow(): LinearLayout {
+        return LinearLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            textDirection = View.TEXT_DIRECTION_LTR
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(8), dp(4), dp(8), dp(6))
+
+            val icon = ImageView(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply {
+                    marginEnd = dp(6)
+                }
+                setImageResource(R.drawable.ic_vpn_shield_24)
+                setColorFilter(Color.parseColor("#C2A6FF"))
+            }
+            val title = TextView(this@MainActivity).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                textDirection = View.TEXT_DIRECTION_LTR
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                text = "SOAR Blackout Protection"
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#C2A6FF"))
+            }
+            addView(icon)
+            addView(title)
+        }
+    }
+
+    private fun buildVpnControlRow(
+        label: String,
+        selected: Boolean,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(2)
+            }
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            textDirection = View.TEXT_DIRECTION_LTR
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            minHeight = dp(34)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            text = label
+            textSize = 12f
+            setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            setTextColor(Color.parseColor(if (selected) "#8DD8FF" else "#FFFFFF"))
+            if (selected) {
+                setBackgroundResource(R.drawable.bg_vpn_control_item_selected)
+            } else {
+                val outValue = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, outValue, true)
+                setBackgroundResource(outValue.resourceId)
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun syncQuickSwitchChips(cfg: VpnConfig) {
         val selected = QuickSwitchMode.fromConfig(cfg, isSoarQuickSelected)
@@ -1047,9 +1282,7 @@ class MainActivity : AppCompatActivity() {
             false
         }
 
-        binding.rowRouteSelector.setOnClickListener {
-            showServersHubSheet()
-        }
+        setupVpnControlAccordion()
 
         binding.btnToggleVpn.setOnClickListener {
             if (isSoarQuickSelected && vpnUiStateMachine.current == VpnUiState.DISCONNECTED) {

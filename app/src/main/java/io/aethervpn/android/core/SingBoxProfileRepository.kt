@@ -686,10 +686,15 @@ object SingBoxProfileRepository {
         return updated
     }
 
-    fun deleteProfile(filesDir: File, profileId: String): SingBoxProfileStoreState {
+    fun deleteProfile(filesDir: File, profileId: String): SingBoxProfileStoreState =
+        deleteProfiles(filesDir, setOf(profileId))
+
+    fun deleteProfiles(filesDir: File, profileIds: Set<String>): SingBoxProfileStoreState {
         val current = load(filesDir)
-        val remaining = current.profiles.filterNot { it.id == profileId }
-        val nextActive = if (current.activeProfileId == profileId) {
+        if (profileIds.isEmpty()) return current
+        val remaining = current.profiles.filterNot { it.id in profileIds }
+        if (remaining.size == current.profiles.size) return current
+        val nextActive = if (current.activeProfileId != null && current.activeProfileId in profileIds) {
             remaining.firstOrNull()?.id
         } else {
             current.activeProfileId
