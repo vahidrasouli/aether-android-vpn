@@ -53,6 +53,7 @@ import io.aethervpn.android.databinding.ActivitySingboxProfilesBinding
 import io.aethervpn.android.databinding.DialogAddSingboxProfileBinding
 import io.aethervpn.android.databinding.DialogExportSingboxJsonBinding
 import io.aethervpn.android.databinding.DialogShareQrBinding
+import io.aethervpn.android.databinding.DialogSingboxAddMenuBinding
 import io.aethervpn.android.databinding.ItemSingboxProfileBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,6 +69,8 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.NumberFormat
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 class SingBoxProfilesActivity : AppCompatActivity() {
@@ -75,13 +78,15 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     private lateinit var binding: ActivitySingboxProfilesBinding
 
     private var storeState = SingBoxProfileStoreState()
-    private val testingIds = mutableSetOf<String>()
-    private val testProgressMap = mutableMapOf<String, Int?>()
-    private val testErrors = mutableMapOf<String, String>()
-    private val testSpeeds = mutableMapOf<String, String>()
-    private val serverPreviewCache = mutableMapOf<String, String>()
-    private val richBadgeCache = mutableMapOf<String, String>()
-    private val countryBadgeCache = mutableMapOf<String, String?>()
+    private val testingIds = ConcurrentHashMap.newKeySet<String>()
+    private val testProgressMap = ConcurrentHashMap<String, Int?>()
+    private val testErrors = ConcurrentHashMap<String, String>()
+    private val testSpeeds = ConcurrentHashMap<String, String>()
+    private val serverPreviewCache = ConcurrentHashMap<String, String>()
+    private val protocolBadgeCache = ConcurrentHashMap<String, String>()
+    private var profileById: Map<String, SingBoxProfile> = emptyMap()
+    private var listBuildJob: Job? = null
+    private val countFormat: NumberFormat by lazy { NumberFormat.getIntegerInstance() }
     private var selectedTabId: String = SingBoxProfileRepository.TAB_ALL_ID
     private var tabIds: List<String> = emptyList()
     private var isBindingTabs = false
@@ -93,7 +98,6 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     private var hasRestoredInitialScroll = false
 
     private val colorAccentPrimary by lazy { ContextCompat.getColor(this, R.color.accent_primary) }
-    private val colorCardBorder by lazy { ContextCompat.getColor(this, R.color.card_border) }
     private val colorAccentSecondary by lazy { ContextCompat.getColor(this, R.color.accent_secondary) }
     private val colorErrorText by lazy { ContextCompat.getColor(this, R.color.error_text) }
     private val colorLogSuccess by lazy { ContextCompat.getColor(this, R.color.log_success) }
@@ -187,23 +191,19 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         binding.toolbarSingBox.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 R.id.action_add_profile -> {
-                    showProfileSheet()
+                    showAddImportMenuSheet()
                     true
                 }
                 R.id.action_test_all -> {
                     showTestAllWorkerDialog()
                     true
                 }
-                R.id.action_speed_probe -> {
-                    runSpeedProbe()
-                    true
-                }
                 R.id.action_sort_ping -> {
                     sortByPing()
                     true
                 }
-                R.id.action_scan_qr -> {
-                    launchQrScanner(targetInput = null)
+                R.id.action_remove_dead_duplicates -> {
+                    removeDeadAndDuplicates()
                     true
                 }
                 R.id.action_export_profiles -> {
@@ -212,6 +212,14 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 }
                 R.id.action_singbox_tuning -> {
                     startActivity(Intent(this, SingBoxTuningActivity::class.java))
+                    true
+                }
+                R.id.action_speed_probe -> {
+                    runSpeedProbe()
+                    true
+                }
+                R.id.action_delete_card -> {
+                    confirmDeleteCurrentCard()
                     true
                 }
                 else -> false
@@ -231,6 +239,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
         binding.rvSingBoxProfiles.layoutManager = LinearLayoutManager(this)
         binding.rvSingBoxProfiles.setHasFixedSize(true)
+        binding.rvSingBoxProfiles.setItemViewCacheSize(12)
         (binding.rvSingBoxProfiles.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
         binding.rvSingBoxProfiles.adapter = adapter
 
@@ -320,30 +329,27 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
     private fun refreshAll(restoreScrollToActive: Boolean = false) {
         lifecycleScope.launch {
-            val (cfg, state, caches) = withContext(Dispatchers.IO) {
+            val (cfg, state) = withContext(Dispatchers.IO) {
                 val loadedCfg = VpnConfig.load(this@SingBoxProfilesActivity)
                 val loadedState = SingBoxProfileRepository.load(filesDir)
-                val previewMap = HashMap<String, String>(loadedState.profiles.size)
-                val badgeMap = HashMap<String, String>(loadedState.profiles.size)
-                val countryMap = HashMap<String, String?>(loadedState.profiles.size)
-                for (p in loadedState.profiles) {
-                    val preview = serverPreviewCache[p.id] ?: SingBoxConfigParser.extractServerPreview(p.rawUriOrJson)
-                    previewMap[p.id] = preview
-                    badgeMap[p.id] = richBadgeCache[p.id] ?: SingBoxConfigParser.formatRichProtocolBadge(p.rawUriOrJson, p.protocol)
-                    countryMap[p.id] = countryBadgeCache[p.id] ?: SingBoxConfigParser.extractCountryBadge(
-                        name = p.name,
-                        lastCountry = p.lastCountry,
-                        serverPreview = preview
-                    )
+                loadedCfg to loadedState
+            }
+            val (previewMap, badgeMap, idMap) = withContext(Dispatchers.Default) {
+                val previews = HashMap<String, String>(state.profiles.size)
+                val badges = HashMap<String, String>(state.profiles.size)
+                val byId = HashMap<String, SingBoxProfile>(state.profiles.size)
+                for (p in state.profiles) {
+                    byId[p.id] = p
+                    previews[p.id] = serverPreviewCache[p.id] ?: SingBoxConfigParser.extractServerPreview(p.rawUriOrJson)
+                    badges[p.id] = protocolBadgeCache[p.id] ?: p.protocol.uppercase()
                 }
-                Triple(loadedCfg, loadedState, Triple(previewMap, badgeMap, countryMap))
+                Triple(previews, badges, byId)
             }
             serverPreviewCache.clear()
-            serverPreviewCache.putAll(caches.first)
-            richBadgeCache.clear()
-            richBadgeCache.putAll(caches.second)
-            countryBadgeCache.clear()
-            countryBadgeCache.putAll(caches.third)
+            serverPreviewCache.putAll(previewMap)
+            protocolBadgeCache.clear()
+            protocolBadgeCache.putAll(badgeMap)
+            profileById = idMap
             syncSwitches(cfg)
             storeState = state
             if (restoreScrollToActive && !hasRestoredInitialScroll) {
@@ -417,6 +423,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     private fun renderList(scrollToActive: Boolean = false) {
         val visibleProfiles = SingBoxProfileRepository.filterProfilesByTab(storeState.profiles, selectedTabId)
         val empty = visibleProfiles.isEmpty()
+        binding.tvProfileCountBadge.text = countFormat.format(visibleProfiles.size)
         binding.tvProfilesEmpty.visibility = if (empty) View.VISIBLE else View.GONE
         binding.rvSingBoxProfiles.visibility = if (empty) View.GONE else View.VISIBLE
         submitProfilesList(scrollToActive = scrollToActive, visibleProfiles = visibleProfiles)
@@ -427,31 +434,164 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         visibleProfiles: List<SingBoxProfile> = SingBoxProfileRepository.filterProfilesByTab(storeState.profiles, selectedTabId)
     ) {
         val activeId = storeState.activeProfile?.id
-        val rows = visibleProfiles.map { profile ->
-            SingBoxProfileRow(
-                profile = profile,
-                isActive = profile.id == activeId,
-                isTesting = testingIds.contains(profile.id),
-                progressPercent = testProgressMap[profile.id],
-                errorMessage = testErrors[profile.id],
-                speedLabel = testSpeeds[profile.id],
-                serverPreview = serverPreviewCache[profile.id] ?: "",
-                richProtocolBadge = richBadgeCache[profile.id] ?: profile.protocol,
-                countryBadge = countryBadgeCache[profile.id]
-            )
-        }
-        adapter.submitList(rows) {
-            if (scrollToActive && rows.isNotEmpty()) {
-                val activeIndex = SingBoxProfileRepository.findActiveProfileIndex(visibleProfiles, activeId)
-                if (activeIndex >= 0) {
-                    binding.rvSingBoxProfiles.post {
-                        val lm = binding.rvSingBoxProfiles.layoutManager as? LinearLayoutManager ?: return@post
-                        val centerOffset = (binding.rvSingBoxProfiles.height / 3).coerceAtLeast(0)
-                        lm.scrollToPositionWithOffset(activeIndex, centerOffset)
+        listBuildJob?.cancel()
+        listBuildJob = lifecycleScope.launch {
+            val items = withContext(Dispatchers.Default) {
+                buildUiItems(visibleProfiles, activeId)
+            }
+            adapter.submitList(items) {
+                if (scrollToActive && items.isNotEmpty()) {
+                    val activeIndex = SingBoxProfileRepository.findActiveProfileIndex(visibleProfiles, activeId)
+                    if (activeIndex >= 0) {
+                        binding.rvSingBoxProfiles.post {
+                            val lm = binding.rvSingBoxProfiles.layoutManager as? LinearLayoutManager ?: return@post
+                            val centerOffset = (binding.rvSingBoxProfiles.height / 3).coerceAtLeast(0)
+                            lm.scrollToPositionWithOffset(activeIndex, centerOffset)
+                        }
                     }
                 }
             }
         }
+    }
+
+    private fun buildUiItems(
+        profiles: List<SingBoxProfile>,
+        activeId: String?
+    ): List<SingBoxProfileUiItem> {
+        val out = ArrayList<SingBoxProfileUiItem>(profiles.size)
+        for (p in profiles) {
+            val isTesting = testingIds.contains(p.id)
+            val progressPct = testProgressMap[p.id]
+            val err = testErrors[p.id]
+            val pingText: String
+            val pingColor: Int
+            when {
+                isTesting -> {
+                    pingText = if (progressPct != null) "$progressPct%" else "Testing…"
+                    pingColor = colorAccentSecondary
+                }
+                !err.isNullOrBlank() -> {
+                    pingText = "Timeout"
+                    pingColor = colorErrorText
+                }
+                p.lastPingMs != null -> {
+                    pingText = "${p.lastPingMs} ms"
+                    pingColor = when {
+                        p.lastPingMs < 150L -> colorLogSuccess
+                        p.lastPingMs <= 400L -> colorWarningText
+                        else -> colorErrorText
+                    }
+                }
+                else -> {
+                    pingText = "--"
+                    pingColor = colorTextSecondary
+                }
+            }
+            out.add(
+                SingBoxProfileUiItem(
+                    id = p.id,
+                    name = p.name,
+                    protocolBadge = protocolBadgeCache[p.id] ?: p.protocol.uppercase(),
+                    hostPort = serverPreviewCache[p.id] ?: "",
+                    pingText = pingText,
+                    pingColor = pingColor,
+                    isSelected = p.id == activeId,
+                    speedText = testSpeeds[p.id]
+                )
+            )
+        }
+        return out
+    }
+
+    private fun showAddImportMenuSheet() {
+        val dialog = BottomSheetDialog(this, com.google.android.material.R.style.Theme_Design_BottomSheetDialog)
+        val menuBinding = DialogSingboxAddMenuBinding.inflate(layoutInflater)
+        dialog.setContentView(menuBinding.root)
+        menuBinding.optionPasteClipboard.setOnClickListener {
+            dialog.dismiss()
+            pasteFromClipboardDirect()
+        }
+        menuBinding.optionImportSubscription.setOnClickListener {
+            dialog.dismiss()
+            showImportSubscriptionDialog(null)
+        }
+        menuBinding.optionScanQr.setOnClickListener {
+            dialog.dismiss()
+            launchQrScanner(targetInput = null)
+        }
+        menuBinding.optionManualConfig.setOnClickListener {
+            dialog.dismiss()
+            showProfileSheet()
+        }
+        dialog.show()
+    }
+
+    private fun pasteFromClipboardDirect() {
+        val cm = getSystemService(ClipboardManager::class.java)
+        val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (clip.isEmpty()) {
+            showSnack("Clipboard is empty")
+            return
+        }
+        if (clip.startsWith("http://", ignoreCase = true) || clip.startsWith("https://", ignoreCase = true)) {
+            importSubscriptionFromUrl(clip)
+            return
+        }
+        showImportDestinationDialog(
+            rawInput = clip,
+            customName = null,
+            onError = { msg -> showSnack(msg) },
+            onSuccess = {}
+        )
+    }
+
+    private fun removeDeadAndDuplicates() {
+        val deadSnapshot = testErrors.keys.toSet()
+        lifecycleScope.launch {
+            val (updated, removed) = withContext(Dispatchers.IO) {
+                SingBoxProfileRepository.removeDeadAndDuplicateProfiles(
+                    filesDir = filesDir,
+                    tabId = selectedTabId,
+                    deadIds = deadSnapshot
+                )
+            }
+            if (removed == 0) {
+                showSnack("No dead or duplicate profiles found in this card")
+                return@launch
+            }
+            testErrors.clear()
+            storeState = updated
+            profileById = updated.profiles.associateBy { it.id }
+            renderTabs()
+            renderList()
+            showSnack("Removed $removed dead/duplicate profiles")
+        }
+    }
+
+    private fun confirmDeleteCurrentCard() {
+        if (selectedTabId == SingBoxProfileRepository.TAB_ALL_ID) {
+            showSnack("Select a specific card tab to delete it")
+            return
+        }
+        val cardName = currentCardDisplayName()
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Delete Card")
+            .setMessage("Delete '$cardName' and all profiles inside it?")
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_delete) { _, _ ->
+                lifecycleScope.launch {
+                    val updated = withContext(Dispatchers.IO) {
+                        SingBoxProfileRepository.deleteCard(filesDir, selectedTabId)
+                    }
+                    selectedTabId = updated.selectedTabId
+                    storeState = updated
+                    profileById = updated.profiles.associateBy { it.id }
+                    renderTabs()
+                    renderList()
+                    showSnack("Deleted '$cardName'")
+                }
+            }
+            .show()
     }
 
     private fun showProfileSheet(editingProfile: SingBoxProfile? = null) {
@@ -800,15 +940,13 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     return@setPositiveButton
                 }
                 lifecycleScope.launch {
-                    val res = withContext(Dispatchers.IO) {
-                        SingBoxProfileRepository.addProfilesToCard(
-                            filesDir = filesDir,
-                            rawInput = rawInput,
-                            customName = customName,
-                            newCardName = newCardName,
-                            existingTabId = if (createNew) null else selectedTabId
-                        )
-                    }
+                    val res = SingBoxProfileRepository.addProfilesToCardAsync(
+                        filesDir = filesDir,
+                        rawInput = rawInput,
+                        customName = customName,
+                        newCardName = newCardName,
+                        existingTabId = if (createNew) null else selectedTabId
+                    )
                     if (res.isSuccess) {
                         val (imported, skipped, targetTabId) = res.getOrThrow()
                         selectedTabId = targetTabId
@@ -990,7 +1128,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showImportSubscriptionDialog(parentSheet: BottomSheetDialog) {
+    private fun showImportSubscriptionDialog(parentSheet: BottomSheetDialog?) {
         val density = resources.displayMetrics.density
         val padH = (20 * density).toInt()
         val padV = (8 * density).toInt()
@@ -1036,7 +1174,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 if (!urlStr.startsWith("http://", ignoreCase = true) && !urlStr.startsWith("https://", ignoreCase = true)) {
                     showSnack("Enter a valid http:// or https:// subscription URL")
                 } else {
-                    parentSheet.dismiss()
+                    parentSheet?.dismiss()
                     importSubscriptionFromUrl(urlStr, customSubName)
                 }
             }
@@ -1048,17 +1186,15 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         val subId = java.util.UUID.randomUUID().toString()
         val subName = customSubName ?: SingBoxProfileRepository.defaultSubscriptionNameFromUrl(urlStr)
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val body = fetchSubscriptionBody(urlStr)
-                    SingBoxProfileRepository.addSubscriptionPayload(
-                        filesDir = filesDir,
-                        rawPayload = body,
-                        subscriptionId = subId,
-                        subscriptionName = subName,
-                        subscriptionUrl = urlStr
-                    ).getOrThrow()
-                }
+            val result = runCatching {
+                val body = withContext(Dispatchers.IO) { fetchSubscriptionBody(urlStr) }
+                SingBoxProfileRepository.addSubscriptionPayloadAsync(
+                    filesDir = filesDir,
+                    rawPayload = body,
+                    subscriptionId = subId,
+                    subscriptionName = subName,
+                    subscriptionUrl = urlStr
+                ).getOrThrow()
             }
             if (result.isSuccess) {
                 val (imported, skipped) = result.getOrThrow()
@@ -1085,15 +1221,13 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
         showSnack("Refreshing ${sub.name}…")
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val body = fetchSubscriptionBody(urlStr)
-                    SingBoxProfileRepository.replaceSubscriptionProfiles(
-                        filesDir = filesDir,
-                        subscriptionId = sub.id,
-                        rawPayload = body
-                    ).getOrThrow()
-                }
+            val result = runCatching {
+                val body = withContext(Dispatchers.IO) { fetchSubscriptionBody(urlStr) }
+                SingBoxProfileRepository.replaceSubscriptionProfilesAsync(
+                    filesDir = filesDir,
+                    subscriptionId = sub.id,
+                    rawPayload = body
+                ).getOrThrow()
             }
             if (result.isSuccess) {
                 val (imported, skipped) = result.getOrThrow()
@@ -1242,6 +1376,8 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             val repoMutex = Mutex()
             val completedCount = AtomicInteger(0)
             val passedCount = AtomicInteger(0)
+            val pendingResults = ConcurrentHashMap<String, Triple<Long?, String?, String?>>()
+            val lastUiRefreshMs = java.util.concurrent.atomic.AtomicLong(0L)
 
             try {
                 coroutineScope {
@@ -1249,13 +1385,8 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                         async(Dispatchers.IO) {
                             semaphore.withPermit {
                                 if (!isActive) return@withPermit
-                                withContext(Dispatchers.Main.immediate) {
-                                    testingIds.add(profile.id)
-                                    testErrors.remove(profile.id)
-                                    binding.tvTestAllStatus.text =
-                                        "Testing ${completedCount.get()} / ${snapshot.size} (${testingIds.size} active)…"
-                                    submitProfilesList()
-                                }
+                                testingIds.add(profile.id)
+                                testErrors.remove(profile.id)
 
                                 val result = SingBoxEngineManager.runEphemeralUrlLatencyTest(
                                     context = this@SingBoxProfilesActivity,
@@ -1268,28 +1399,36 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                                 if (result.isSuccess) {
                                     passedCount.incrementAndGet()
                                     val latencyMs = result.getOrThrow()
-                                    val updated = repoMutex.withLock {
-                                        SingBoxProfileRepository.updateTestResult(
-                                            filesDir = filesDir,
-                                            profileId = profile.id,
-                                            pingMs = latencyMs,
-                                            exitIp = profile.lastExitIp,
-                                            country = profile.lastCountry
-                                        )
-                                    }
-                                    withContext(Dispatchers.Main.immediate) {
-                                        storeState = updated
+                                    pendingResults[profile.id] = Triple(latencyMs, profile.lastExitIp, profile.lastCountry)
+                                } else {
+                                    testErrors[profile.id] = result.exceptionOrNull()?.message ?: "Test failed"
+                                }
+
+                                testingIds.remove(profile.id)
+                                val done = completedCount.incrementAndGet()
+
+                                if (pendingResults.size >= 25) {
+                                    repoMutex.withLock {
+                                        if (pendingResults.isNotEmpty()) {
+                                            val batch = HashMap(pendingResults)
+                                            pendingResults.clear()
+                                            val updated = SingBoxProfileRepository.batchUpdateTestResults(filesDir, batch)
+                                            withContext(Dispatchers.Main.immediate) {
+                                                storeState = updated
+                                                profileById = updated.profiles.associateBy { it.id }
+                                            }
+                                        }
                                     }
                                 }
 
-                                withContext(Dispatchers.Main.immediate) {
-                                    testingIds.remove(profile.id)
-                                    if (result.isFailure) {
-                                        testErrors[profile.id] = result.exceptionOrNull()?.message ?: "Test failed"
+                                val now = android.os.SystemClock.uptimeMillis()
+                                val prev = lastUiRefreshMs.get()
+                                if (done == snapshot.size || (now - prev >= 150L && lastUiRefreshMs.compareAndSet(prev, now))) {
+                                    withContext(Dispatchers.Main.immediate) {
+                                        binding.tvTestAllStatus.text =
+                                            "Tested $done / ${snapshot.size} (${passedCount.get()} passed)"
+                                        submitProfilesList()
                                     }
-                                    val done = completedCount.incrementAndGet()
-                                    binding.tvTestAllStatus.text = "Tested $done / ${snapshot.size}"
-                                    submitProfilesList()
                                 }
                             }
                         }
@@ -1299,7 +1438,18 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     showSnack("Tested ${snapshot.size} profiles (${passedCount.get()} passed)")
                 }
             } finally {
+                if (pendingResults.isNotEmpty()) {
+                    val batch = HashMap(pendingResults)
+                    pendingResults.clear()
+                    val updated = withContext(Dispatchers.IO) {
+                        SingBoxProfileRepository.batchUpdateTestResults(filesDir, batch)
+                    }
+                    storeState = updated
+                    profileById = updated.profiles.associateBy { it.id }
+                }
+                testingIds.clear()
                 binding.layoutTestAllProgress.visibility = View.GONE
+                submitProfilesList()
             }
         }
     }
@@ -1449,34 +1599,33 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
     }
 
-    private data class SingBoxProfileRow(
-        val profile: SingBoxProfile,
-        val isActive: Boolean,
-        val isTesting: Boolean,
-        val progressPercent: Int? = null,
-        val errorMessage: String?,
-        val speedLabel: String? = null,
-        val serverPreview: String,
-        val richProtocolBadge: String,
-        val countryBadge: String? = null
+    private data class SingBoxProfileUiItem(
+        val id: String,
+        val name: String,
+        val protocolBadge: String,
+        val hostPort: String,
+        val pingText: String,
+        val pingColor: Int,
+        val isSelected: Boolean,
+        val speedText: String? = null
     )
 
-    private object ProfileDiffCallback : DiffUtil.ItemCallback<SingBoxProfileRow>() {
-        override fun areItemsTheSame(oldItem: SingBoxProfileRow, newItem: SingBoxProfileRow): Boolean =
-            oldItem.profile.id == newItem.profile.id
+    private object ProfileDiffCallback : DiffUtil.ItemCallback<SingBoxProfileUiItem>() {
+        override fun areItemsTheSame(oldItem: SingBoxProfileUiItem, newItem: SingBoxProfileUiItem): Boolean =
+            oldItem.id == newItem.id
 
-        override fun areContentsTheSame(oldItem: SingBoxProfileRow, newItem: SingBoxProfileRow): Boolean =
+        override fun areContentsTheSame(oldItem: SingBoxProfileUiItem, newItem: SingBoxProfileUiItem): Boolean =
             oldItem == newItem
     }
 
     private inner class ProfilesAdapter :
-        ListAdapter<SingBoxProfileRow, ProfilesAdapter.ProfileVH>(ProfileDiffCallback) {
+        ListAdapter<SingBoxProfileUiItem, ProfilesAdapter.ProfileVH>(ProfileDiffCallback) {
 
         init {
             setHasStableIds(true)
         }
 
-        override fun getItemId(position: Int): Long = getItem(position).profile.id.hashCode().toLong()
+        override fun getItemId(position: Int): Long = getItem(position).id.hashCode().toLong()
 
         inner class ProfileVH(val itemBinding: ItemSingboxProfileBinding) :
             RecyclerView.ViewHolder(itemBinding.root)
@@ -1487,141 +1636,85 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
 
         override fun onBindViewHolder(holder: ProfileVH, position: Int) {
-            val row = getItem(position)
-            val p = row.profile
+            val item = getItem(position)
             val b = holder.itemBinding
-            val isActive = row.isActive
-            val isTesting = row.isTesting
-            val err = row.errorMessage
 
-            b.radioActiveProfile.isChecked = isActive
-            b.tvProtocolBadge.text = row.richProtocolBadge
-            b.tvProfileName.text = p.name
-            b.cardProfileItem.strokeColor = if (isActive) colorAccentPrimary else colorCardBorder
-            b.tvServerPreview.text = row.serverPreview
+            b.viewSelectedAccent.visibility = if (item.isSelected) View.VISIBLE else View.INVISIBLE
+            b.cardProfileItem.setBackgroundResource(
+                if (item.isSelected) R.drawable.bg_singbox_row_selected else R.drawable.bg_singbox_row
+            )
+            b.tvProfileName.text = item.name
+            b.tvProtocolBadge.text = item.protocolBadge
+            b.tvServerPreview.text = item.hostPort
+            b.tvProfilePingBadge.text = item.pingText
+            b.tvProfilePingBadge.setTextColor(item.pingColor)
 
-            if (!row.countryBadge.isNullOrBlank()) {
-                b.tvCountryBadge.visibility = View.VISIBLE
-                b.tvCountryBadge.text = row.countryBadge
-            } else {
-                b.tvCountryBadge.visibility = View.GONE
-            }
-
-            if (!row.speedLabel.isNullOrBlank()) {
+            if (item.speedText != null) {
                 b.tvSpeedResult.visibility = View.VISIBLE
-                b.tvSpeedResult.text = row.speedLabel
-                b.tvSpeedResult.setTextColor(
-                    if (row.speedLabel.contains("%")) colorWarningText else colorAccentPrimary
-                )
+                b.tvSpeedResult.text = item.speedText
             } else {
                 b.tvSpeedResult.visibility = View.GONE
             }
 
-            when {
-                isTesting -> {
-                    b.tvProfilePingBadge.visibility = View.VISIBLE
-                    b.ivProfileTestError.visibility = View.GONE
-                    b.tvProfilePingBadge.text = if (row.progressPercent != null) "Speed…" else "Testing…"
-                    b.tvProfilePingBadge.setTextColor(colorAccentSecondary)
-                }
-                !err.isNullOrBlank() -> {
-                    b.tvProfilePingBadge.visibility = View.VISIBLE
-                    b.tvProfilePingBadge.text = "Timeout"
-                    b.tvProfilePingBadge.setTextColor(colorErrorText)
-                    b.ivProfileTestError.visibility = View.VISIBLE
-                    b.ivProfileTestError.setOnClickListener { showSnack("Error: $err") }
-                }
-                p.lastPingMs != null -> {
-                    b.tvProfilePingBadge.visibility = View.VISIBLE
-                    b.ivProfileTestError.visibility = View.GONE
-                    b.tvProfilePingBadge.text = "${p.lastPingMs}ms"
-                    val pingColor = when {
-                        p.lastPingMs < 150L -> colorLogSuccess
-                        p.lastPingMs <= 400L -> colorWarningText
-                        else -> colorErrorText
-                    }
-                    b.tvProfilePingBadge.setTextColor(pingColor)
-                }
-                else -> {
-                    b.tvProfilePingBadge.visibility = View.VISIBLE
-                    b.ivProfileTestError.visibility = View.GONE
-                    b.tvProfilePingBadge.text = "--"
-                    b.tvProfilePingBadge.setTextColor(colorTextSecondary)
-                }
-            }
-
-            if (isTesting) {
-                b.progressTestRing.visibility = View.VISIBLE
-                b.btnTestProfile.visibility = View.INVISIBLE
-                b.btnTestProfile.isEnabled = false
-                if (row.progressPercent == null) {
-                    b.progressTestRing.isIndeterminate = true
-                    b.tvTestRingPercent.visibility = View.GONE
-                } else {
-                    b.progressTestRing.isIndeterminate = false
-                    b.progressTestRing.setProgressCompat(row.progressPercent, true)
-                    b.tvTestRingPercent.visibility = View.VISIBLE
-                    b.tvTestRingPercent.text = "${row.progressPercent}%"
-                }
-            } else {
-                b.progressTestRing.visibility = View.INVISIBLE
-                b.tvTestRingPercent.visibility = View.GONE
-                b.btnTestProfile.visibility = View.VISIBLE
-                b.btnTestProfile.isEnabled = true
-                b.btnTestProfile.alpha = 1.0f
-            }
-
-            val selectAction = View.OnClickListener {
+            b.cardProfileItem.setOnClickListener {
                 lifecycleScope.launch {
                     val updated = withContext(Dispatchers.IO) {
                         SingBoxProfileRepository.setSelectedTab(filesDir, selectedTabId)
-                        SingBoxProfileRepository.setActiveProfile(filesDir, p.id)
+                        SingBoxProfileRepository.setActiveProfile(filesDir, item.id)
                     }
                     storeState = updated
+                    profileById = updated.profiles.associateBy { it.id }
                     submitProfilesList()
-                }
-            }
-            b.cardProfileItem.setOnClickListener(selectAction)
-            b.radioActiveProfile.setOnClickListener(selectAction)
-
-            b.btnTestProfile.setOnClickListener { runProfileTest(p) }
-            b.btnEditProfile.setOnClickListener { showProfileSheet(p) }
-
-            b.btnDeleteProfile.setOnClickListener {
-                lifecycleScope.launch {
-                    val updated = withContext(Dispatchers.IO) {
-                        SingBoxProfileRepository.deleteProfile(filesDir, p.id)
-                    }
-                    testingIds.remove(p.id)
-                    testProgressMap.remove(p.id)
-                    testErrors.remove(p.id)
-                    testSpeeds.remove(p.id)
-                    serverPreviewCache.remove(p.id)
-                    richBadgeCache.remove(p.id)
-                    countryBadgeCache.remove(p.id)
-                    storeState = updated
-                    renderTabs()
-                    renderList()
                 }
             }
 
             b.btnMoreProfile.setOnClickListener { anchor ->
+                val p = profileById[item.id] ?: return@setOnClickListener
                 PopupMenu(this@SingBoxProfilesActivity, anchor).apply {
-                    menu.add(0, 1, 0, R.string.action_share_qr)
-                    menu.add(0, 2, 1, R.string.action_copy_uri)
-                    menu.add(0, 3, 2, R.string.action_export_singbox_json)
+                    menu.add(0, 1, 0, R.string.action_test)
+                    menu.add(0, 2, 1, R.string.action_edit_profile)
+                    menu.add(0, 3, 2, R.string.action_share_qr)
+                    menu.add(0, 4, 3, R.string.action_copy_uri)
+                    menu.add(0, 5, 4, R.string.action_export_singbox_json)
+                    menu.add(0, 6, 5, R.string.action_delete)
                     setOnMenuItemClickListener { menuItem ->
                         when (menuItem.itemId) {
                             1 -> {
-                                showShareQrSheet(p)
+                                runProfileTest(p)
                                 true
                             }
                             2 -> {
-                                copyProfileUri(p)
+                                showProfileSheet(p)
                                 true
                             }
                             3 -> {
+                                showShareQrSheet(p)
+                                true
+                            }
+                            4 -> {
+                                copyProfileUri(p)
+                                true
+                            }
+                            5 -> {
                                 showExportSingBoxJsonSheet(p)
+                                true
+                            }
+                            6 -> {
+                                lifecycleScope.launch {
+                                    val updated = withContext(Dispatchers.IO) {
+                                        SingBoxProfileRepository.deleteProfile(filesDir, p.id)
+                                    }
+                                    testingIds.remove(p.id)
+                                    testProgressMap.remove(p.id)
+                                    testErrors.remove(p.id)
+                                    testSpeeds.remove(p.id)
+                                    serverPreviewCache.remove(p.id)
+                                    protocolBadgeCache.remove(p.id)
+                                    storeState = updated
+                                    profileById = updated.profiles.associateBy { it.id }
+                                    renderTabs()
+                                    renderList()
+                                }
                                 true
                             }
                             else -> false

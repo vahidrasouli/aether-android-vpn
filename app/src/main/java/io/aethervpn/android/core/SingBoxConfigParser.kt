@@ -1,5 +1,10 @@
 package io.aethervpn.android.core
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -97,15 +102,14 @@ object SingBoxConfigParser {
                 BulkSingBoxParseResult(emptyList(), 1)
             }
         }
-        val lines = trimmed.lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("//") }
+        val lines = extractUniqueLines(trimmed)
         if (lines.isEmpty()) return BulkSingBoxParseResult(emptyList(), 0)
 
-        val valid = mutableListOf<Pair<String, ParsedSingBoxProfile>>()
+        val valid = ArrayList<Pair<String, ParsedSingBoxProfile>>(lines.size)
         var skipped = 0
         val useCustomName = if (lines.size == 1) customName else null
-        for (line in lines) {
+        for (i in lines.indices) {
+            val line = lines[i]
             val parsed = parse(line, useCustomName).getOrNull()
             if (parsed != null) {
                 valid.add(line to parsed)
@@ -114,6 +118,86 @@ object SingBoxConfigParser {
             }
         }
         return BulkSingBoxParseResult(valid, skipped)
+    }
+
+    /**
+     * Parallelized bulk parser on [Dispatchers.Default] for large subscriptions/pastes (1,500+ configs).
+     * Deduplicates raw lines in O(1) via [HashSet] before parsing chunks concurrently.
+     */
+    suspend fun parseBulkParallel(
+        rawInput: String,
+        customName: String? = null
+    ): BulkSingBoxParseResult = withContext(Dispatchers.Default) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return@withContext BulkSingBoxParseResult(emptyList(), 0)
+        if (trimmed.startsWith("{")) {
+            val single = parse(trimmed, customName).getOrNull()
+            return@withContext if (single != null) {
+                BulkSingBoxParseResult(listOf(trimmed to single), 0)
+            } else {
+                BulkSingBoxParseResult(emptyList(), 1)
+            }
+        }
+
+        val lines = extractUniqueLines(trimmed)
+        if (lines.isEmpty()) return@withContext BulkSingBoxParseResult(emptyList(), 0)
+        if (lines.size < 64) {
+            val valid = ArrayList<Pair<String, ParsedSingBoxProfile>>(lines.size)
+            var skipped = 0
+            val useCustomName = if (lines.size == 1) customName else null
+            for (line in lines) {
+                val parsed = parse(line, useCustomName).getOrNull()
+                if (parsed != null) valid.add(line to parsed) else skipped++
+            }
+            return@withContext BulkSingBoxParseResult(valid, skipped)
+        }
+
+        val parallelism = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
+        val chunkSize = ((lines.size + parallelism - 1) / parallelism).coerceAtLeast(32)
+        val chunkResults = coroutineScope {
+            lines.chunked(chunkSize).map { chunk ->
+                async(Dispatchers.Default) {
+                    val localValid = ArrayList<Pair<String, ParsedSingBoxProfile>>(chunk.size)
+                    var localSkipped = 0
+                    for (line in chunk) {
+                        val parsed = parse(line, null).getOrNull()
+                        if (parsed != null) {
+                            localValid.add(line to parsed)
+                        } else {
+                            localSkipped++
+                        }
+                    }
+                    localValid to localSkipped
+                }
+            }.awaitAll()
+        }
+
+        val merged = ArrayList<Pair<String, ParsedSingBoxProfile>>(lines.size)
+        var totalSkipped = 0
+        for ((chunkValid, chunkSkipped) in chunkResults) {
+            merged.addAll(chunkValid)
+            totalSkipped += chunkSkipped
+        }
+        BulkSingBoxParseResult(merged, totalSkipped)
+    }
+
+    private fun extractUniqueLines(trimmedInput: String): ArrayList<String> {
+        val seen = HashSet<String>(256)
+        val result = ArrayList<String>(256)
+        val len = trimmedInput.length
+        var start = 0
+        while (start < len) {
+            var end = trimmedInput.indexOf('\n', start)
+            if (end < 0) end = len
+            val rawLine = trimmedInput.substring(start, end).trim()
+            if (rawLine.isNotEmpty() && !rawLine.startsWith("#") && !rawLine.startsWith("//")) {
+                if (seen.add(rawLine)) {
+                    result.add(rawLine)
+                }
+            }
+            start = end + 1
+        }
+        return result
     }
 
     /**
@@ -134,6 +218,24 @@ object SingBoxConfigParser {
         if (decoded.isEmpty()) return direct
 
         return parseBulk(decoded)
+    }
+
+    suspend fun parseSubscriptionPayloadParallel(rawPayload: String): BulkSingBoxParseResult {
+        val trimmed = rawPayload.trim()
+        if (trimmed.isEmpty()) return BulkSingBoxParseResult(emptyList(), 0)
+
+        val direct = parseBulkParallel(trimmed)
+        if (direct.parsedItems.isNotEmpty() || trimmed.startsWith("{") || trimmed.contains("://")) {
+            return direct
+        }
+
+        val compact = withContext(Dispatchers.Default) { trimmed.replace(Regex("\\s+"), "") }
+        val decoded = withContext(Dispatchers.Default) {
+            runCatching { decodeBase64String(compact) }.getOrNull()?.trim().orEmpty()
+        }
+        if (decoded.isEmpty()) return direct
+
+        return parseBulkParallel(decoded)
     }
 
     internal fun parseDomainSuffixes(rawDomains: String): List<String> {

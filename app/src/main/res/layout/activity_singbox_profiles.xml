@@ -1,156 +1,152 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/singBoxRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/surface_bg">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical">
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/toolbarSingBox"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:background="@color/card_bg"
+        android:minHeight="52dp"
+        app:contentInsetStartWithNavigation="0dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:menu="@menu/menu_singbox_profiles"
+        app:navigationIcon="@drawable/ic_arrow_back_24"
+        app:navigationIconTint="@color/text_primary"
+        app:title="Sing-box"
+        app:titleTextColor="@color/text_primary">
 
-        <com.google.android.material.appbar.MaterialToolbar
-            android:id="@+id/toolbarSingBox"
-            android:layout_width="match_parent"
-            android:layout_height="?attr/actionBarSize"
-            android:background="@color/card_bg"
-            app:menu="@menu/menu_singbox_profiles"
-            app:navigationIcon="@drawable/ic_arrow_back_24"
-            app:navigationIconTint="@color/text_primary"
-            app:title="@string/title_singbox_profiles"
-            app:titleTextColor="@color/text_primary" />
+        <TextView
+            android:id="@+id/tvProfileCountBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_pill_status"
+            android:fontFamily="monospace"
+            android:fontFeatureSettings="tnum"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="2dp"
+            android:text="0"
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </com.google.android.material.appbar.MaterialToolbar>
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="@color/divider_line" />
+    <View
+        android:id="@+id/dividerToolbar"
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:background="@color/divider_line"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/toolbarSingBox" />
 
-        <!-- Engine Master & Connection Mode Collapsible Accordion Card -->
-        <com.google.android.material.card.MaterialCardView
-            style="@style/Widget.Aether.Card"
+    <!-- Engine Master & Connection Mode Collapsible Accordion Card -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/cardSingBoxControls"
+        style="@style/Widget.Aether.Card"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="8dp"
+        app:cardCornerRadius="12dp"
+        app:cardElevation="0dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/dividerToolbar"
+        app:strokeColor="@color/singbox_accent"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="12dp"
-            android:layout_marginTop="8dp"
-            app:cardCornerRadius="14dp"
-            app:strokeColor="@color/singbox_accent"
-            app:strokeWidth="1dp">
+            android:orientation="vertical"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp">
 
+            <!-- Compact Always-Visible Summary Bar -->
             <LinearLayout
+                android:id="@+id/layoutSingBoxHeader"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="8dp">
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingVertical="2dp">
 
-                <!-- Compact Always-Visible Summary Bar -->
+                <ImageView
+                    android:id="@+id/ivSingBoxChevron"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:contentDescription="@null"
+                    android:rotation="90"
+                    android:src="@drawable/ic_chevron_right_24"
+                    app:tint="@color/text_secondary" />
+
                 <LinearLayout
-                    android:id="@+id/layoutSingBoxHeader"
-                    android:layout_width="match_parent"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:background="?attr/selectableItemBackground"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingVertical="2dp">
-
-                    <ImageView
-                        android:id="@+id/ivSingBoxChevron"
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:contentDescription="@null"
-                        android:rotation="90"
-                        android:src="@drawable/ic_chevron_right_24"
-                        app:tint="@color/text_secondary" />
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Sing-box Core"
-                            android:textColor="@color/text_primary"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvSingBoxControlsSummary"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text="OFF • Zero RAM/CPU overhead"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="11.5sp" />
-                    </LinearLayout>
-
-                    <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/switchSingBoxMaster"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:minHeight="0dp" />
-                </LinearLayout>
-
-                <!-- Collapsible Body (Collapsed by Default) -->
-                <LinearLayout
-                    android:id="@+id/layoutSingBoxControlsBody"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone">
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="When OFF, zero subprocesses &amp; zero RAM/CPU overhead"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="11.5sp" />
+                        android:text="Sing-box Core"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13.5sp"
+                        android:textStyle="bold" />
 
-                    <LinearLayout
-                        android:id="@+id/layoutRoutingChain"
-                        android:layout_width="match_parent"
+                    <TextView
+                        android:id="@+id/tvSingBoxControlsSummary"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:visibility="gone">
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="OFF • Zero RAM/CPU overhead"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
+                </LinearLayout>
 
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:layout_marginVertical="8dp"
-                            android:background="@color/divider_line" />
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchSingBoxMaster"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minHeight="0dp" />
+            </LinearLayout>
 
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Routing Chain"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
+            <!-- Collapsible Body (Collapsed by Default) -->
+            <LinearLayout
+                android:id="@+id/layoutSingBoxControlsBody"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
 
-                        <Spinner
-                            android:id="@+id/spinnerRoutingChain"
-                            android:layout_width="match_parent"
-                            android:layout_height="40dp"
-                            android:layout_marginTop="2dp" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="When OFF, zero subprocesses &amp; zero RAM/CPU overhead"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11.5sp" />
 
-                        <TextView
-                            android:id="@+id/tvRoutingChainDetail"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:fontFamily="monospace"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="10.5sp" />
-                    </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/layoutRoutingChain"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
 
                     <View
                         android:layout_width="match_parent"
@@ -158,169 +154,211 @@
                         android:layout_marginVertical="8dp"
                         android:background="@color/divider_line" />
 
-                    <LinearLayout
-                        android:id="@+id/layoutOpenSingBoxLab"
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Routing Chain"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Spinner
+                        android:id="@+id/spinnerRoutingChain"
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:layout_marginTop="2dp" />
+
+                    <TextView
+                        android:id="@+id/tvRoutingChainDetail"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:background="?attr/selectableItemBackground"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:paddingVertical="4dp">
+                        android:layout_marginTop="2dp"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
 
-                        <ImageView
-                            android:layout_width="24dp"
-                            android:layout_height="24dp"
-                            android:background="@drawable/bg_icon_badge"
-                            android:contentDescription="@null"
-                            android:padding="4dp"
-                            android:src="@drawable/ic_tune_24"
-                            app:tint="@color/accent_primary" />
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="8dp"
+                    android:background="@color/divider_line" />
 
-                        <LinearLayout
-                            android:layout_width="0dp"
+                <LinearLayout
+                    android:id="@+id/layoutOpenSingBoxLab"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingVertical="4dp">
+
+                    <ImageView
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:background="@drawable/bg_icon_badge"
+                        android:contentDescription="@null"
+                        android:padding="4dp"
+                        android:src="@drawable/ic_tune_24"
+                        app:tint="@color/accent_primary" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginStart="10dp"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
+                            android:text="@string/singbox_tuning_entry_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
 
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/singbox_tuning_entry_title"
-                                android:textColor="@color/text_primary"
-                                android:textSize="13sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/singbox_tuning_entry_subtitle"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <ImageView
-                            android:layout_width="18dp"
-                            android:layout_height="18dp"
-                            android:contentDescription="@null"
-                            android:src="@drawable/ic_chevron_right_24"
-                            app:tint="@color/text_secondary" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/singbox_tuning_entry_subtitle"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
                     </LinearLayout>
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_chevron_right_24"
+                        app:tint="@color/text_secondary" />
                 </LinearLayout>
             </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <LinearLayout
-            android:id="@+id/layoutTestAllProgress"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginHorizontal="12dp"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_terminal_card"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="5dp"
-            android:visibility="gone">
-
-            <com.google.android.material.progressindicator.CircularProgressIndicator
-                android:id="@+id/progressTestAll"
-                android:layout_width="16dp"
-                android:layout_height="16dp"
-                android:indeterminate="true"
-                app:indicatorColor="@color/accent_primary"
-                app:indicatorSize="16dp"
-                app:trackThickness="2dp" />
-
-            <TextView
-                android:id="@+id/tvTestAllStatus"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_weight="1"
-                android:text="Testing 1 / 5…"
-                android:textColor="@color/text_primary"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/btnCancelTestAll"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="?attr/selectableItemBackground"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="4dp"
-                android:text="@string/action_cancel"
-                android:textColor="@color/error_text"
-                android:textSize="12sp"
-                android:textStyle="bold" />
         </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
 
-        <!-- Subscription Tabs Bar -->
-        <LinearLayout
-            android:id="@+id/layoutSubscriptionTabs"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginHorizontal="12dp"
-            android:layout_marginTop="6dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+    <LinearLayout
+        android:id="@+id/layoutTestAllProgress"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_terminal_card"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="5dp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/cardSingBoxControls">
 
-            <com.google.android.material.tabs.TabLayout
-                android:id="@+id/tabLayoutSubscriptions"
-                android:layout_width="0dp"
-                android:layout_height="36dp"
-                android:layout_weight="1"
-                android:background="@android:color/transparent"
-                app:tabBackground="@android:color/transparent"
-                app:tabGravity="start"
-                app:tabIndicatorColor="@color/accent_primary"
-                app:tabIndicatorFullWidth="false"
-                app:tabIndicatorHeight="2.5dp"
-                app:tabMinWidth="48dp"
-                app:tabMode="scrollable"
-                app:tabPaddingEnd="10dp"
-                app:tabPaddingStart="10dp"
-                app:tabSelectedTextColor="@color/accent_primary"
-                app:tabTextAppearance="@style/TextAppearance.Material3.LabelMedium"
-                app:tabTextColor="@color/text_secondary" />
-
-            <ImageButton
-                android:id="@+id/btnRefreshSubscription"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:layout_marginStart="4dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/action_refresh_subscription"
-                android:padding="5dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_refresh_24"
-                android:visibility="gone"
-                app:tint="@color/accent_primary" />
-        </LinearLayout>
+        <com.google.android.material.progressindicator.CircularProgressIndicator
+            android:id="@+id/progressTestAll"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:indeterminate="true"
+            app:indicatorColor="@color/accent_primary"
+            app:indicatorSize="16dp"
+            app:trackThickness="2dp" />
 
         <TextView
-            android:id="@+id/tvProfilesEmpty"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
+            android:id="@+id/tvTestAllStatus"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
             android:layout_weight="1"
-            android:gravity="center"
-            android:padding="32dp"
-            android:text="No Sing-box profiles yet.\nTap + in the top bar to paste VLESS, VMess, Trojan, SS, HY2, WireGuard, or JSON."
-            android:textColor="@color/text_secondary"
-            android:textSize="14sp"
-            android:visibility="gone" />
+            android:text="Testing 1 / 5…"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp" />
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvSingBoxProfiles"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_marginTop="4dp"
-            android:layout_weight="1"
-            android:clipToPadding="false"
-            android:paddingHorizontal="12dp"
-            android:paddingBottom="16dp" />
+        <TextView
+            android:id="@+id/btnCancelTestAll"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackground"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:text="@string/action_cancel"
+            android:textColor="@color/error_text"
+            android:textSize="12sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
-</androidx.coordinatorlayout.widget.CoordinatorLayout>
+    <!-- Compact Group / Card Tabs -->
+    <LinearLayout
+        android:id="@+id/layoutSubscriptionTabs"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/layoutTestAllProgress">
+
+        <com.google.android.material.tabs.TabLayout
+            android:id="@+id/tabLayoutSubscriptions"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:background="@android:color/transparent"
+            app:tabBackground="@android:color/transparent"
+            app:tabGravity="start"
+            app:tabIndicatorColor="@color/accent_primary"
+            app:tabIndicatorFullWidth="false"
+            app:tabIndicatorHeight="2.5dp"
+            app:tabMinWidth="48dp"
+            app:tabMode="scrollable"
+            app:tabPaddingEnd="10dp"
+            app:tabPaddingStart="10dp"
+            app:tabSelectedTextColor="@color/accent_primary"
+            app:tabTextAppearance="@style/TextAppearance.Material3.LabelMedium"
+            app:tabTextColor="@color/text_secondary" />
+
+        <ImageButton
+            android:id="@+id/btnRefreshSubscription"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/action_refresh_subscription"
+            android:padding="5dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_refresh_24"
+            android:visibility="gone"
+            app:tint="@color/accent_primary" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvProfilesEmpty"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:gravity="center"
+        android:padding="32dp"
+        android:text="No Sing-box profiles yet.\nTap + in the top bar to paste VLESS, VMess, Trojan, SS, HY2, WireGuard, or JSON."
+        android:textColor="@color/text_secondary"
+        android:textSize="14sp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/layoutSubscriptionTabs" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvSingBoxProfiles"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:layout_marginTop="4dp"
+        android:clipToPadding="false"
+        android:paddingHorizontal="12dp"
+        android:paddingBottom="16dp"
+        android:scrollbars="vertical"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/layoutSubscriptionTabs" />
+
+</androidx.constraintlayout.widget.ConstraintLayout>

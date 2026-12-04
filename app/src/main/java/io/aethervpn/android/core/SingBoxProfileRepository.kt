@@ -1,5 +1,7 @@
 package io.aethervpn.android.core
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -55,51 +57,75 @@ object SingBoxProfileRepository {
     const val DEFAULT_TEST_ALL_WORKERS = 8
     val TEST_ALL_WORKER_PRESETS = listOf(4, 8, 16, 32)
 
+    private val cacheLock = Any()
+    @Volatile
+    private var cachedDirPath: String? = null
+    @Volatile
+    private var cachedState: SingBoxProfileStoreState? = null
+
+    fun clearCache() {
+        synchronized(cacheLock) {
+            cachedDirPath = null
+            cachedState = null
+        }
+    }
+
     fun clampWorkerCount(workers: Int): Int =
         workers.coerceIn(MIN_TEST_ALL_WORKERS, MAX_TEST_ALL_WORKERS)
 
     fun load(filesDir: File): SingBoxProfileStoreState {
+        val dirPath = filesDir.absolutePath
+        synchronized(cacheLock) {
+            if (cachedDirPath == dirPath) {
+                cachedState?.let { return it }
+            }
+        }
         val file = File(filesDir, STORE_FILENAME)
-        if (!file.exists()) return SingBoxProfileStoreState()
-        return runCatching {
+        if (!file.exists()) {
+            val empty = SingBoxProfileStoreState()
+            synchronized(cacheLock) {
+                cachedDirPath = dirPath
+                cachedState = empty
+            }
+            return empty
+        }
+        val loaded = runCatching {
             val root = JSONObject(file.readText(Charsets.UTF_8))
             val activeId = root.optString("activeProfileId").takeIf { it.isNotBlank() }
             val arr = root.optJSONArray("profiles") ?: JSONArray()
-            val list = buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
-                    val raw = o.optString("rawUriOrJson").takeIf { it.isNotBlank() } ?: continue
-                    add(
-                        SingBoxProfile(
-                            id = id,
-                            name = o.optString("name").ifBlank { "Profile" },
-                            protocol = o.optString("protocol").ifBlank { "RAW" },
-                            rawUriOrJson = raw,
-                            lastPingMs = if (o.has("lastPingMs") && !o.isNull("lastPingMs")) o.optLong("lastPingMs") else null,
-                            lastExitIp = o.optString("lastExitIp").takeIf { it.isNotBlank() },
-                            lastCountry = o.optString("lastCountry").takeIf { it.isNotBlank() },
-                            subscriptionId = o.optString("subscriptionId").takeIf { it.isNotBlank() },
-                            subscriptionName = o.optString("subscriptionName").takeIf { it.isNotBlank() },
-                            tlsFragmentEnabled = o.optBoolean("tlsFragmentEnabled", false),
-                            tlsFragmentFallbackDelay = o.optString("tlsFragmentFallbackDelay").ifBlank { "500ms" },
-                            utlsEnabled = o.optBoolean("utlsEnabled", false),
-                            utlsFingerprint = o.optString("utlsFingerprint").ifBlank { "chrome" },
-                            echEnabled = o.optBoolean("echEnabled", false),
-                            echConfig = o.optString("echConfig", "")
-                        )
+            val list = ArrayList<SingBoxProfile>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val raw = o.optString("rawUriOrJson").takeIf { it.isNotBlank() } ?: continue
+                list.add(
+                    SingBoxProfile(
+                        id = id,
+                        name = o.optString("name").ifBlank { "Profile" },
+                        protocol = o.optString("protocol").ifBlank { "RAW" },
+                        rawUriOrJson = raw,
+                        lastPingMs = if (o.has("lastPingMs") && !o.isNull("lastPingMs")) o.optLong("lastPingMs") else null,
+                        lastExitIp = o.optString("lastExitIp").takeIf { it.isNotBlank() },
+                        lastCountry = o.optString("lastCountry").takeIf { it.isNotBlank() },
+                        subscriptionId = o.optString("subscriptionId").takeIf { it.isNotBlank() },
+                        subscriptionName = o.optString("subscriptionName").takeIf { it.isNotBlank() },
+                        tlsFragmentEnabled = o.optBoolean("tlsFragmentEnabled", false),
+                        tlsFragmentFallbackDelay = o.optString("tlsFragmentFallbackDelay").ifBlank { "500ms" },
+                        utlsEnabled = o.optBoolean("utlsEnabled", false),
+                        utlsFingerprint = o.optString("utlsFingerprint").ifBlank { "chrome" },
+                        echEnabled = o.optBoolean("echEnabled", false),
+                        echConfig = o.optString("echConfig", "")
                     )
-                }
+                )
             }
             val subArr = root.optJSONArray("subscriptions") ?: JSONArray()
-            val subs = buildList {
-                for (i in 0 until subArr.length()) {
-                    val s = subArr.optJSONObject(i) ?: continue
-                    val id = s.optString("id").takeIf { it.isNotBlank() } ?: continue
-                    val name = s.optString("name").takeIf { it.isNotBlank() } ?: "Subscription"
-                    val url = s.optString("url").takeIf { it.isNotBlank() }
-                    add(SingBoxSubscription(id = id, name = name, url = url))
-                }
+            val subs = ArrayList<SingBoxSubscription>(subArr.length())
+            for (i in 0 until subArr.length()) {
+                val s = subArr.optJSONObject(i) ?: continue
+                val id = s.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val name = s.optString("name").takeIf { it.isNotBlank() } ?: "Subscription"
+                val url = s.optString("url").takeIf { it.isNotBlank() }
+                subs.add(SingBoxSubscription(id = id, name = name, url = url))
             }
             val adBlockSrsEnabled = root.optBoolean("adBlockSrsEnabled", false)
             val bypassDomesticLanEnabled = root.optBoolean("bypassDomesticLanEnabled", false)
@@ -119,13 +145,24 @@ object SingBoxProfileRepository {
                 testAllWorkers = testAllWorkers
             )
         }.getOrDefault(SingBoxProfileStoreState())
+        synchronized(cacheLock) {
+            cachedDirPath = dirPath
+            cachedState = loaded
+        }
+        return loaded
     }
 
     fun save(filesDir: File, state: SingBoxProfileStoreState) {
         filesDir.mkdirs()
+        val dirPath = filesDir.absolutePath
+        synchronized(cacheLock) {
+            cachedDirPath = dirPath
+            cachedState = state
+        }
         val file = File(filesDir, STORE_FILENAME)
+        val tmpFile = File(filesDir, "$STORE_FILENAME.tmp")
         val arr = JSONArray()
-        state.profiles.forEach { p ->
+        for (p in state.profiles) {
             arr.put(JSONObject().apply {
                 put("id", p.id)
                 put("name", p.name)
@@ -145,7 +182,7 @@ object SingBoxProfileRepository {
             })
         }
         val subArr = JSONArray()
-        state.subscriptions.forEach { s ->
+        for (s in state.subscriptions) {
             subArr.put(JSONObject().apply {
                 put("id", s.id)
                 put("name", s.name)
@@ -174,7 +211,12 @@ object SingBoxProfileRepository {
                 put("testAllWorkers", clampWorkerCount(state.testAllWorkers))
             }
         }
-        file.writeText(root.toString(2), Charsets.UTF_8)
+        val jsonPayload = root.toString()
+        tmpFile.writeText(jsonPayload, Charsets.UTF_8)
+        if (!tmpFile.renameTo(file)) {
+            file.writeText(jsonPayload, Charsets.UTF_8)
+            tmpFile.delete()
+        }
     }
 
     fun addProfile(
@@ -299,16 +341,137 @@ object SingBoxProfileRepository {
         bulk: BulkSingBoxParseResult,
         subscriptionId: String? = null,
         subscriptionName: String? = null,
-        subscriptionUrl: String? = null
+        subscriptionUrl: String? = null,
+        selectedTabOverride: String? = null
     ): Pair<List<SingBoxProfile>, Int> {
-        val newProfiles = bulk.parsedItems.map { (rawLine, parsed) ->
+        val current = load(filesDir)
+        val existingRawSet = HashSet<String>(current.profiles.size)
+        for (p in current.profiles) {
+            if (p.subscriptionId == subscriptionId) {
+                existingRawSet.add(p.rawUriOrJson.trim())
+            }
+        }
+        val newProfiles = ArrayList<SingBoxProfile>(bulk.parsedItems.size)
+        var duplicateSkipped = 0
+        for ((rawLine, parsed) in bulk.parsedItems) {
+            val trimmedLine = rawLine.trim()
+            if (!existingRawSet.add(trimmedLine)) {
+                duplicateSkipped++
+                continue
+            }
+            newProfiles.add(
+                SingBoxProfile(
+                    id = UUID.randomUUID().toString(),
+                    name = parsed.name,
+                    protocol = parsed.protocol,
+                    rawUriOrJson = trimmedLine,
+                    subscriptionId = subscriptionId,
+                    subscriptionName = subscriptionName,
+                    tlsFragmentEnabled = parsed.tlsFragmentEnabled,
+                    tlsFragmentFallbackDelay = parsed.tlsFragmentFallbackDelay,
+                    utlsEnabled = parsed.utlsEnabled,
+                    utlsFingerprint = parsed.utlsFingerprint,
+                    echEnabled = parsed.echEnabled,
+                    echConfig = parsed.echConfig
+                )
+            )
+        }
+        val nextSubs = if (subscriptionId != null && subscriptionName != null) {
+            val filtered = current.subscriptions.filterNot { it.id == subscriptionId }
+            filtered + SingBoxSubscription(id = subscriptionId, name = subscriptionName, url = subscriptionUrl)
+        } else {
+            current.subscriptions
+        }
+        val updated = current.copy(
+            activeProfileId = current.activeProfileId ?: newProfiles.firstOrNull()?.id,
+            profiles = if (newProfiles.isEmpty()) current.profiles else current.profiles + newProfiles,
+            subscriptions = nextSubs,
+            selectedTabId = selectedTabOverride ?: current.selectedTabId
+        )
+        save(filesDir, updated)
+        return newProfiles to (bulk.skippedCount + duplicateSkipped)
+    }
+
+    suspend fun addProfilesToCardAsync(
+        filesDir: File,
+        rawInput: String,
+        customName: String? = null,
+        newCardName: String? = null,
+        existingTabId: String? = null
+    ): Result<Triple<List<SingBoxProfile>, Int, String>> = runCatching {
+        val bulk = SingBoxConfigParser.parseBulkParallel(rawInput, customName)
+        require(bulk.parsedItems.isNotEmpty()) {
+            "No valid Sing-box profiles found in input"
+        }
+        withContext(Dispatchers.IO) {
+            saveBulkToCard(filesDir, bulk, newCardName, existingTabId)
+        }
+    }
+
+    suspend fun addSubscriptionPayloadAsync(
+        filesDir: File,
+        rawPayload: String,
+        subscriptionId: String? = null,
+        subscriptionName: String? = null,
+        subscriptionUrl: String? = null
+    ): Result<Pair<List<SingBoxProfile>, Int>> = runCatching {
+        val bulk = SingBoxConfigParser.parseSubscriptionPayloadParallel(rawPayload)
+        require(bulk.parsedItems.isNotEmpty()) {
+            "No valid Sing-box profiles found in subscription"
+        }
+        val resolvedSubId = subscriptionId?.takeIf { it.isNotBlank() }
+            ?: if (!subscriptionName.isNullOrBlank() || !subscriptionUrl.isNullOrBlank()) {
+                UUID.randomUUID().toString()
+            } else {
+                null
+            }
+        val resolvedSubName = subscriptionName?.trim()?.takeIf { it.isNotBlank() }
+            ?: subscriptionUrl?.let { defaultSubscriptionNameFromUrl(it) }
+            ?: if (resolvedSubId != null) "Subscription" else null
+        withContext(Dispatchers.IO) {
+            saveParsedBulk(
+                filesDir = filesDir,
+                bulk = bulk,
+                subscriptionId = resolvedSubId,
+                subscriptionName = resolvedSubName,
+                subscriptionUrl = subscriptionUrl?.trim()?.takeIf { it.isNotBlank() }
+            )
+        }
+    }
+
+    suspend fun replaceSubscriptionProfilesAsync(
+        filesDir: File,
+        subscriptionId: String,
+        rawPayload: String
+    ): Result<Pair<List<SingBoxProfile>, Int>> = runCatching {
+        val bulk = SingBoxConfigParser.parseSubscriptionPayloadParallel(rawPayload)
+        require(bulk.parsedItems.isNotEmpty()) {
+            "No valid Sing-box profiles found in subscription"
+        }
+        withContext(Dispatchers.IO) {
+            replaceParsedSubscription(filesDir, subscriptionId, bulk)
+        }
+    }
+
+    private fun replaceParsedSubscription(
+        filesDir: File,
+        subscriptionId: String,
+        bulk: BulkSingBoxParseResult
+    ): Pair<List<SingBoxProfile>, Int> {
+        val current = load(filesDir)
+        val subMeta = current.subscriptions.firstOrNull { it.id == subscriptionId }
+        val subName = subMeta?.name
+            ?: current.profiles.firstOrNull { it.subscriptionId == subscriptionId }?.subscriptionName
+            ?: "Subscription"
+
+        val replacementProfiles = bulk.parsedItems.map { (rawLine, parsed) ->
             SingBoxProfile(
                 id = UUID.randomUUID().toString(),
                 name = parsed.name,
                 protocol = parsed.protocol,
                 rawUriOrJson = rawLine,
                 subscriptionId = subscriptionId,
-                subscriptionName = subscriptionName,
+                subscriptionName = subName,
                 tlsFragmentEnabled = parsed.tlsFragmentEnabled,
                 tlsFragmentFallbackDelay = parsed.tlsFragmentFallbackDelay,
                 utlsEnabled = parsed.utlsEnabled,
@@ -317,44 +480,40 @@ object SingBoxProfileRepository {
                 echConfig = parsed.echConfig
             )
         }
-        val current = load(filesDir)
-        val nextSubs = if (subscriptionId != null && subscriptionName != null) {
-            val filtered = current.subscriptions.filterNot { it.id == subscriptionId }
-            filtered + SingBoxSubscription(id = subscriptionId, name = subscriptionName, url = subscriptionUrl)
+        val keptProfiles = current.profiles.filterNot { it.subscriptionId == subscriptionId }
+        val nextProfiles = keptProfiles + replacementProfiles
+        val nextActive = if (keptProfiles.any { it.id == current.activeProfileId }) {
+            current.activeProfileId
         } else {
-            current.subscriptions
+            replacementProfiles.firstOrNull()?.id ?: nextProfiles.firstOrNull()?.id
         }
-        val updated = current.copy(
-            activeProfileId = current.activeProfileId ?: newProfiles.first().id,
-            profiles = current.profiles + newProfiles,
-            subscriptions = nextSubs
+        save(
+            filesDir,
+            current.copy(
+                activeProfileId = nextActive,
+                profiles = nextProfiles
+            )
         )
-        save(filesDir, updated)
-        return newProfiles to bulk.skippedCount
+        return replacementProfiles to bulk.skippedCount
     }
 
-    fun addProfilesToCard(
+    private fun saveBulkToCard(
         filesDir: File,
-        rawInput: String,
-        customName: String? = null,
-        newCardName: String? = null,
-        existingTabId: String? = null
-    ): Result<Triple<List<SingBoxProfile>, Int, String>> = runCatching {
-        val bulk = SingBoxConfigParser.parseBulk(rawInput, customName)
-        require(bulk.parsedItems.isNotEmpty()) {
-            "No valid Sing-box profiles found in input"
-        }
+        bulk: BulkSingBoxParseResult,
+        newCardName: String?,
+        existingTabId: String?
+    ): Triple<List<SingBoxProfile>, Int, String> {
         val cleanNewCard = newCardName?.trim()?.takeIf { it.isNotBlank() }
-        if (cleanNewCard != null) {
+        return if (cleanNewCard != null) {
             val newCardId = UUID.randomUUID().toString()
             val (imported, skipped) = saveParsedBulk(
                 filesDir = filesDir,
                 bulk = bulk,
                 subscriptionId = newCardId,
                 subscriptionName = cleanNewCard,
-                subscriptionUrl = null
+                subscriptionUrl = null,
+                selectedTabOverride = newCardId
             )
-            setSelectedTab(filesDir, newCardId)
             Triple(imported, skipped, newCardId)
         } else if (!existingTabId.isNullOrBlank() && existingTabId != TAB_ALL_ID && existingTabId != TAB_MANUAL_ID) {
             val current = load(filesDir)
@@ -373,6 +532,20 @@ object SingBoxProfileRepository {
             val (imported, skipped) = saveParsedBulk(filesDir = filesDir, bulk = bulk)
             Triple(imported, skipped, TAB_MANUAL_ID)
         }
+    }
+
+    fun addProfilesToCard(
+        filesDir: File,
+        rawInput: String,
+        customName: String? = null,
+        newCardName: String? = null,
+        existingTabId: String? = null
+    ): Result<Triple<List<SingBoxProfile>, Int, String>> = runCatching {
+        val bulk = SingBoxConfigParser.parseBulk(rawInput, customName)
+        require(bulk.parsedItems.isNotEmpty()) {
+            "No valid Sing-box profiles found in input"
+        }
+        saveBulkToCard(filesDir, bulk, newCardName, existingTabId)
     }
 
     fun renameGroup(
@@ -570,6 +743,100 @@ object SingBoxProfileRepository {
             }
         }
         val updated = current.copy(profiles = updatedList)
+        save(filesDir, updated)
+        return updated
+    }
+
+    /**
+     * Persists a batch of test results in a single atomic disk write.
+     */
+    fun batchUpdateTestResults(
+        filesDir: File,
+        results: Map<String, Triple<Long?, String?, String?>>
+    ): SingBoxProfileStoreState {
+        val current = load(filesDir)
+        if (results.isEmpty()) return current
+        val updatedList = current.profiles.map { p ->
+            val res = results[p.id] ?: return@map p
+            p.copy(
+                lastPingMs = res.first,
+                lastExitIp = res.second ?: p.lastExitIp,
+                lastCountry = res.third ?: p.lastCountry
+            )
+        }
+        val updated = current.copy(profiles = updatedList)
+        save(filesDir, updated)
+        return updated
+    }
+
+    /**
+     * Removes dead profiles (failed/timed-out) and duplicate raw configs in the active tab
+     * using O(1) HashSet lookup, persisting in one atomic save.
+     */
+    fun removeDeadAndDuplicateProfiles(
+        filesDir: File,
+        tabId: String,
+        deadIds: Set<String>
+    ): Pair<SingBoxProfileStoreState, Int> {
+        val current = load(filesDir)
+        val seenRaw = HashSet<String>(current.profiles.size)
+        val kept = ArrayList<SingBoxProfile>(current.profiles.size)
+        var removedCount = 0
+        for (p in current.profiles) {
+            val inScope = when (tabId) {
+                TAB_ALL_ID -> true
+                TAB_MANUAL_ID -> p.subscriptionId.isNullOrBlank()
+                else -> p.subscriptionId == tabId
+            }
+            if (!inScope) {
+                kept.add(p)
+                continue
+            }
+            if (deadIds.contains(p.id)) {
+                removedCount++
+                continue
+            }
+            val normalized = p.rawUriOrJson.trim()
+            if (!seenRaw.add(normalized)) {
+                removedCount++
+                continue
+            }
+            kept.add(p)
+        }
+        if (removedCount == 0) return current to 0
+        val nextActive = if (kept.any { it.id == current.activeProfileId }) {
+            current.activeProfileId
+        } else {
+            kept.firstOrNull()?.id
+        }
+        val updated = current.copy(activeProfileId = nextActive, profiles = kept)
+        save(filesDir, updated)
+        return updated to removedCount
+    }
+
+    fun deleteCard(filesDir: File, tabId: String): SingBoxProfileStoreState {
+        val current = load(filesDir)
+        if (tabId == TAB_ALL_ID) return current
+        val remainingProfiles = when (tabId) {
+            TAB_MANUAL_ID -> current.profiles.filterNot { it.subscriptionId.isNullOrBlank() }
+            else -> current.profiles.filterNot { it.subscriptionId == tabId }
+        }
+        val remainingSubs = if (tabId == TAB_MANUAL_ID) {
+            current.subscriptions
+        } else {
+            current.subscriptions.filterNot { it.id == tabId }
+        }
+        val nextActive = if (remainingProfiles.any { it.id == current.activeProfileId }) {
+            current.activeProfileId
+        } else {
+            remainingProfiles.firstOrNull()?.id
+        }
+        val updated = current.copy(
+            activeProfileId = nextActive,
+            profiles = remainingProfiles,
+            subscriptions = remainingSubs,
+            selectedTabId = TAB_ALL_ID
+        )
         save(filesDir, updated)
         return updated
     }

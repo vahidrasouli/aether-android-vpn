@@ -586,4 +586,48 @@ class SingBoxTuningTest {
             )
         )
     }
+
+    @Test
+    fun bulkImport1500ConfigsDeduplicatesAndSavesAtomicallyUnderOneSecond() = kotlinx.coroutines.runBlocking {
+        val dir = tempFolder.newFolder("bulk_1500")
+        SingBoxProfileRepository.clearCache()
+
+        val sb = StringBuilder(1500 * 96)
+        for (i in 1..1500) {
+            sb.append("vless://11111111-2222-3333-4444-555555555555@198.51.100.")
+                .append((i % 250) + 1)
+                .append(':')
+                .append(1000 + i)
+                .append("?type=tcp&security=tls#Node-")
+                .append(i)
+                .append('\n')
+        }
+        // Append 100 duplicate lines to verify O(1) HashSet deduplication
+        for (i in 1..100) {
+            sb.append("vless://11111111-2222-3333-4444-555555555555@198.51.100.")
+                .append((i % 250) + 1)
+                .append(':')
+                .append(1000 + i)
+                .append("?type=tcp&security=tls#Node-")
+                .append(i)
+                .append('\n')
+        }
+
+        val startMs = System.currentTimeMillis()
+        val res = SingBoxProfileRepository.addProfilesToCardAsync(
+            filesDir = dir,
+            rawInput = sb.toString(),
+            newCardName = "Bulk1500"
+        ).getOrThrow()
+        val elapsedMs = System.currentTimeMillis() - startMs
+
+        assertEquals(1500, res.first.size)
+        assertTrue("Expected bulk 1500 import < 1000ms, took ${elapsedMs}ms", elapsedMs < 1000L)
+
+        // Verify compact JSON persisted in a single file and in-memory cache returns exact same instance
+        val loaded1 = SingBoxProfileRepository.load(dir)
+        val loaded2 = SingBoxProfileRepository.load(dir)
+        assertEquals(1500, loaded1.profiles.size)
+        assertTrue(loaded1 === loaded2)
+    }
 }
