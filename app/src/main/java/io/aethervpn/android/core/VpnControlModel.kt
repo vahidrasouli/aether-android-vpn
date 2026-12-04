@@ -62,14 +62,14 @@ object VpnControlCatalog {
     )
 
     fun resolveStatusBadge(
-        snapshot: VpnStateSnapshot,
+        snapshot: TunnelSnapshot,
         soarState: SoarRuntimeState
     ): VpnControlStatusBadge {
         return when {
             snapshot.phase == TunnelPhase.VPN_CONNECTED ||
                 snapshot.tunActive ||
                 soarState.isActive -> VpnControlStatusBadge.ON
-            snapshot.phase.isConnecting -> VpnControlStatusBadge.CONNECTING
+            snapshot.phase.isWorking -> VpnControlStatusBadge.CONNECTING
             else -> VpnControlStatusBadge.OFF
         }
     }

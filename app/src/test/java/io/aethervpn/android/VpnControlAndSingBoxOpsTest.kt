@@ -8,12 +8,12 @@ import io.aethervpn.android.core.SoarProfile
 import io.aethervpn.android.core.SoarProfileStoreState
 import io.aethervpn.android.core.SoarRuntimeState
 import io.aethervpn.android.core.TunnelPhase
+import io.aethervpn.android.core.TunnelSnapshot
 import io.aethervpn.android.core.VpnConfig
 import io.aethervpn.android.core.VpnControlAccordionState
 import io.aethervpn.android.core.VpnControlCatalog
 import io.aethervpn.android.core.VpnControlSection
 import io.aethervpn.android.core.VpnControlStatusBadge
-import io.aethervpn.android.core.VpnStateSnapshot
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
@@ -148,21 +148,21 @@ class VpnControlAndSingBoxOpsTest {
         assertEquals(
             VpnControlStatusBadge.OFF,
             VpnControlCatalog.resolveStatusBadge(
-                VpnStateSnapshot(phase = TunnelPhase.IDLE, tunActive = false),
+                TunnelSnapshot(phase = TunnelPhase.STOPPED, tunActive = false),
                 SoarRuntimeState(isActive = false)
             )
         )
         assertEquals(
             VpnControlStatusBadge.CONNECTING,
             VpnControlCatalog.resolveStatusBadge(
-                VpnStateSnapshot(phase = TunnelPhase.VALIDATING_TUNNEL, tunActive = false),
+                TunnelSnapshot(phase = TunnelPhase.STARTING_CORE, tunActive = false),
                 SoarRuntimeState(isActive = false)
             )
         )
         assertEquals(
             VpnControlStatusBadge.ON,
             VpnControlCatalog.resolveStatusBadge(
-                VpnStateSnapshot(phase = TunnelPhase.VPN_CONNECTED, tunActive = true),
+                TunnelSnapshot(phase = TunnelPhase.VPN_CONNECTED, tunActive = true),
                 SoarRuntimeState(isActive = false)
             )
         )
