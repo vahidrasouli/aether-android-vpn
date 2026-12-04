@@ -91,7 +91,12 @@ class VpnControlAndSingBoxOpsTest {
 
     @Test
     fun collapsedRoute_formatsAllSectionsWithoutRouteWord() {
-        val soarProfile = SoarProfile(id = "s1", name = "Iran-DNS-01")
+        val soarProfile = SoarProfile(
+            id = "s1",
+            name = "Iran-DNS-01",
+            domain = "dns.example.com",
+            publicKey = "pub123"
+        )
         val soarStore = SoarProfileStoreState(profiles = listOf(soarProfile), activeProfileId = "s1")
 
         val warpRoute = VpnControlCatalog.formatCollapsedRoute(
