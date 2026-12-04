@@ -53,6 +53,13 @@ class SingBoxTuningActivity : AppCompatActivity() {
         binding = ActivitySingboxTuningBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        EdgeToEdgeHelper.apply(
+            activity = this,
+            rootView = binding.singBoxTuningRoot,
+            topBarView = binding.toolbarSingBoxTuning,
+            bottomContentView = binding.scrollSingBoxTuning
+        )
+
         binding.toolbarSingBoxTuning.setNavigationOnClickListener { finish() }
         binding.btnResetSingBoxDefaults.setOnClickListener {
             lifecycleScope.launch {

@@ -192,4 +192,80 @@ class SingBoxProfilesUpgradeTest {
         assertTrue(req.contains("Connection: close\r\n"))
         assertTrue(SingBoxEngineManager.SPEED_PROBE_BUFFER_BYTES in 32_768..65_536)
     }
+
+    @Test
+    fun createNewCardOnBulkPasteAndRenameGroupPersists() {
+        val dir = tempFolder.newFolder("card_paste_rename")
+        val bulkPayload = """
+            vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?security=tls#Germany-1
+            trojan://pass@198.51.100.11:443#Germany-2
+        """.trimIndent()
+
+        val (imported, skipped, newCardId) = SingBoxProfileRepository.addProfilesToCard(
+            filesDir = dir,
+            rawInput = bulkPayload,
+            newCardName = "Germany Pack"
+        ).getOrThrow()
+
+        assertEquals(2, imported.size)
+        assertEquals(0, skipped)
+        assertTrue(imported.all { it.subscriptionId == newCardId && it.subscriptionName == "Germany Pack" })
+
+        val loadedAfterImport = SingBoxProfileRepository.load(dir)
+        assertEquals(newCardId, loadedAfterImport.selectedTabId)
+        assertEquals("Germany Pack", SingBoxProfileRepository.extractSubscriptions(loadedAfterImport).first().name)
+
+        // Rename the new card and verify persistence on both subscription metadata and profiles
+        val renamed = SingBoxProfileRepository.renameGroup(dir, newCardId, "DE Premium").getOrThrow()
+        assertEquals("DE Premium", SingBoxProfileRepository.extractSubscriptions(renamed).first().name)
+        assertTrue(renamed.profiles.all { it.subscriptionName == "DE Premium" })
+
+        // Renaming TAB_ALL_ID or blank name must fail
+        assertTrue(SingBoxProfileRepository.renameGroup(dir, SingBoxProfileRepository.TAB_ALL_ID, "Other").isFailure)
+        assertTrue(SingBoxProfileRepository.renameGroup(dir, newCardId, "   ").isFailure)
+
+        // Manual tab rename also persists
+        val manualRenamed = SingBoxProfileRepository.renameGroup(dir, SingBoxProfileRepository.TAB_MANUAL_ID, "Local").getOrThrow()
+        assertEquals("Local", manualRenamed.manualTabName)
+    }
+
+    @Test
+    fun activeProfileIndexLookupAndScopedTestAllWithWorkerClamping() {
+        val dir = tempFolder.newFolder("scoped_test_all")
+        val p1 = SingBoxProfileRepository.addProfile(
+            dir,
+            "vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443?security=tls#Manual1"
+        ).getOrThrow()
+        val (cardProfiles, _, cardId) = SingBoxProfileRepository.addProfilesToCard(
+            filesDir = dir,
+            rawInput = """
+                vless://11111111-2222-3333-4444-555555555555@198.51.100.2:443?security=tls#CardA
+                trojan://pass@198.51.100.3:443#CardB
+            """.trimIndent(),
+            newCardName = "CardGroup"
+        ).getOrThrow()
+
+        val state = SingBoxProfileRepository.load(dir)
+        val scopedCard = SingBoxProfileRepository.filterProfilesForTestAll(state.profiles, cardId)
+        assertEquals(2, scopedCard.size)
+        assertEquals(cardProfiles.map { it.id }, scopedCard.map { it.id })
+        assertFalse(scopedCard.any { it.id == p1.id })
+
+        // Active index lookup inside filtered list
+        assertEquals(1, SingBoxProfileRepository.findActiveProfileIndex(scopedCard, cardProfiles[1].id))
+        assertEquals(-1, SingBoxProfileRepository.findActiveProfileIndex(scopedCard, p1.id))
+
+        // Worker clamping & persistence
+        assertEquals(1, SingBoxProfileRepository.clampWorkerCount(0))
+        assertEquals(16, SingBoxProfileRepository.clampWorkerCount(16))
+        assertEquals(32, SingBoxProfileRepository.clampWorkerCount(99))
+        val updatedWorkers = SingBoxProfileRepository.setTestAllWorkers(dir, 64)
+        assertEquals(32, updatedWorkers.testAllWorkers)
+        assertEquals(32, SingBoxProfileRepository.load(dir).testAllWorkers)
+
+        // Core & Engine test URL reading with fallback
+        val customUrl = "https://www.gstatic.com/generate_204"
+        assertEquals(customUrl, VpnConfig(sbSpeedTestUrl = customUrl).effectiveSbSpeedTestUrl())
+        assertEquals(VpnConfig.DEFAULT_SB_SPEED_TEST_URL, VpnConfig(sbSpeedTestUrl = "").effectiveSbSpeedTestUrl())
+    }
 }

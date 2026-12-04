@@ -382,6 +382,33 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         }
 
         /**
+         * Runs an isolated ephemeral sing-box instance and measures HTTP(S) response latency
+         * against [testUrl] (configured in Core & Engine, defaulting to [VpnConfig.DEFAULT_SB_SPEED_TEST_URL]).
+         */
+        suspend fun runEphemeralUrlLatencyTest(
+            context: Context,
+            config: VpnConfig,
+            rawUriOrJson: String,
+            testUrl: String = config.effectiveSbSpeedTestUrl(),
+            timeoutMs: Long = EPHEMERAL_TEST_TIMEOUT_MS
+        ): Result<Long> {
+            val effectiveUrl = testUrl.trim().ifBlank { config.effectiveSbSpeedTestUrl() }
+            return withEphemeralSingBox(
+                context = context,
+                config = config,
+                rawUriOrJson = rawUriOrJson,
+                timeoutMs = timeoutMs
+            ) { ephemeralPort, totalDeadline ->
+                val remainingTimeoutMs = (totalDeadline - System.currentTimeMillis()).coerceIn(1_500L, timeoutMs).toInt()
+                runDirectSocks5UrlLatencyProbe(
+                    socksPort = ephemeralPort,
+                    testUrl = effectiveUrl,
+                    timeoutMs = remainingTimeoutMs
+                )
+            }
+        }
+
+        /**
          * Builds the ephemeral speed-test sing-box runtime JSON (direct outbound).
          */
         fun buildSpeedTestRuntimeConfig(
@@ -913,6 +940,103 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 exactBytesRequired = target.exactBytesRequired,
                 onProgress = onProgress
             )
+        }
+
+        /**
+         * Lightweight HTTP(S) latency probe through the local SOCKS5 listener on 127.0.0.1:[socksPort]
+         * using [testUrl] (from Core & Engine), closing as soon as the HTTP status line is verified.
+         */
+        fun runDirectSocks5UrlLatencyProbe(
+            socksPort: Int,
+            testUrl: String = VpnConfig.DEFAULT_SB_SPEED_TEST_URL,
+            timeoutMs: Int = 15_000
+        ): Result<Long> {
+            val target = parseSpeedProbeUrl(testUrl)
+            var rawSocket: Socket? = null
+            var sslSocket: Socket? = null
+            val startNs = System.nanoTime()
+            return try {
+                rawSocket = Socket()
+                rawSocket.tcpNoDelay = true
+                rawSocket.soTimeout = timeoutMs
+                rawSocket.connect(VpnConfig.loopbackSocketAddress(socksPort), timeoutMs)
+
+                val outStream = rawSocket.getOutputStream()
+                val inStream = rawSocket.getInputStream()
+
+                outStream.write(byteArrayOf(0x05, 0x01, 0x00))
+                outStream.flush()
+
+                val greeting = ByteArray(2)
+                readExactBytes(inStream, greeting)
+                if (greeting[0] != 0x05.toByte() || greeting[1] != 0x00.toByte()) {
+                    return Result.failure(IllegalStateException("SOCKS5 greeting rejected (${greeting[0]}, ${greeting[1]})"))
+                }
+
+                val hostBytes = target.host.toByteArray(Charsets.US_ASCII)
+                val connectReq = ByteArray(4 + 1 + hostBytes.size + 2)
+                connectReq[0] = 0x05
+                connectReq[1] = 0x01
+                connectReq[2] = 0x00
+                connectReq[3] = 0x03
+                connectReq[4] = hostBytes.size.toByte()
+                System.arraycopy(hostBytes, 0, connectReq, 5, hostBytes.size)
+                connectReq[5 + hostBytes.size] = (target.port shr 8).toByte()
+                connectReq[6 + hostBytes.size] = (target.port and 0xFF).toByte()
+                outStream.write(connectReq)
+                outStream.flush()
+
+                val replyHeader = ByteArray(4)
+                readExactBytes(inStream, replyHeader)
+                if (replyHeader[0] != 0x05.toByte() || replyHeader[1] != 0x00.toByte()) {
+                    return Result.failure(
+                        IllegalStateException("SOCKS5 CONNECT failed (rep=0x%02X)".format(replyHeader[1].toInt() and 0xFF))
+                    )
+                }
+                when (replyHeader[3].toInt() and 0xFF) {
+                    0x01 -> skipExactBytes(inStream, 6)
+                    0x03 -> {
+                        val len = inStream.read()
+                        if (len < 0) return Result.failure(EOFException("Premature EOF reading SOCKS5 domain"))
+                        skipExactBytes(inStream, len + 2)
+                    }
+                    0x04 -> skipExactBytes(inStream, 18)
+                    else -> return Result.failure(IllegalStateException("Unknown SOCKS5 ATYP: ${replyHeader[3]}"))
+                }
+
+                val httpOut: java.io.OutputStream
+                val httpIn: InputStream
+                if (target.useTls) {
+                    val sslFactory = HttpsURLConnection.getDefaultSSLSocketFactory()
+                    sslSocket = (sslFactory.createSocket(rawSocket, target.host, target.port, true) as SSLSocket).apply {
+                        tcpNoDelay = true
+                        soTimeout = timeoutMs
+                        startHandshake()
+                    }
+                    httpOut = sslSocket.getOutputStream()
+                    httpIn = sslSocket.getInputStream()
+                } else {
+                    httpOut = outStream
+                    httpIn = inStream
+                }
+                val req = buildNoCacheSpeedProbeRequest(host = target.host, path = target.path)
+                httpOut.write(req.toByteArray(Charsets.US_ASCII))
+                httpOut.flush()
+
+                val statusLine = readHttpLine(httpIn)
+                    ?: return Result.failure(IllegalStateException("Empty HTTP response from ${target.host}"))
+                val statusCode = statusLine.split(" ", limit = 3).getOrNull(1)?.toIntOrNull() ?: 0
+                if (statusCode !in 200..399) {
+                    return Result.failure(IllegalStateException("Test URL returned HTTP $statusCode: $statusLine"))
+                }
+                val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                Result.success(latencyMs)
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                runCatching { sslSocket?.close() }
+                runCatching { rawSocket?.close() }
+            }
         }
 
         /**

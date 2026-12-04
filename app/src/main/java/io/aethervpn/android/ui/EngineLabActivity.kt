@@ -46,6 +46,13 @@ class EngineLabActivity : AppCompatActivity() {
         binding = ActivityEngineLabBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        EdgeToEdgeHelper.apply(
+            activity = this,
+            rootView = binding.engineLabRoot,
+            topBarView = binding.toolbarEngineLab,
+            bottomContentView = binding.scrollEngineLab
+        )
+
         binding.toolbarEngineLab.setNavigationOnClickListener { finish() }
         binding.btnResetLabDefaults.setOnClickListener {
             uiScope.launch {

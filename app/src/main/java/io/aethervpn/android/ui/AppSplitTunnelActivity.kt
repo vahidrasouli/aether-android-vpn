@@ -23,6 +23,13 @@ class AppSplitTunnelActivity : AppCompatActivity() {
         binding = ActivityAppSplitTunnelBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        EdgeToEdgeHelper.apply(
+            activity = this,
+            rootView = binding.root,
+            topBarView = binding.root,
+            bottomContentView = binding.root
+        )
+
         val config = VpnConfig.load(this)
         when (config.splitTunnelMode) {
             SplitTunnelMode.ALL_APPS -> binding.radioAllApps.isChecked = true

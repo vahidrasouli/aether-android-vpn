@@ -67,4 +67,19 @@ class SingBoxExportAndQrTest {
 
         assertTrue(QrCodeHelper.encodeQrMatrix("   ").isFailure)
     }
+
+    @Test
+    fun qrCodeYuvDecoderRoundTripsEncodedMatrix() {
+        val uri = "vless://11111111-2222-3333-4444-555555555555@198.51.100.42:443?security=tls#YuvRoundTrip"
+        val size = 256
+        val matrix = QrCodeHelper.encodeQrMatrix(uri, sizePx = size).getOrThrow()
+        val yPlane = ByteArray(size * size) { idx ->
+            val x = idx % size
+            val y = idx / size
+            if (matrix.get(x, y)) 0x10.toByte() else 0xEB.toByte()
+        }
+        val decoded = QrCodeHelper.decodeQrFromYuv(yPlane, size, size)
+        assertEquals(uri, decoded)
+        assertEquals(null, QrCodeHelper.decodeQrFromYuv(ByteArray(10), size, size))
+    }
 }

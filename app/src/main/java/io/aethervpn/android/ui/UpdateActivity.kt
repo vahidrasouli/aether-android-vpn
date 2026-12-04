@@ -60,6 +60,13 @@ class UpdateActivity : AppCompatActivity() {
         binding = ActivityUpdateBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        EdgeToEdgeHelper.apply(
+            activity = this,
+            rootView = binding.root,
+            topBarView = binding.toolbarUpdate,
+            bottomContentView = binding.scrollUpdate
+        )
+
         binding.toolbarUpdate.setNavigationOnClickListener { finish() }
 
         val versionLabel = "v${BuildConfig.VERSION_NAME}"

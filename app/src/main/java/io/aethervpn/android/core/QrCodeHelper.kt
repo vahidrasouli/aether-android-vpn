@@ -9,6 +9,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.EncodeHintType
+import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.BitMatrix
 import com.google.zxing.common.HybridBinarizer
@@ -68,6 +69,35 @@ object QrCodeHelper {
         } finally {
             bitmap.recycle()
         }
+    }
+
+    /**
+     * Decodes a QR code directly from a Camera2 YUV_420_888 Y-plane buffer without allocating a Bitmap.
+     */
+    fun decodeQrFromYuv(
+        yPlaneData: ByteArray,
+        width: Int,
+        height: Int
+    ): String? {
+        if (width <= 0 || height <= 0 || yPlaneData.size < width * height) return null
+        return runCatching {
+            val source = PlanarYUVLuminanceSource(
+                yPlaneData,
+                width,
+                height,
+                0,
+                0,
+                width,
+                height,
+                false
+            )
+            val binaryBitmap = BinaryBitmap(HybridBinarizer(source))
+            val hints = mapOf(
+                DecodeHintType.TRY_HARDER to true,
+                DecodeHintType.CHARACTER_SET to "UTF-8"
+            )
+            QRCodeReader().decode(binaryBitmap, hints).text?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
     }
 
     private fun decodeSampledBitmap(
