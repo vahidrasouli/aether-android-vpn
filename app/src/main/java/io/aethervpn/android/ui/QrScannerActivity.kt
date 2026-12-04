@@ -321,7 +321,7 @@ class QrScannerActivity : AppCompatActivity() {
         } ?: ids.firstOrNull()
     }
 
-    private fun chooseOptimalSize(choices: Array<Size>): Size {
+    private fun chooseOptimalSize(choices: Array<out Size>): Size {
         val preferred = choices
             .filter { it.width in 640..1920 && it.height in 480..1080 }
             .sortedBy { kotlin.math.abs(it.width * it.height - 1280 * 720) }
