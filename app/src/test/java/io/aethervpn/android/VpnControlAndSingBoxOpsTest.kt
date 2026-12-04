@@ -4,6 +4,7 @@ import io.aethervpn.android.core.AetherProtocol
 import io.aethervpn.android.core.ChainMode
 import io.aethervpn.android.core.PsiphonMode
 import io.aethervpn.android.core.SingBoxProfileRepository
+import io.aethervpn.android.core.SoarPhase
 import io.aethervpn.android.core.SoarProfile
 import io.aethervpn.android.core.SoarProfileStoreState
 import io.aethervpn.android.core.SoarRuntimeState
@@ -154,21 +155,21 @@ class VpnControlAndSingBoxOpsTest {
             VpnControlStatusBadge.OFF,
             VpnControlCatalog.resolveStatusBadge(
                 TunnelSnapshot(phase = TunnelPhase.STOPPED, tunActive = false),
-                SoarRuntimeState(isActive = false)
+                SoarRuntimeState(phase = SoarPhase.STOPPED)
             )
         )
         assertEquals(
             VpnControlStatusBadge.CONNECTING,
             VpnControlCatalog.resolveStatusBadge(
                 TunnelSnapshot(phase = TunnelPhase.STARTING_CORE, tunActive = false),
-                SoarRuntimeState(isActive = false)
+                SoarRuntimeState(phase = SoarPhase.STOPPED)
             )
         )
         assertEquals(
             VpnControlStatusBadge.ON,
             VpnControlCatalog.resolveStatusBadge(
                 TunnelSnapshot(phase = TunnelPhase.VPN_CONNECTED, tunActive = true),
-                SoarRuntimeState(isActive = false)
+                SoarRuntimeState(phase = SoarPhase.STOPPED)
             )
         )
     }
