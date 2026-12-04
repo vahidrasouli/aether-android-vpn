@@ -1217,7 +1217,7 @@ class MainActivity : AppCompatActivity() {
                 setBackgroundResource(R.drawable.bg_vpn_control_item_selected)
             } else {
                 val outValue = android.util.TypedValue()
-                theme.resolveAttribute(android.R.attr.selectableItemBackground, outValue, true)
+                this@MainActivity.theme.resolveAttribute(android.R.attr.selectableItemBackground, outValue, true)
                 setBackgroundResource(outValue.resourceId)
             }
             isClickable = true
