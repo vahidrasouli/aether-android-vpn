@@ -279,7 +279,7 @@ jobs:
               'fclose', 'fcntl', 'feof', 'ferror', 'fflush', 'fgets', 'fopen', 'fork', 'fprintf',
               'fread', 'free', 'freeaddrinfo', 'fseek', 'fstat', 'fsync', 'ftell', 'fwrite',
               'gai_strerror', 'getaddrinfo', 'getauxval', 'getcwd', 'getenv', 'getpeername',
-              'getpid', 'getrandom', 'getrlimit', 'getsockname', 'getsockopt', 'gettid',
+              'getpid', 'getppid', 'getrandom', 'getrlimit', 'getsockname', 'getsockopt', 'gettid',
               'gettimeofday', 'isatty', 'kill', 'listen', 'lseek64', 'lstat', 'madvise', 'malloc',
               'memchr', 'memcmp', 'memcpy', 'memmove', 'memset', 'mkdir', 'mmap', 'munmap',
               'open', 'opendir', 'perror', 'pipe2', 'poll', 'posix_memalign', 'pow', 'prctl',
