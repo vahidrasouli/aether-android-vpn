@@ -37,7 +37,9 @@ object LogFormatter {
             body.contains("Error", ignoreCase = true) ||
                 body.contains("fail", ignoreCase = true) ||
                 body.contains("Exception", ignoreCase = true) ||
-                body.contains("cannot locate symbol", ignoreCase = true) -> LogSeverity.ERROR
+                body.contains("cannot locate symbol", ignoreCase = true) ||
+                body.contains("no valid data from peer", ignoreCase = true) ||
+                body.contains("connection refused", ignoreCase = true) -> LogSeverity.ERROR
 
             body.contains("Connected", ignoreCase = true) ||
                 body.contains("Ready", ignoreCase = true) ||
@@ -46,6 +48,19 @@ object LogFormatter {
 
             else -> LogSeverity.NORMAL
         }
+    }
+
+    /**
+     * Returns a concise troubleshooting hint for known Aether v2.5.0 failure signatures
+     * observed on restrictive mobile networks (e.g., stale WireGuard endpoint or refused peer).
+     */
+    fun diagnosticHint(body: String): String? = when {
+        body.contains("no valid data from peer", ignoreCase = true) ->
+            "Hint: WireGuard peer went silent — tap 'Clear cached endpoint' or switch to GOOL (WireGuard over MASQUE)."
+        body.contains("os error 111", ignoreCase = true) ||
+            body.contains("connection refused", ignoreCase = true) ->
+            "Hint: Peer refused connection (os error 111) — clear cached endpoint, verify local port/proxy, or try MASQUE/GOOL."
+        else -> null
     }
 
     fun formatLine(context: Context, line: String): CharSequence {
@@ -114,6 +129,10 @@ object LogFormatter {
             // 3. Message Body (color-coded by severity)
             val bodyStart = builder.length
             builder.append(body)
+            diagnosticHint(body)?.let { hint ->
+                builder.append("  → ")
+                builder.append(hint)
+            }
             val bodyColor = when (classifySeverity(body)) {
                 LogSeverity.ERROR -> colorError
                 LogSeverity.SUCCESS -> colorSuccess

@@ -171,8 +171,32 @@ enum class PsiphonProtocol(val cliValue: String, val label: String) {
 enum class NoizeProfile(val cliValue: String, val label: String) {
     OFF("off", "Off (Best battery)"),
     LIGHT("light", "Light"),
-    BALANCED("balanced", "Balanced"),
-    GFW("gfw", "Aggressive / GFW")
+    FIREWALL("firewall", "Firewall (MASQUE default)"),
+    BALANCED("balanced", "Balanced (WG/GOOL default)"),
+    GFW("gfw", "GFW"),
+    AGGRESSIVE("aggressive", "Aggressive (Heavy DPI)")
+}
+
+enum class Nat64Mode(val cliValue: String, val label: String) {
+    AUTO("auto", "Auto (NL / GB / FI / US)"),
+    NL("NL", "Netherlands (NL)"),
+    GB("GB", "United Kingdom (GB)"),
+    FI("FI", "Finland (FI)"),
+    US("US", "United States (US)"),
+    OFF("off", "Off (Direct)")
+}
+
+enum class HandshakeViaMode(val cliValue: String, val label: String) {
+    OFF("", "Direct (Off)"),
+    DE("DE", "DE (Psiphon helper)"),
+    CUSTOM("custom", "Custom proxy URL")
+}
+
+enum class H3OpenerMode(val cliValue: String, val label: String) {
+    AUTO("auto", "Auto (STUN + QUIC v2)"),
+    STUN("stun", "STUN only"),
+    QUIC_V2("quic-v2", "QUIC v2 only"),
+    OFF("off", "Off")
 }
 
 enum class SplitTunnelMode(val label: String) {
@@ -208,7 +232,7 @@ enum class SingBoxBlockQuicMode(val label: String) {
 }
 
 /**
- * Complete configuration model mapped 1:1 to verified CluvexStudio/Aether v2.4.0 capabilities.
+ * Complete configuration model mapped 1:1 to verified CluvexStudio/Aether v2.5.0 capabilities.
  * Local SOCKS5 endpoint is permanently locked to loopback (127.0.0.1).
  */
 data class VpnConfig(
@@ -234,6 +258,10 @@ data class VpnConfig(
     val echEnabled: Boolean = false,
     val tlsVerify: Boolean = false,
     val disableQuicV2: Boolean = false,
+    val h3OpenerMode: H3OpenerMode = H3OpenerMode.AUTO,
+    val nat64Mode: Nat64Mode = Nat64Mode.AUTO,
+    val handshakeViaMode: HandshakeViaMode = HandshakeViaMode.OFF,
+    val handshakeViaCustom: String = "",
     val wgKeepaliveSecs: Int = 0,
     val upstreamProxy: String = "",
     val zeroTrustTeam: String = "",
@@ -531,6 +559,12 @@ data class VpnConfig(
             !exitLocation.equals("any", ignoreCase = true) &&
             !exitLocation.equals("off", ignoreCase = true)
 
+    fun effectiveHandshakeVia(): String = when (handshakeViaMode) {
+        HandshakeViaMode.OFF -> ""
+        HandshakeViaMode.DE -> "DE"
+        HandshakeViaMode.CUSTOM -> handshakeViaCustom.trim()
+    }
+
     fun applyPreset(level: ProfileLevel): VpnConfig = when (level) {
         ProfileLevel.BATTERY_EFFICIENT -> copy(
             profileLevel = level,
@@ -600,6 +634,10 @@ data class VpnConfig(
             put("echEnabled", echEnabled)
             put("tlsVerify", tlsVerify)
             put("disableQuicV2", disableQuicV2)
+            put("h3OpenerMode", h3OpenerMode.name)
+            put("nat64Mode", nat64Mode.name)
+            put("handshakeViaMode", handshakeViaMode.name)
+            put("handshakeViaCustom", handshakeViaCustom.trim())
             put("wgKeepaliveSecs", wgKeepaliveSecs)
             put("upstreamProxy", safeUpstream)
             put("zeroTrustTeam", zeroTrustTeam)
@@ -654,6 +692,13 @@ data class VpnConfig(
 
     companion object {
         const val LOOPBACK_HOST = "127.0.0.1"
+
+        fun isHandshakeViaSupported(protocol: AetherProtocol, ipFamily: IpFamily): Boolean {
+            if (ipFamily == IpFamily.IPV6) return false
+            return protocol == AetherProtocol.MASQUE_H3 ||
+                protocol == AetherProtocol.GOOL ||
+                protocol == AetherProtocol.MIM
+        }
         val UTLS_FINGERPRINTS = listOf(
             "chrome",
             "firefox",
@@ -780,6 +825,10 @@ data class VpnConfig(
                 echEnabled = o.optBoolean("echEnabled", false),
                 tlsVerify = o.optBoolean("tlsVerify", false),
                 disableQuicV2 = o.optBoolean("disableQuicV2", false),
+                h3OpenerMode = enumOrDefault(o.optString("h3OpenerMode"), H3OpenerMode.AUTO),
+                nat64Mode = enumOrDefault(o.optString("nat64Mode"), Nat64Mode.AUTO),
+                handshakeViaMode = enumOrDefault(o.optString("handshakeViaMode"), HandshakeViaMode.OFF),
+                handshakeViaCustom = o.optString("handshakeViaCustom", "").trim(),
                 wgKeepaliveSecs = o.optInt("wgKeepaliveSecs", 0).coerceIn(0, 300),
                 upstreamProxy = o.optString("upstreamProxy", "").trim(),
                 zeroTrustTeam = o.optString("zeroTrustTeam", "").trim(),
@@ -859,6 +908,10 @@ data class VpnConfig(
                 echEnabled = p.getBoolean("ech_enabled", false),
                 tlsVerify = p.getBoolean("tls_verify", false),
                 disableQuicV2 = p.getBoolean("disable_quic_v2", false),
+                h3OpenerMode = enumOrDefault(p.getString("h3_opener_mode", null), H3OpenerMode.AUTO),
+                nat64Mode = enumOrDefault(p.getString("nat64_mode", null), Nat64Mode.AUTO),
+                handshakeViaMode = enumOrDefault(p.getString("handshake_via_mode", null), HandshakeViaMode.OFF),
+                handshakeViaCustom = p.getString("handshake_via_custom", "").orEmpty().trim(),
                 wgKeepaliveSecs = p.getInt("wg_keepalive", 0),
                 upstreamProxy = p.getString("upstream_proxy", "").orEmpty(),
                 zeroTrustTeam = p.getString("zerotrust_team", "").orEmpty(),
@@ -945,6 +998,10 @@ data class VpnConfig(
                 .putBoolean("ech_enabled", config.echEnabled)
                 .putBoolean("tls_verify", config.tlsVerify)
                 .putBoolean("disable_quic_v2", config.disableQuicV2)
+                .putString("h3_opener_mode", config.h3OpenerMode.name)
+                .putString("nat64_mode", config.nat64Mode.name)
+                .putString("handshake_via_mode", config.handshakeViaMode.name)
+                .putString("handshake_via_custom", config.handshakeViaCustom.trim())
                 .putInt("wg_keepalive", config.wgKeepaliveSecs)
                 .putString("upstream_proxy", config.upstreamProxy.trim())
                 .putString("zerotrust_team", config.zeroTrustTeam.trim())

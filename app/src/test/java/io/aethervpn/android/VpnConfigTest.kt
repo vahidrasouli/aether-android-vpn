@@ -270,4 +270,159 @@ class VpnConfigTest {
             assertTrue("Missing backward-compatible preference key $key", source.contains(key))
         }
     }
+
+    @Test
+    fun v250Nat64EmittedOnlyForGoolWhenNonAuto() {
+        val mgr = AetherEngineManager(File(System.getProperty("java.io.tmpdir") ?: "."))
+
+        val goolAuto = mgr.buildCoreArguments(
+            VpnConfig(protocol = AetherProtocol.GOOL, nat64Mode = io.aethervpn.android.core.Nat64Mode.AUTO)
+        )
+        assertFalse(goolAuto.contains("--nat64"))
+
+        val goolNl = mgr.buildCoreArguments(
+            VpnConfig(protocol = AetherProtocol.GOOL, nat64Mode = io.aethervpn.android.core.Nat64Mode.NL)
+        )
+        assertTrue(goolNl.contains("--nat64"))
+        assertEquals("NL", goolNl[goolNl.indexOf("--nat64") + 1])
+
+        val h3WithNat64 = mgr.buildCoreArguments(
+            VpnConfig(protocol = AetherProtocol.MASQUE_H3, nat64Mode = io.aethervpn.android.core.Nat64Mode.GB)
+        )
+        assertFalse(h3WithNat64.contains("--nat64"))
+    }
+
+    @Test
+    fun v250HandshakeViaScopedToH3AndNonIpv6Only() {
+        val mgr = AetherEngineManager(File(System.getProperty("java.io.tmpdir") ?: "."))
+
+        val h3De = mgr.buildCoreArguments(
+            VpnConfig(
+                protocol = AetherProtocol.MASQUE_H3,
+                ipFamily = IpFamily.IPV4,
+                handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.DE
+            ),
+            psiphonBinaryPath = "/data/app/libpsiphon-tunnel-core.so"
+        )
+        assertTrue(h3De.contains("--handshake-via"))
+        assertEquals("DE", h3De[h3De.indexOf("--handshake-via") + 1])
+        assertTrue(h3De.contains("--psiphon-bin"))
+
+        val h3Custom = mgr.buildCoreArguments(
+            VpnConfig(
+                protocol = AetherProtocol.MASQUE_H3,
+                ipFamily = IpFamily.BOTH,
+                handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.CUSTOM,
+                handshakeViaCustom = " socks5://127.0.0.1:1080 "
+            )
+        )
+        assertTrue(h3Custom.contains("--handshake-via"))
+        assertEquals("socks5://127.0.0.1:1080", h3Custom[h3Custom.indexOf("--handshake-via") + 1])
+
+        val h2De = mgr.buildCoreArguments(
+            VpnConfig(
+                protocol = AetherProtocol.MASQUE_H2,
+                ipFamily = IpFamily.IPV4,
+                handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.DE
+            )
+        )
+        assertFalse(h2De.contains("--handshake-via"))
+
+        val h3Ipv6 = mgr.buildCoreArguments(
+            VpnConfig(
+                protocol = AetherProtocol.MASQUE_H3,
+                ipFamily = IpFamily.IPV6,
+                handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.DE
+            )
+        )
+        assertFalse(h3Ipv6.contains("--handshake-via"))
+    }
+
+    @Test
+    fun v250MultiSniOpenerAndNoizeProfilesMapAccurately() {
+        val mgr = AetherEngineManager(File(System.getProperty("java.io.tmpdir") ?: "."))
+        assertEquals(
+            "www.cloudflare.com,example.com",
+            AetherEngineManager.normalizeMasqueSniList(" www.cloudflare.com , , example.com, www.CLOUDFLARE.com ")
+        )
+
+        val args = mgr.buildCoreArguments(
+            VpnConfig(
+                protocol = AetherProtocol.MASQUE_H3,
+                masqueSni = " a.example.com , b.example.com , a.example.com ",
+                noizeProfile = NoizeProfile.FIREWALL,
+                h3OpenerMode = io.aethervpn.android.core.H3OpenerMode.STUN,
+                tlsVerify = true
+            )
+        )
+        assertEquals("a.example.com,b.example.com", args[args.indexOf("--masque-sni") + 1])
+        assertEquals("firewall", args[args.indexOf("--noize") + 1])
+        assertEquals("stun", args[args.indexOf("--opener") + 1])
+        assertTrue(args.contains("--tls-verify"))
+
+        val defaultOpenerArgs = mgr.buildCoreArguments(
+            VpnConfig(
+                protocol = AetherProtocol.MASQUE_H3,
+                h3OpenerMode = io.aethervpn.android.core.H3OpenerMode.AUTO,
+                disableQuicV2 = false
+            )
+        )
+        assertFalse(defaultOpenerArgs.contains("--opener"))
+        assertFalse(defaultOpenerArgs.contains("--no-quic-v2"))
+    }
+
+    @Test
+    fun v250ClearCachedEndpointRemovesOnlyLastconnFiles() {
+        val tempRoot = kotlin.io.path.createTempDirectory("aether-lastconn-test").toFile()
+        try {
+            val aetherDir = File(tempRoot, "aether").apply { mkdirs() }
+            val identity = File(aetherDir, "aether.toml").apply { writeText("device_id = \"keep\"") }
+            val lastconn = File(aetherDir, "aether-lastconn.toml").apply { writeText("peer = \"1.1.1.1:443\"") }
+            val secondaryLastconn = File(aetherDir, "aether-gool-lastconn.toml").apply { writeText("peer = \"1.0.0.1:443\"") }
+
+            val mgr = AetherEngineManager(tempRoot)
+            val deleted = mgr.clearCachedEndpoint()
+            assertEquals(2, deleted)
+            assertTrue(identity.exists())
+            assertFalse(lastconn.exists())
+            assertFalse(secondaryLastconn.exists())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun v250LogFormatterClassifiesAndExplainsStalePeerErrors() {
+        assertEquals(
+            io.aethervpn.android.ui.LogFormatter.LogSeverity.ERROR,
+            io.aethervpn.android.ui.LogFormatter.classifySeverity("[wg] no valid data from peer 162.159.192.1:2408 in 10s; tunnel considered dead")
+        )
+        assertEquals(
+            io.aethervpn.android.ui.LogFormatter.LogSeverity.ERROR,
+            io.aethervpn.android.ui.LogFormatter.classifySeverity("connect failed: Connection refused (os error 111)")
+        )
+        assertTrue(
+            io.aethervpn.android.ui.LogFormatter.diagnosticHint("no valid data from peer")?.contains("Clear cached endpoint") == true
+        )
+        assertTrue(
+            io.aethervpn.android.ui.LogFormatter.diagnosticHint("Connection refused (os error 111)")?.contains("os error 111") == true
+        )
+    }
+
+    @Test
+    fun v250BackupRoundTripPreservesNewFields() {
+        val original = VpnConfig(
+            nat64Mode = io.aethervpn.android.core.Nat64Mode.FI,
+            handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.CUSTOM,
+            handshakeViaCustom = "socks5://127.0.0.1:1080",
+            h3OpenerMode = io.aethervpn.android.core.H3OpenerMode.QUIC_V2,
+            noizeProfile = NoizeProfile.FIREWALL
+        )
+        val restored = VpnConfig.fromBackupJson(original.toSafeBackupJson()).getOrThrow()
+        assertEquals(original.nat64Mode, restored.nat64Mode)
+        assertEquals(original.handshakeViaMode, restored.handshakeViaMode)
+        assertEquals(original.handshakeViaCustom, restored.handshakeViaCustom)
+        assertEquals(original.h3OpenerMode, restored.h3OpenerMode)
+        assertEquals(original.noizeProfile, restored.noizeProfile)
+    }
 }

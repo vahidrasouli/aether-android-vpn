@@ -11,7 +11,7 @@ import java.net.Socket
 /**
  * Manages a single native CluvexStudio/Aether Rust engine instance via `libaether_jni.so`.
  *
- * Maps verified VpnConfig options directly to upstream Aether v2.4.0 CLI flags without
+ * Maps verified VpnConfig options directly to upstream Aether v2.5.0 CLI flags without
  * enabling unnecessary background tasks, continuous endpoint scans, or Tor/Psiphon bloat.
  */
 class AetherEngineManager(private val privateDataDir: File) {
@@ -82,6 +82,11 @@ class AetherEngineManager(private val privateDataDir: File) {
             else -> Unit
         }
 
+        if (proto == AetherProtocol.GOOL && config.nat64Mode != Nat64Mode.AUTO) {
+            args += "--nat64"
+            args += config.nat64Mode.cliValue
+        }
+
         if (config.hasExitLocationPolicy) {
             args += "--exit-loc"
             args += config.exitLocation.trim()
@@ -126,8 +131,9 @@ class AetherEngineManager(private val privateDataDir: File) {
                 args += "--fragment-size"; args += config.tlsFragmentSize.toString()
                 args += "--fragment-delay"; args += config.tlsFragmentDelayMs.toString()
             }
-            if (config.masqueSni.isNotBlank()) {
-                args += "--masque-sni"; args += config.masqueSni
+            val normalizedSni = normalizeMasqueSniList(config.masqueSni)
+            if (normalizedSni.isNotEmpty()) {
+                args += "--masque-sni"; args += normalizedSni
             }
             if (config.echEnabled) {
                 args += "--ech"; args += "auto"
@@ -135,8 +141,28 @@ class AetherEngineManager(private val privateDataDir: File) {
             if (config.tlsVerify) {
                 args += "--tls-verify"
             }
-            if (config.disableQuicV2 && proto == AetherProtocol.MASQUE_H3) {
-                args += "--no-quic-v2"
+            val isH3Capable = proto == AetherProtocol.MASQUE_H3 ||
+                proto == AetherProtocol.GOOL ||
+                proto == AetherProtocol.MIM
+            if (isH3Capable) {
+                if (config.h3OpenerMode != H3OpenerMode.AUTO) {
+                    args += "--opener"
+                    args += config.h3OpenerMode.cliValue
+                } else if (config.disableQuicV2) {
+                    args += "--no-quic-v2"
+                }
+            }
+            val handshakeVia = config.effectiveHandshakeVia()
+            if (handshakeVia.isNotEmpty() && VpnConfig.isHandshakeViaSupported(proto, config.ipFamily)) {
+                args += "--handshake-via"
+                args += handshakeVia
+                if (config.handshakeViaMode == HandshakeViaMode.DE &&
+                    !psiphonBinaryPath.isNullOrBlank() &&
+                    !args.contains("--psiphon-bin")
+                ) {
+                    args += "--psiphon-bin"
+                    args += psiphonBinaryPath
+                }
             }
         }
 
@@ -455,8 +481,43 @@ class AetherEngineManager(private val privateDataDir: File) {
         }
     }
 
+    /**
+     * Removes cached gateway endpoint files (`*-lastconn.toml`) inside `<filesDir>/aether/`
+     * without touching identity or key files (`aether.toml`, `aether-gool.toml`, etc.).
+     * Returns the number of files deleted.
+     */
+    fun clearCachedEndpoint(): Int {
+        val stateDir = File(privateDataDir, "aether")
+        if (!stateDir.exists() || !stateDir.isDirectory) return 0
+        var removed = 0
+        stateDir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name.endsWith("-lastconn.toml", ignoreCase = true)) {
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    removed++
+                }
+            }
+        }
+        return removed
+    }
+
     companion object {
         const val MAX_CLIENTS = 512
+
+        /**
+         * Normalizes a single or comma-separated MASQUE SNI override list:
+         * trims whitespace, drops empty entries, and deduplicates case-insensitively.
+         */
+        fun normalizeMasqueSniList(raw: String): String {
+            val seen = LinkedHashSet<String>()
+            val result = mutableListOf<String>()
+            raw.split(',').forEach { token ->
+                val clean = token.trim()
+                if (clean.isNotEmpty() && seen.add(clean.lowercase())) {
+                    result.add(clean)
+                }
+            }
+            return result.joinToString(",")
+        }
 
         /**
          * Resolves external Psiphon client binary on Android filesystem.

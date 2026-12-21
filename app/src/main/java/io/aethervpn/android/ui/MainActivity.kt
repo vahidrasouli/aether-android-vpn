@@ -56,7 +56,11 @@ import com.google.android.material.snackbar.Snackbar
 import io.aethervpn.android.AetherApplication
 import io.aethervpn.android.BuildConfig
 import io.aethervpn.android.R
+import io.aethervpn.android.core.AetherEngineManager
 import io.aethervpn.android.core.AetherProtocol
+import io.aethervpn.android.core.H3OpenerMode
+import io.aethervpn.android.core.HandshakeViaMode
+import io.aethervpn.android.core.Nat64Mode
 import io.aethervpn.android.core.AppThemeMode
 import io.aethervpn.android.core.CacheHygiene
 import io.aethervpn.android.core.ChainMode
@@ -632,6 +636,8 @@ class MainActivity : AppCompatActivity() {
         sb.spinnerPerfProfile.adapter = simpleAdapter(PerfProfile.entries.map { it.label })
         sb.spinnerHevMode.adapter = simpleAdapter(HevMode.entries.map { it.label })
         sb.spinnerProtocol.adapter = simpleAdapter(AetherProtocol.entries.map { it.label })
+        sb.spinnerNat64Mode.adapter = simpleAdapter(Nat64Mode.entries.map { it.label })
+        sb.spinnerHandshakeVia.adapter = simpleAdapter(HandshakeViaMode.entries.map { it.label })
         sb.spinnerChainMode.adapter = simpleAdapter(ChainMode.entries.map { it.label })
         sb.spinnerPsiphonMode.adapter = simpleAdapter(PsiphonMode.entries.map { it.label })
         sb.spinnerPsiphonRegion.adapter = simpleAdapter(VpnConfig.PSIPHON_REGIONS.map { it.second })
@@ -640,6 +646,7 @@ class MainActivity : AppCompatActivity() {
         sb.spinnerIpFamily.adapter = simpleAdapter(IpFamily.entries.map { it.label })
         sb.spinnerScanMode.adapter = simpleAdapter(ScanMode.entries.map { it.label })
         sb.spinnerNoize.adapter = simpleAdapter(NoizeProfile.entries.map { it.label })
+        sb.spinnerH3Opener.adapter = simpleAdapter(H3OpenerMode.entries.map { it.label })
         sb.spinnerTheme.adapter = simpleAdapter(AppThemeMode.entries.map { it.label })
         sb.spinnerStatsInterval.adapter = simpleAdapter(statsIntervalLabels)
         sb.spinnerUpstreamProtocol.adapter = simpleAdapter(UpstreamProxyProtocol.entries.map { it.label })
@@ -666,6 +673,8 @@ class MainActivity : AppCompatActivity() {
             sb.spinnerPerfProfile,
             sb.spinnerHevMode,
             sb.spinnerProtocol,
+            sb.spinnerNat64Mode,
+            sb.spinnerHandshakeVia,
             sb.spinnerChainMode,
             sb.spinnerPsiphonMode,
             sb.spinnerPsiphonRegion,
@@ -674,6 +683,7 @@ class MainActivity : AppCompatActivity() {
             sb.spinnerIpFamily,
             sb.spinnerScanMode,
             sb.spinnerNoize,
+            sb.spinnerH3Opener,
             sb.spinnerTheme,
             sb.spinnerStatsInterval,
             sb.spinnerUpstreamProtocol
@@ -684,6 +694,13 @@ class MainActivity : AppCompatActivity() {
                     if (isBindingUi) return
                     if (spinner === sb.spinnerUpstreamProtocol) {
                         syncUpstreamPreviewAndPreset(sb)
+                    }
+                    if (spinner === sb.spinnerProtocol ||
+                        spinner === sb.spinnerIpFamily ||
+                        spinner === sb.spinnerHandshakeVia ||
+                        spinner === sb.spinnerH3Opener
+                    ) {
+                        updateAetherV25OptionStates(sb)
                     }
                     saveFromUiImmediate()
                 }
@@ -739,8 +756,29 @@ class MainActivity : AppCompatActivity() {
             runUpstreamProxyTest(sb)
         }
 
+        sb.btnClearCachedEndpoint.setOnClickListener {
+            lifecycleScope.launch {
+                val removed = withContext(Dispatchers.IO) {
+                    AetherEngineManager(filesDir).clearCachedEndpoint()
+                }
+                val msg = if (removed > 0) {
+                    "Cleared cached gateway endpoint ($removed file${if (removed == 1) "" else "s"})."
+                } else {
+                    "No cached gateway endpoint found."
+                }
+                DiagnosticsLog.record("Aether", msg)
+                activeSnackbar?.dismiss()
+                activeSnackbar = Snackbar.make(binding.mainContentRoot, msg, Snackbar.LENGTH_SHORT).apply {
+                    setBackgroundTint(ContextCompat.getColor(this@MainActivity, R.color.surface_elevated))
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                    show()
+                }
+            }
+        }
+
         val debouncedFields = listOf(
             sb.etManualPeer,
+            sb.etHandshakeViaCustom,
             sb.etExitLocation,
             sb.etCustomDns,
             sb.etRouteDirect,
@@ -861,6 +899,9 @@ class MainActivity : AppCompatActivity() {
             perfProfile = PerfProfile.entries[sb.spinnerPerfProfile.selectedItemPosition],
             hevMode = HevMode.entries[sb.spinnerHevMode.selectedItemPosition],
             protocol = AetherProtocol.entries[sb.spinnerProtocol.selectedItemPosition],
+            nat64Mode = Nat64Mode.entries[sb.spinnerNat64Mode.selectedItemPosition.coerceIn(0, Nat64Mode.entries.lastIndex)],
+            handshakeViaMode = HandshakeViaMode.entries[sb.spinnerHandshakeVia.selectedItemPosition.coerceIn(0, HandshakeViaMode.entries.lastIndex)],
+            handshakeViaCustom = sb.etHandshakeViaCustom.text.toString().trim(),
             autoFallbackToH2 = sb.switchAutoH2Fallback.isChecked,
             quickReconnect = sb.switchQuickReconnect.isChecked,
             manualPeer = sb.etManualPeer.text.toString().trim(),
@@ -879,6 +920,7 @@ class MainActivity : AppCompatActivity() {
             upstreamProxy = currentStructuredProxyFromUi(sb).buildUrl(),
             scanMode = ScanMode.entries[sb.spinnerScanMode.selectedItemPosition],
             noizeProfile = NoizeProfile.entries[sb.spinnerNoize.selectedItemPosition],
+            h3OpenerMode = H3OpenerMode.entries[sb.spinnerH3Opener.selectedItemPosition.coerceIn(0, H3OpenerMode.entries.lastIndex)],
             tlsFragmentation = sb.switchTlsFragment.isChecked,
             sbTlsFragment = sb.switchSbTlsFragment.isChecked,
             masqueSni = sb.etMasqueSni.text.toString().trim(),
@@ -965,6 +1007,9 @@ class MainActivity : AppCompatActivity() {
             sb.spinnerPerfProfile.setSelection(cfg.perfProfile.ordinal, false)
             sb.spinnerHevMode.setSelection(cfg.hevMode.ordinal, false)
             sb.spinnerProtocol.setSelection(cfg.protocol.ordinal, false)
+            sb.spinnerNat64Mode.setSelection(cfg.nat64Mode.ordinal, false)
+            sb.spinnerHandshakeVia.setSelection(cfg.handshakeViaMode.ordinal, false)
+            sb.etHandshakeViaCustom.setText(cfg.handshakeViaCustom)
             sb.switchAutoH2Fallback.isChecked = cfg.autoFallbackToH2
             sb.switchQuickReconnect.isChecked = cfg.quickReconnect
             sb.etManualPeer.setText(cfg.manualPeer)
@@ -998,6 +1043,7 @@ class MainActivity : AppCompatActivity() {
 
             sb.spinnerScanMode.setSelection(cfg.scanMode.ordinal, false)
             sb.spinnerNoize.setSelection(cfg.noizeProfile.ordinal, false)
+            sb.spinnerH3Opener.setSelection(cfg.h3OpenerMode.ordinal, false)
             sb.switchTlsFragment.isChecked = cfg.tlsFragmentation
             sb.etMasqueSni.setText(cfg.masqueSni)
             sb.switchEch.isChecked = cfg.echEnabled
@@ -1008,8 +1054,52 @@ class MainActivity : AppCompatActivity() {
             sb.spinnerTheme.setSelection(cfg.themeMode.ordinal, false)
             val intervalIdx = statsIntervalsMs.indexOf(cfg.statsRefreshIntervalMs).takeIf { it >= 0 } ?: 0
             sb.spinnerStatsInterval.setSelection(intervalIdx, false)
+            updateAetherV25OptionStates(sb)
         } finally {
             isBindingUi = false
+        }
+    }
+
+    private fun updateAetherV25OptionStates(sb: LayoutTabSettingsBinding) {
+        val proto = AetherProtocol.entries[sb.spinnerProtocol.selectedItemPosition.coerceIn(0, AetherProtocol.entries.lastIndex)]
+        val ipFamily = IpFamily.entries[sb.spinnerIpFamily.selectedItemPosition.coerceIn(0, IpFamily.entries.lastIndex)]
+        val handshakeMode = HandshakeViaMode.entries[sb.spinnerHandshakeVia.selectedItemPosition.coerceIn(0, HandshakeViaMode.entries.lastIndex)]
+        val openerMode = H3OpenerMode.entries[sb.spinnerH3Opener.selectedItemPosition.coerceIn(0, H3OpenerMode.entries.lastIndex)]
+
+        val isGool = proto == AetherProtocol.GOOL
+        sb.spinnerNat64Mode.isEnabled = isGool
+        sb.spinnerNat64Mode.alpha = if (isGool) 1f else 0.5f
+        sb.tvNat64Hint.text = if (isGool) {
+            "Active for GOOL: selects public NAT64 country inside WARP."
+        } else {
+            "Disabled: applies to GOOL (WireGuard over MASQUE) only."
+        }
+
+        val h3Supported = VpnConfig.isHandshakeViaSupported(proto, ipFamily)
+        sb.spinnerHandshakeVia.isEnabled = h3Supported
+        sb.spinnerHandshakeVia.alpha = if (h3Supported) 1f else 0.5f
+        sb.etHandshakeViaCustom.visibility = if (h3Supported && handshakeMode == HandshakeViaMode.CUSTOM) View.VISIBLE else View.GONE
+        sb.tvHandshakeViaHint.text = when {
+            ipFamily == IpFamily.IPV6 -> "Disabled on IPv6-only (--handshake-via requires IPv4/dual-stack H3)."
+            proto == AetherProtocol.MASQUE_H2 -> "Disabled on H2: QUIC Connection Migration requires HTTP/3."
+            !h3Supported -> "Disabled: applies to HTTP/3 transports (MASQUE H3, GOOL, MIM)."
+            handshakeMode == HandshakeViaMode.DE -> "H3 only: starts Psiphon DE helper, then migrates to direct."
+            handshakeMode == HandshakeViaMode.CUSTOM -> "H3 only: performs handshake via custom proxy, then migrates."
+            else -> "H3 only: QUIC Connection Migration requires HTTP/3."
+        }
+
+        val openerApplies = proto == AetherProtocol.MASQUE_H3 || proto == AetherProtocol.GOOL || proto == AetherProtocol.MIM
+        sb.spinnerH3Opener.isEnabled = openerApplies
+        sb.spinnerH3Opener.alpha = if (openerApplies) 1f else 0.5f
+        sb.tvH3OpenerStatus.text = if (!openerApplies) {
+            "Inactive on ${proto.label}: applies to HTTP/3 handshakes."
+        } else {
+            when (openerMode) {
+                H3OpenerMode.AUTO -> "Active: stun+quic-v2 (default ON; fd protected before send)."
+                H3OpenerMode.STUN -> "Active: stun only (fd protected before send)."
+                H3OpenerMode.QUIC_V2 -> "Active: quic-v2 only (fd protected before send)."
+                H3OpenerMode.OFF -> "Off: no opener packets sent before H3 handshake."
+            }
         }
     }
 

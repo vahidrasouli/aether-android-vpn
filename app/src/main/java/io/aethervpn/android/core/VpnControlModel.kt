@@ -57,7 +57,7 @@ object VpnControlCatalog {
         VpnControlOption(AetherProtocol.MASQUE_H2, "MASQUE (HTTP/2 TCP)"),
         VpnControlOption(AetherProtocol.WIREGUARD, "WireGuard (WARP)"),
         VpnControlOption(AetherProtocol.GOOL, "GOOL (WireGuard over MASQUE)"),
-        VpnControlOption(AetherProtocol.GOOL_CLASSIC, "GOOL Classic (Nested MASQUE)"),
+        VpnControlOption(AetherProtocol.GOOL_CLASSIC, "GOOL Classic (Nested WireGuard)"),
         VpnControlOption(AetherProtocol.MIM, "MIM (Nested MASQUE)")
     )
 

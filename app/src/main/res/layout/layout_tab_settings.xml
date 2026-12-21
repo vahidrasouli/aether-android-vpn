@@ -324,6 +324,73 @@
                     android:text="Quick Reconnect (reuse gateway)"
                     android:textColor="@color/text_primary" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnClearCachedEndpoint"
+                    style="@style/Widget.Aether.Button.Outlined"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:text="Clear cached endpoint"
+                    android:textSize="12.5sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="GOOL NAT64 Country (--nat64)"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <Spinner
+                    android:id="@+id/spinnerNat64Mode"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="2dp" />
+
+                <TextView
+                    android:id="@+id/tvNat64Hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="Applies to GOOL (WireGuard over MASQUE) only."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="H3 Handshake-Via (--handshake-via)"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <Spinner
+                    android:id="@+id/spinnerHandshakeVia"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="2dp" />
+
+                <EditText
+                    android:id="@+id/etHandshakeViaCustom"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="4dp"
+                    android:hint="Custom proxy URL (socks5://127.0.0.1:1080 or http://...)"
+                    android:inputType="textUri|textNoSuggestions"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="13.5sp"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/tvHandshakeViaHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="H3 only: QUIC Connection Migration requires HTTP/3 (disabled on H2 / IPv6-only)."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
                 <EditText
                     android:id="@+id/etManualPeer"
                     android:layout_width="match_parent"
@@ -1235,11 +1302,34 @@
                     android:layout_width="match_parent"
                     android:layout_height="48dp"
                     android:layout_marginTop="6dp"
-                    android:hint="Optional MASQUE SNI override"
+                    android:hint="MASQUE SNI(s), comma-separated (or auto)"
                     android:inputType="textNoSuggestions"
                     android:textColor="@color/text_primary"
                     android:textColorHint="@color/text_secondary"
                     android:textSize="14sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="H3 Opener (STUN + QUIC v2)"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <Spinner
+                    android:id="@+id/spinnerH3Opener"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="2dp" />
+
+                <TextView
+                    android:id="@+id/tvH3OpenerStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="Active: stun+quic-v2 (default ON; socket fd protected before send)."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchEch"
