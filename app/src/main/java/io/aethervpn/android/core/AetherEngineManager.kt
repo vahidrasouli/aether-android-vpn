@@ -273,7 +273,10 @@ class AetherEngineManager(private val privateDataDir: File) {
         }
     }
 
-    internal fun resolveEnvironmentVariables(config: VpnConfig): Map<String, String?> {
+    internal fun resolveEnvironmentVariables(
+        config: VpnConfig,
+        psiphonBinaryPath: String? = null
+    ): Map<String, String?> {
         val env = linkedMapOf<String, String?>()
         env["AETHER_ROUTE_SNIFF"] = "1"
         env["AETHER_MAX_CLIENTS"] = config.aetherMaxClients.toString()
@@ -284,6 +287,7 @@ class AetherEngineManager(private val privateDataDir: File) {
         } else {
             null
         }
+        env["AETHER_PSIPHON_BIN"] = psiphonBinaryPath?.takeIf { it.isNotBlank() }
 
         if (config.psiphonMode != PsiphonMode.OFF) {
             env["GOMEMLIMIT"] = if (config.goMemLimit.equals("Auto", ignoreCase = true) || config.goMemLimit.isBlank()) {
@@ -343,7 +347,7 @@ class AetherEngineManager(private val privateDataDir: File) {
         val cliArgs = buildCoreArguments(config, overrideProtocol, psiphonBinaryPath)
 
         // Mobile runtime tuning for Rust & Go engines from Engine & Performance Lab
-        val envVars = resolveEnvironmentVariables(config)
+        val envVars = resolveEnvironmentVariables(config, psiphonBinaryPath)
         runCatching {
             envVars.forEach { (key, value) ->
                 if (value != null) {
@@ -426,6 +430,7 @@ class AetherEngineManager(private val privateDataDir: File) {
             android.system.Os.unsetenv("GOMEMLIMIT")
             android.system.Os.unsetenv("GOGC")
             android.system.Os.unsetenv("GOMAXPROCS")
+            android.system.Os.unsetenv("AETHER_PSIPHON_BIN")
         }
     }
 

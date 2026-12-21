@@ -537,7 +537,9 @@ class AetherVpnService : VpnService() {
                 )
             }
 
-            val psiphonBin = if (plan.chainMode.requiresPsiphon) {
+            val needsPsiphonBin = plan.chainMode.requiresPsiphon ||
+                (plan.startAetherEngine && plan.aetherEffectiveConfig?.requiresPsiphonBinary(protocol) == true)
+            val psiphonBin = if (needsPsiphonBin) {
                 val bin = AetherEngineManager.findPsiphonBinary(this@AetherVpnService)
                 if (bin == null) {
                     val msg = "Psiphon binary (libpsiphon-tunnel-core.so) not found in nativeLibraryDir. External ARM64 binary required for Psiphon chaining."
@@ -793,8 +795,8 @@ class AetherVpnService : VpnService() {
             isCoreRunning = false
             isTunRunning = false
 
-            // Psiphon external binary requirement check
-            val psiphonBin = if (config.psiphonMode != PsiphonMode.OFF) {
+            // Psiphon external binary requirement check (chaining modes or --handshake-via DE)
+            val psiphonBin = if (config.requiresPsiphonBinary(overrideProtocol = protocol)) {
                 val bin = AetherEngineManager.findPsiphonBinary(this@AetherVpnService)
                 if (bin == null) {
                     val msg = "Psiphon binary (libpsiphon-tunnel-core.so) not found in nativeLibraryDir. External ARM64 binary required for Psiphon chaining."
@@ -967,7 +969,9 @@ class AetherVpnService : VpnService() {
                     "QUIC outbound detected — bumping Aether UDP buffer profile for stability"
                 )
             }
-                val psiphonBin = if (plan.chainMode.requiresPsiphon) {
+                val needsPsiphonBin = plan.chainMode.requiresPsiphon ||
+                    (plan.startAetherEngine && plan.aetherEffectiveConfig?.requiresPsiphonBinary() == true)
+                val psiphonBin = if (needsPsiphonBin) {
                     val bin = AetherEngineManager.findPsiphonBinary(this@AetherVpnService)
                     if (bin == null) {
                         val msg = "Psiphon binary (libpsiphon-tunnel-core.so) not found in nativeLibraryDir."
@@ -1042,7 +1046,7 @@ class AetherVpnService : VpnService() {
                 updateNotification("${plan.chainMode.label} Ready", "127.0.0.1:${plan.tunTargetPort}")
                 return@withLock
             }
-            val psiphonBin = if (config.psiphonMode != PsiphonMode.OFF) {
+            val psiphonBin = if (config.requiresPsiphonBinary()) {
                 val bin = AetherEngineManager.findPsiphonBinary(this@AetherVpnService)
                 if (bin == null) {
                     val msg = "Psiphon binary (libpsiphon-tunnel-core.so) not found in nativeLibraryDir. External ARM64 binary required for Psiphon chaining."

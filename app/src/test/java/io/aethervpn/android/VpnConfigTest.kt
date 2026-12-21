@@ -12,6 +12,7 @@ import io.aethervpn.android.core.TunnelPhase
 import io.aethervpn.android.core.VpnConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -296,45 +297,50 @@ class VpnConfigTest {
     fun v250HandshakeViaScopedToH3AndNonIpv6Only() {
         val mgr = AetherEngineManager(File(System.getProperty("java.io.tmpdir") ?: "."))
 
-        val h3De = mgr.buildCoreArguments(
-            VpnConfig(
-                protocol = AetherProtocol.MASQUE_H3,
-                ipFamily = IpFamily.IPV4,
-                handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.DE
-            ),
-            psiphonBinaryPath = "/data/app/libpsiphon-tunnel-core.so"
+        val h3DeCfg = VpnConfig(
+            protocol = AetherProtocol.MASQUE_H3,
+            ipFamily = IpFamily.IPV4,
+            handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.DE
         )
+        assertTrue(h3DeCfg.requiresPsiphonBinary())
+        assertFalse(h3DeCfg.requiresPsiphonBinary(overrideProtocol = AetherProtocol.MASQUE_H2))
+
+        val psiphonPath = "/data/app/libpsiphon-tunnel-core.so"
+        val h3De = mgr.buildCoreArguments(h3DeCfg, psiphonBinaryPath = psiphonPath)
         assertTrue(h3De.contains("--handshake-via"))
         assertEquals("DE", h3De[h3De.indexOf("--handshake-via") + 1])
         assertTrue(h3De.contains("--psiphon-bin"))
+        assertEquals(psiphonPath, h3De[h3De.indexOf("--psiphon-bin") + 1])
+        assertEquals(psiphonPath, mgr.resolveEnvironmentVariables(h3DeCfg, psiphonPath)["AETHER_PSIPHON_BIN"])
+        assertNull(mgr.resolveEnvironmentVariables(h3DeCfg, null)["AETHER_PSIPHON_BIN"])
 
-        val h3Custom = mgr.buildCoreArguments(
-            VpnConfig(
-                protocol = AetherProtocol.MASQUE_H3,
-                ipFamily = IpFamily.BOTH,
-                handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.CUSTOM,
-                handshakeViaCustom = " socks5://127.0.0.1:1080 "
-            )
+        val h3CustomCfg = VpnConfig(
+            protocol = AetherProtocol.MASQUE_H3,
+            ipFamily = IpFamily.BOTH,
+            handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.CUSTOM,
+            handshakeViaCustom = " socks5://127.0.0.1:1080 "
         )
+        assertFalse(h3CustomCfg.requiresPsiphonBinary())
+        val h3Custom = mgr.buildCoreArguments(h3CustomCfg)
         assertTrue(h3Custom.contains("--handshake-via"))
         assertEquals("socks5://127.0.0.1:1080", h3Custom[h3Custom.indexOf("--handshake-via") + 1])
 
-        val h2De = mgr.buildCoreArguments(
-            VpnConfig(
-                protocol = AetherProtocol.MASQUE_H2,
-                ipFamily = IpFamily.IPV4,
-                handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.DE
-            )
+        val h2DeCfg = VpnConfig(
+            protocol = AetherProtocol.MASQUE_H2,
+            ipFamily = IpFamily.IPV4,
+            handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.DE
         )
+        assertFalse(h2DeCfg.requiresPsiphonBinary())
+        val h2De = mgr.buildCoreArguments(h2DeCfg)
         assertFalse(h2De.contains("--handshake-via"))
 
-        val h3Ipv6 = mgr.buildCoreArguments(
-            VpnConfig(
-                protocol = AetherProtocol.MASQUE_H3,
-                ipFamily = IpFamily.IPV6,
-                handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.DE
-            )
+        val h3Ipv6Cfg = VpnConfig(
+            protocol = AetherProtocol.MASQUE_H3,
+            ipFamily = IpFamily.IPV6,
+            handshakeViaMode = io.aethervpn.android.core.HandshakeViaMode.DE
         )
+        assertFalse(h3Ipv6Cfg.requiresPsiphonBinary())
+        val h3Ipv6 = mgr.buildCoreArguments(h3Ipv6Cfg)
         assertFalse(h3Ipv6.contains("--handshake-via"))
     }
 

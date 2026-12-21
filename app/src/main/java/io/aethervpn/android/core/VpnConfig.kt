@@ -565,6 +565,13 @@ data class VpnConfig(
         HandshakeViaMode.CUSTOM -> handshakeViaCustom.trim()
     }
 
+    fun requiresPsiphonBinary(overrideProtocol: AetherProtocol? = null): Boolean {
+        if (psiphonMode != PsiphonMode.OFF) return true
+        val effectiveProto = overrideProtocol ?: protocol
+        return handshakeViaMode == HandshakeViaMode.DE &&
+            isHandshakeViaSupported(effectiveProto, ipFamily)
+    }
+
     fun applyPreset(level: ProfileLevel): VpnConfig = when (level) {
         ProfileLevel.BATTERY_EFFICIENT -> copy(
             profileLevel = level,
