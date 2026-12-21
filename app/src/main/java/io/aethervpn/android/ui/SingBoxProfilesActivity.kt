@@ -104,6 +104,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     private var pendingQrTargetInput: TextInputEditText? = null
     private var pendingExportJsonPayload: String? = null
     private var hasRestoredInitialScroll = false
+    private var fastScroller: FastScrollDecoration? = null
 
     private val colorAccentPrimary by lazy { ContextCompat.getColor(this, R.color.accent_primary) }
     private val colorAccentSecondary by lazy { ContextCompat.getColor(this, R.color.accent_secondary) }
@@ -276,6 +277,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         binding.rvSingBoxProfiles.setItemViewCacheSize(12)
         (binding.rvSingBoxProfiles.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
         binding.rvSingBoxProfiles.adapter = adapter
+        fastScroller = FastScrollDecoration(binding.rvSingBoxProfiles).also { it.attach() }
 
         binding.tabLayoutSubscriptions.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab?) {
@@ -302,6 +304,12 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
         bindSwitches()
         refreshAll(restoreScrollToActive = true)
+    }
+
+    override fun onDestroy() {
+        fastScroller?.detach()
+        fastScroller = null
+        super.onDestroy()
     }
 
     private fun bindSwitches() {
@@ -1133,6 +1141,28 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
 
         var selectedMode = initial.mode
+        var selectedMethod = initial.parsedDecoySpec().method.takeIf { it in DialDesyncConfig.DECOY_METHODS } ?: "swap"
+        var updatingSpecFromChip = false
+
+        val tvMethodLabel = android.widget.TextView(this).apply {
+            text = "Decoy method"
+            setTextColor(colorTextSecondary)
+            textSize = 11f
+            setPadding(0, gap, 0, 0)
+        }
+        val methodGroup = ChipGroup(this).apply {
+            isSingleSelection = true
+            isSelectionRequired = true
+            chipSpacingHorizontal = (6 * density).toInt()
+            setPadding(0, (4 * density).toInt(), 0, 0)
+        }
+        val methodChips = mutableMapOf<String, Chip>()
+        val tvMethodHelper = android.widget.TextView(this).apply {
+            text = DialDesyncConfig.DECOY_METHOD_HELPER
+            setTextColor(colorTextSecondary)
+            textSize = 10.5f
+            setPadding(0, (2 * density).toInt(), 0, 0)
+        }
 
         val tilParam = TextInputLayout(this).apply {
             setPadding(0, gap, 0, 0)
@@ -1183,11 +1213,30 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             }
         }
 
+        fun syncMethodChipsFromText() {
+            if (selectedMode != DialDesyncMode.DECOY_SNI) return
+            val parsedMethod = DialDesyncConfig.parseDecoySpec(
+                etParam.text?.toString().orEmpty()
+            ).method
+            val target = parsedMethod.takeIf { it in methodChips } ?: "swap"
+            selectedMethod = target
+            val chip = methodChips[target]
+            if (chip != null && !chip.isChecked) {
+                chip.isChecked = true
+            }
+        }
+
         fun refreshPreview() {
             tvPreview.text = buildCurrentConfig().effectiveHelperText()
         }
 
         fun refreshParamUi(mode: DialDesyncMode) {
+            val isDecoy = mode == DialDesyncMode.DECOY_SNI
+            val methodVis = if (isDecoy) View.VISIBLE else View.GONE
+            tvMethodLabel.visibility = methodVis
+            methodGroup.visibility = methodVis
+            tvMethodHelper.visibility = methodVis
+
             when (mode) {
                 DialDesyncMode.INHERIT, DialDesyncMode.OFF -> {
                     tilParam.visibility = View.GONE
@@ -1196,9 +1245,14 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 DialDesyncMode.DECOY_SNI -> {
                     tilParam.visibility = View.VISIBLE
                     tilTtl.visibility = View.VISIBLE
-                    tilParam.hint = "Decoy spec or domain (e.g. dns.auto.chatgpt.com)"
-                    tilParam.helperText = "Format: [strict.][dns.][swap|hello|get|post|embed.][auto|1..255.]<domain>"
+                    tilParam.hint = if (selectedMethod == "hex") {
+                        "Hex payload (e.g. hex.1603010004aabbccdd)"
+                    } else {
+                        "Decoy spec or domain (e.g. dns.auto.chatgpt.com)"
+                    }
+                    tilParam.helperText = "auto.<domain>: keep server IP, send decoy SNI · dns.auto.<domain>: dial resolved IP of <domain> (for CDN/Cloudflare), send decoy SNI"
                     if (etParam.text.isNullOrBlank()) etParam.setText(DialDesyncConfig.DEFAULT_DECOY_SPEC)
+                    syncMethodChipsFromText()
                 }
                 DialDesyncMode.TCP_OOB -> {
                     tilParam.visibility = View.VISIBLE
@@ -1218,10 +1272,38 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             refreshPreview()
         }
 
+        for (method in DialDesyncConfig.DECOY_METHODS) {
+            val chip = Chip(this).apply {
+                id = View.generateViewId()
+                text = method
+                isCheckable = true
+                isChecked = method == selectedMethod
+                setOnClickListener {
+                    selectedMethod = method
+                    updatingSpecFromChip = true
+                    val updated = DialDesyncConfig.replaceDecoyMethod(
+                        etParam.text?.toString().orEmpty(),
+                        method
+                    )
+                    etParam.setText(updated)
+                    etParam.setSelection(updated.length)
+                    updatingSpecFromChip = false
+                    refreshParamUi(selectedMode)
+                }
+            }
+            methodChips[method] = chip
+            methodGroup.addView(chip)
+        }
+
         val previewWatcher = object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) = refreshPreview()
+            override fun afterTextChanged(s: Editable?) {
+                if (!updatingSpecFromChip) {
+                    syncMethodChipsFromText()
+                }
+                refreshPreview()
+            }
         }
         etParam.addTextChangedListener(previewWatcher)
         etTtl.addTextChangedListener(previewWatcher)
@@ -1240,6 +1322,9 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
 
         container.addView(modeGroup)
+        container.addView(tvMethodLabel)
+        container.addView(methodGroup)
+        container.addView(tvMethodHelper)
         container.addView(tilParam)
         container.addView(tilTtl)
         container.addView(tvPreview)

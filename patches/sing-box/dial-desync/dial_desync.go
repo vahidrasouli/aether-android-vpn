@@ -4,6 +4,7 @@ package dialer
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/binary"
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -36,6 +38,8 @@ const (
 	dialDesyncSettleMin      = 5 * time.Millisecond
 	dialDesyncSettleMax      = 500 * time.Millisecond
 	dialDesyncRequestBytes   = 1200
+	dialDesyncDnsTimeout     = 2 * time.Second
+	dialDesyncDnsCacheTTL    = 30 * time.Second
 	tlsRecordHeaderSize      = 5
 	tlsHandshakeHeaderSize   = 4
 	tlsRecordHandshake       = 0x16
@@ -81,34 +85,35 @@ type dialDesyncStep struct {
 }
 
 type dialDesyncConfig struct {
-	mode             dialDesyncMode
-	sni              string
-	ttl              int
-	method           string
-	drop             string
-	raw              []byte
-	fresh            [][2]int
-	legacyDnsIgnored bool
-	steps            []dialDesyncStep
-	strict           bool
+	mode        dialDesyncMode
+	sni         string
+	ttl         int
+	method      string
+	drop        string
+	raw         []byte
+	fresh       [][2]int
+	dnsRedirect bool
+	steps       []dialDesyncStep
+	strict      bool
 }
 
 type parsedUpstreamDecoy struct {
-	sni              string
-	ttl              int
-	drop             string
-	method           string
-	raw              []byte
-	fresh            [][2]int
-	strict           bool
-	legacyDnsIgnored bool
+	sni         string
+	ttl         int
+	drop        string
+	method      string
+	raw         []byte
+	fresh       [][2]int
+	strict      bool
+	dnsRedirect bool
 }
 
 // parseUpstreamDecoySpec parses the dot-separated decoy token syntax:
 //
 //	[strict.][dns.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1..255.]<domain-or-hex>
 //
-// Legacy "dns." is accepted and stripped without redirecting outbound destination IPs.
+// When "dns." is explicitly present, outbound TCP dials resolve the decoy domain and
+// redirect the destination IP to the resolved address while preserving port and TLS SNI.
 func parseUpstreamDecoySpec(spec string, fallbackTtl int) (parsedUpstreamDecoy, error) {
 	trimmed := strings.TrimSpace(spec)
 	out := parsedUpstreamDecoy{
@@ -131,7 +136,7 @@ func parseUpstreamDecoySpec(spec string, fallbackTtl int) (parsedUpstreamDecoy, 
 		lowerWord = strings.ToLower(word)
 	}
 	if lowerWord == "dns" && rest != "" {
-		out.legacyDnsIgnored = true
+		out.dnsRedirect = true
 		word, rest, _ = strings.Cut(rest, ".")
 		lowerWord = strings.ToLower(word)
 	}
@@ -230,11 +235,21 @@ var (
 	dialDesyncNoMemfd     atomic.Bool
 	dialDesyncNoOutqnsd   atomic.Bool
 	dialDesyncMemfdNew    = unix.MemfdCreate
+	dialDesyncLookupIP    = func(ctx context.Context, domain string) ([]netip.Addr, error) {
+		return net.DefaultResolver.LookupNetIP(ctx, "ip", domain)
+	}
+	dialDesyncDnsCacheMu  sync.Mutex
+	dialDesyncDnsCache    = make(map[string]desyncDnsCacheEntry)
 	dialDesyncLogMu       sync.Mutex
 	dialDesyncLogState    = make(map[string]*desyncLogBucket)
 	dialDesyncHelloCache  sync.Map // map[string]*helloTemplate
 	dialDesyncLogInterval = 3 * time.Second
 )
+
+type desyncDnsCacheEntry struct {
+	addrs     []netip.Addr
+	expiresAt time.Time
+}
 
 type desyncLogBucket struct {
 	count      int
@@ -285,8 +300,8 @@ func loadDialDesyncConfig() *dialDesyncConfig {
 			return
 		}
 		dialDesyncGlobal = cfg
-		fmt.Fprintf(os.Stderr, "[DialDesync] loaded mode=%s method=%s sni=%s ttl=%d drop=%s strict=%t legacy_dns_ignored=%t\n",
-			cfg.mode, cfg.method, cfg.sni, cfg.ttl, cfg.drop, cfg.strict, cfg.legacyDnsIgnored)
+		fmt.Fprintf(os.Stderr, "[DialDesync] loaded mode=%s method=%s sni=%s ttl=%d drop=%s strict=%t dns_redirect=%t\n",
+			cfg.mode, cfg.method, cfg.sni, cfg.ttl, cfg.drop, cfg.strict, cfg.dnsRedirect)
 	})
 	return dialDesyncGlobal
 }
@@ -323,15 +338,15 @@ func parseDialDesyncSpec(raw string) (*dialDesyncConfig, error) {
 			return nil, err
 		}
 		return &dialDesyncConfig{
-			mode:             dialDesyncDecoySni,
-			sni:              parsed.sni,
-			ttl:              parsed.ttl,
-			method:           parsed.method,
-			drop:             parsed.drop,
-			raw:              parsed.raw,
-			fresh:            parsed.fresh,
-			legacyDnsIgnored: parsed.legacyDnsIgnored,
-			strict:           parsed.strict,
+			mode:        dialDesyncDecoySni,
+			sni:         parsed.sni,
+			ttl:         parsed.ttl,
+			method:      parsed.method,
+			drop:        parsed.drop,
+			raw:         parsed.raw,
+			fresh:       parsed.fresh,
+			dnsRedirect: parsed.dnsRedirect,
+			strict:      parsed.strict,
 		}, nil
 	}
 	kv := make(map[string]string)
@@ -352,6 +367,7 @@ func parseDialDesyncSpec(raw string) (*dialDesyncConfig, error) {
 		return nil, nil
 	}
 	strict := kv["strict"] == "1" || strings.EqualFold(kv["strict"], "true")
+	dnsFlag := kv["dns"] == "1" || strings.EqualFold(kv["dns"], "true")
 
 	switch modeStr {
 	case "decoy_sni", "decoy":
@@ -393,15 +409,15 @@ func parseDialDesyncSpec(raw string) (*dialDesyncConfig, error) {
 			return nil, fmt.Errorf("embed only supports auto or ttl drop mode, got %q", drop)
 		}
 		return &dialDesyncConfig{
-			mode:             dialDesyncDecoySni,
-			sni:              parsed.sni,
-			ttl:              finalTtl,
-			method:           method,
-			drop:             drop,
-			raw:              parsed.raw,
-			fresh:            parsed.fresh,
-			legacyDnsIgnored: parsed.legacyDnsIgnored,
-			strict:           strict || parsed.strict,
+			mode:        dialDesyncDecoySni,
+			sni:         parsed.sni,
+			ttl:         finalTtl,
+			method:      method,
+			drop:        drop,
+			raw:         parsed.raw,
+			fresh:       parsed.fresh,
+			dnsRedirect: parsed.dnsRedirect || dnsFlag,
+			strict:      strict || parsed.strict,
 		}, nil
 
 	case "oob", "tcp_oob":
@@ -503,6 +519,92 @@ func isTcpRemoteAddr(addr net.Addr) (isTCP bool, ipv6 bool) {
 		ip := net.ParseIP(host)
 		return true, ip != nil && ip.To4() == nil
 	}
+}
+
+// resolveDialDesyncTarget redirects the TCP dial destination IP to the resolved IP of the
+// decoy domain ONLY when the configured spec explicitly starts with "dns." (dnsRedirect=true).
+// Original port and TLS SNI/WS Host remain untouched. On DNS failure or timeout it falls back
+// cleanly to the original destination.
+func resolveDialDesyncTarget(ctx context.Context, origAddr string, preferIPv6 bool) (netip.Addr, bool) {
+	cfg := loadDialDesyncConfig()
+	if cfg == nil || cfg.mode != dialDesyncDecoySni || !cfg.dnsRedirect || cfg.sni == "" || cfg.sni == "hex" {
+		return netip.Addr{}, false
+	}
+	addrs, err := lookupDialDesyncIPsCached(ctx, cfg.sni)
+	if err != nil || len(addrs) == 0 {
+		logDesyncThrottled("dns-redirect-fail", "dns-redirect fallback target=%s sni=%s err=%v", origAddr, cfg.sni, err)
+		return netip.Addr{}, false
+	}
+	chosen, ok := pickDialDesyncAddr(addrs, preferIPv6)
+	if !ok {
+		return netip.Addr{}, false
+	}
+	_, port, splitErr := net.SplitHostPort(origAddr)
+	if splitErr != nil || port == "" {
+		port = "0"
+	}
+	logDesyncThrottled("dns-redirect", "dns-redirect target=%s resolved=%s sni=%s",
+		origAddr, net.JoinHostPort(chosen.String(), port), cfg.sni)
+	return chosen, true
+}
+
+func lookupDialDesyncIPsCached(ctx context.Context, domain string) ([]netip.Addr, error) {
+	now := time.Now()
+	dialDesyncDnsCacheMu.Lock()
+	if entry, ok := dialDesyncDnsCache[domain]; ok && now.Before(entry.expiresAt) {
+		cached := entry.addrs
+		dialDesyncDnsCacheMu.Unlock()
+		return cached, nil
+	}
+	dialDesyncDnsCacheMu.Unlock()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, dialDesyncDnsTimeout)
+	defer cancel()
+
+	addrs, err := dialDesyncLookupIP(lookupCtx, domain)
+	if err != nil || len(addrs) == 0 {
+		return nil, err
+	}
+	normalized := make([]netip.Addr, 0, len(addrs))
+	for _, a := range addrs {
+		if a.IsValid() {
+			normalized = append(normalized, a.Unmap())
+		}
+	}
+	if len(normalized) == 0 {
+		return nil, errors.New("no valid IP addresses returned")
+	}
+
+	dialDesyncDnsCacheMu.Lock()
+	dialDesyncDnsCache[domain] = desyncDnsCacheEntry{
+		addrs:     normalized,
+		expiresAt: time.Now().Add(dialDesyncDnsCacheTTL),
+	}
+	dialDesyncDnsCacheMu.Unlock()
+	return normalized, nil
+}
+
+func pickDialDesyncAddr(addrs []netip.Addr, preferIPv6 bool) (netip.Addr, bool) {
+	var fallback netip.Addr
+	for _, a := range addrs {
+		if !a.IsValid() {
+			continue
+		}
+		a = a.Unmap()
+		if !fallback.IsValid() {
+			fallback = a
+		}
+		if preferIPv6 && a.Is6() {
+			return a, true
+		}
+		if !preferIPv6 && a.Is4() {
+			return a, true
+		}
+	}
+	return fallback, fallback.IsValid()
 }
 
 // wrapDialDesync wraps newly dialed TCP connections when DISCOVERED_DIAL_DESYNC is active.

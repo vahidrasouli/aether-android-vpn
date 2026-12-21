@@ -4,8 +4,12 @@ package dialer
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"errors"
 	"net"
+	"net/netip"
+	"sync"
 	"syscall"
 	"testing"
 )
@@ -65,11 +69,23 @@ func TestParseDialDesyncSpec(t *testing.T) {
 		t.Fatalf("unexpected auto decoy_sni config: %+v err=%v", cfg, err)
 	}
 	cfg, err = parseDialDesyncSpec("mode=decoy_sni;sni=dns.auto.chatgpt.com;ttl=10")
-	if err != nil || cfg == nil || cfg.sni != "chatgpt.com" || cfg.ttl != 10 || !cfg.legacyDnsIgnored || cfg.drop != "auto" {
+	if err != nil || cfg == nil || cfg.sni != "chatgpt.com" || cfg.ttl != 10 || !cfg.dnsRedirect || cfg.drop != "auto" {
 		t.Fatalf("unexpected dns.auto.chatgpt.com config: %+v err=%v", cfg, err)
 	}
+	cfg, err = parseDialDesyncSpec("mode=decoy_sni;sni=dns.chatgpt.com;ttl=10")
+	if err != nil || cfg == nil || cfg.sni != "chatgpt.com" || cfg.ttl != 10 || !cfg.dnsRedirect || cfg.drop != "auto" {
+		t.Fatalf("unexpected dns.chatgpt.com config: %+v err=%v", cfg, err)
+	}
+	cfg, err = parseDialDesyncSpec("mode=decoy_sni;sni=chatgpt.com;ttl=10;dns=1")
+	if err != nil || cfg == nil || cfg.sni != "chatgpt.com" || cfg.ttl != 10 || !cfg.dnsRedirect {
+		t.Fatalf("unexpected dns=1 config: %+v err=%v", cfg, err)
+	}
+	cfg, err = parseDialDesyncSpec("auto.chatgpt.com")
+	if err != nil || cfg == nil || cfg.mode != dialDesyncDecoySni || cfg.sni != "chatgpt.com" || cfg.ttl != dialDesyncDefaultTtl || cfg.dnsRedirect {
+		t.Fatalf("unexpected auto.chatgpt.com config: %+v err=%v", cfg, err)
+	}
 	cfg, err = parseDialDesyncSpec("dns.auto.chatgpt.com")
-	if err != nil || cfg == nil || cfg.mode != dialDesyncDecoySni || cfg.sni != "chatgpt.com" || cfg.ttl != dialDesyncDefaultTtl || !cfg.legacyDnsIgnored {
+	if err != nil || cfg == nil || cfg.mode != dialDesyncDecoySni || cfg.sni != "chatgpt.com" || cfg.ttl != dialDesyncDefaultTtl || !cfg.dnsRedirect {
 		t.Fatalf("unexpected direct dns.auto.chatgpt.com config: %+v err=%v", cfg, err)
 	}
 	cfg, err = parseDialDesyncSpec("strict.swap.17.example.com")
@@ -207,5 +223,66 @@ func TestUnwrapSyscallConn(t *testing.T) {
 	wrapped := fakeWrappedConn{Conn: fakeSyscallConn{Conn: c1}}
 	if sc := unwrapSyscallConn(wrapped); sc == nil {
 		t.Fatalf("expected unwrapped syscall.Conn through Upstream()")
+	}
+}
+
+func TestResolveDialDesyncTarget(t *testing.T) {
+	origGlobal := dialDesyncGlobal
+	origOnce := dialDesyncOnce
+	origLookup := dialDesyncLookupIP
+	defer func() {
+		dialDesyncGlobal = origGlobal
+		dialDesyncOnce = origOnce
+		dialDesyncLookupIP = origLookup
+		dialDesyncDnsCacheMu.Lock()
+		dialDesyncDnsCache = make(map[string]desyncDnsCacheEntry)
+		dialDesyncDnsCacheMu.Unlock()
+	}()
+
+	resetCache := func() {
+		dialDesyncDnsCacheMu.Lock()
+		dialDesyncDnsCache = make(map[string]desyncDnsCacheEntry)
+		dialDesyncDnsCacheMu.Unlock()
+	}
+
+	// auto.chatgpt.com (dnsRedirect=false) must NOT redirect destination IP.
+	dialDesyncOnce = sync.Once{}
+	dialDesyncOnce.Do(func() {})
+	dialDesyncGlobal = &dialDesyncConfig{mode: dialDesyncDecoySni, sni: "chatgpt.com", ttl: 10, drop: "auto", dnsRedirect: false}
+	lookupCalled := false
+	dialDesyncLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
+		lookupCalled = true
+		return []netip.Addr{netip.MustParseAddr("172.64.155.209")}, nil
+	}
+	if _, ok := resolveDialDesyncTarget(context.Background(), "1.2.3.4:443", false); ok || lookupCalled {
+		t.Fatalf("expected no redirect and no DNS lookup when dnsRedirect=false")
+	}
+
+	// dns.auto.chatgpt.com (dnsRedirect=true) redirects to resolved matching-family IP.
+	resetCache()
+	dialDesyncGlobal = &dialDesyncConfig{mode: dialDesyncDecoySni, sni: "chatgpt.com", ttl: 10, drop: "auto", dnsRedirect: true}
+	dialDesyncLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
+		if domain != "chatgpt.com" {
+			t.Fatalf("unexpected lookup domain %q", domain)
+		}
+		return []netip.Addr{
+			netip.MustParseAddr("2606:4700::6812:202f"),
+			netip.MustParseAddr("172.64.155.209"),
+		}, nil
+	}
+	if ip, ok := resolveDialDesyncTarget(context.Background(), "1.2.3.4:443", false); !ok || ip.String() != "172.64.155.209" {
+		t.Fatalf("expected IPv4 redirect 172.64.155.209, got ok=%v ip=%v", ok, ip)
+	}
+	if ip, ok := resolveDialDesyncTarget(context.Background(), "[2001:db8::1]:443", true); !ok || ip.String() != "2606:4700::6812:202f" {
+		t.Fatalf("expected IPv6 redirect 2606:4700::6812:202f, got ok=%v ip=%v", ok, ip)
+	}
+
+	// DNS failure cleanly falls back to original destination.
+	resetCache()
+	dialDesyncLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
+		return nil, errors.New("dns timeout")
+	}
+	if _, ok := resolveDialDesyncTarget(context.Background(), "1.2.3.4:443", false); ok {
+		t.Fatalf("expected fallback (ok=false) when DNS lookup fails")
 	}
 }

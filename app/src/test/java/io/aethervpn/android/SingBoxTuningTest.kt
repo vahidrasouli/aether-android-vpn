@@ -784,16 +784,32 @@ class SingBoxTuningTest {
         assertEquals("chatgpt.com", parsedDnsAuto.sni)
         assertEquals("10", parsedDnsAuto.ttl)
         assertEquals("auto", parsedDnsAuto.drop)
-        assertTrue(parsedDnsAuto.legacyDnsIgnored)
-        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=10", dnsAuto.toEnvSpec())
+        assertTrue(parsedDnsAuto.dnsRedirect)
+        assertEquals("mode=decoy_sni;sni=dns.chatgpt.com;ttl=10", dnsAuto.toEnvSpec())
+        assertTrue(dnsAuto.summaryLabel().contains("DNS redirect"))
+        assertTrue(dnsAuto.summaryLabel().contains("swap"))
 
         val jsonDnsAuto = dnsAuto.toJsonObject()!!
         assertEquals("chatgpt.com", jsonDnsAuto.getString("sni"))
         assertEquals("dns.auto.chatgpt.com", jsonDnsAuto.getString("spec"))
-        assertTrue(jsonDnsAuto.getBoolean("legacy_dns_ignored"))
-        assertTrue(dnsAuto.effectiveHelperText().contains("legacy dns. ignored"))
+        assertTrue(jsonDnsAuto.getBoolean("dns_redirect"))
+        assertTrue(dnsAuto.effectiveHelperText().contains("Dials resolved IP"))
         assertEquals("DS·SNI", dnsAuto.badgeLabel(inherited = false))
         assertEquals("DS·SNI · Card", dnsAuto.badgeLabel(inherited = true))
+
+        val autoOnly = DialDesyncConfig(
+            mode = DialDesyncMode.DECOY_SNI,
+            param = "auto.chatgpt.com",
+            decoyTtl = "10"
+        )
+        val parsedAutoOnly = autoOnly.parsedDecoySpec()
+        assertEquals("chatgpt.com", parsedAutoOnly.sni)
+        assertEquals("10", parsedAutoOnly.ttl)
+        assertEquals("auto", parsedAutoOnly.drop)
+        assertFalse(parsedAutoOnly.dnsRedirect)
+        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=10", autoOnly.toEnvSpec())
+        assertFalse(autoOnly.summaryLabel().contains("DNS redirect"))
+        assertTrue(autoOnly.effectiveHelperText().contains("Keeps server IP"))
 
         val strictSwap = DialDesyncConfig(
             mode = DialDesyncMode.DECOY_SNI,
@@ -848,6 +864,23 @@ class SingBoxTuningTest {
         assertTrue(md5Note.effectiveHelperText().contains("md5 needs root"))
         assertFalse(SingBoxEngineManager.resolveEphemeralTestGoEnvironment(null).containsKey(DialDesyncConfig.ENV_VAR))
         assertFalse(SingBoxEngineManager.resolveEphemeralTestGoEnvironment(DialDesyncConfig.DEFAULT_OFF).containsKey(DialDesyncConfig.ENV_VAR))
+
+        assertEquals(
+            "strict.dns.hello.17.example.com",
+            DialDesyncConfig.replaceDecoyMethod("strict.dns.swap.17.example.com", "hello")
+        )
+        assertEquals(
+            "dns.auto.chatgpt.com",
+            DialDesyncConfig.replaceDecoyMethod("dns.hello.auto.chatgpt.com", "swap")
+        )
+        assertEquals(
+            "get.12.chatgpt.com",
+            DialDesyncConfig.replaceDecoyMethod("12.chatgpt.com", "get")
+        )
+        assertEquals(
+            "hex.1603010004aabbccdd",
+            DialDesyncConfig.replaceDecoyMethod("dns.auto.chatgpt.com", "hex")
+        )
     }
 
     @Test

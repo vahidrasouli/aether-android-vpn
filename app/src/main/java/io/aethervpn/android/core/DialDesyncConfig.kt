@@ -21,8 +21,10 @@ enum class DialDesyncMode(val wireValue: String, val label: String) {
  * Parsed representation of an upstream dot-separated decoy specification:
  * `[strict.][dns.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1..255.]<domain>`
  *
- * Legacy `dns.` is accepted for compatibility and stripped (outbound destination IP is not
- * redirected in the unprivileged Android dialer).
+ * When `dns.` is explicitly present (e.g. `dns.auto.chatgpt.com`), the patched `sing-box`
+ * dialer resolves `<domain>` and redirects the TCP destination IP to the resolved IP
+ * (preserving the original port and TLS SNI/WS Host) for CDN/Cloudflare-backed configs.
+ * Without `dns.` (e.g. `auto.chatgpt.com`), the server's original IP is kept unchanged.
  */
 data class ParsedDecoySpec(
     val rawSpec: String,
@@ -31,7 +33,7 @@ data class ParsedDecoySpec(
     val method: String = "swap",
     val drop: String = "auto",
     val strict: Boolean = false,
-    val legacyDnsIgnored: Boolean = false
+    val dnsRedirect: Boolean = false
 )
 
 /**
@@ -69,6 +71,9 @@ data class DialDesyncConfig(
             val parsed = parsedDecoySpec()
             buildString {
                 append("mode=decoy_sni;sni=")
+                if (parsed.dnsRedirect) {
+                    append("dns.")
+                }
                 append(parsed.sni)
                 append(";ttl=")
                 append(parsed.ttl)
@@ -115,8 +120,8 @@ data class DialDesyncConfig(
                 if (parsed.strict) {
                     put("strict", true)
                 }
-                if (parsed.legacyDnsIgnored) {
-                    put("legacy_dns_ignored", true)
+                if (parsed.dnsRedirect) {
+                    put("dns_redirect", true)
                 }
             }
         }
@@ -160,12 +165,15 @@ data class DialDesyncConfig(
         DialDesyncMode.DECOY_SNI -> {
             val parsed = parsedDecoySpec()
             val notes = mutableListOf<String>()
-            if (parsed.legacyDnsIgnored) notes += "legacy dns. ignored"
             if (parsed.drop == "md5") notes += "md5 needs root"
             if (parsed.drop == "ipopt") notes += "ipopt IPv4 only"
             if (parsed.strict) notes += "strict"
             val suffix = if (notes.isEmpty()) "" else " (${notes.joinToString(", ")})"
-            "Sends decoy SNI \"${parsed.sni}\" with TTL ${parsed.ttl}$suffix."
+            if (parsed.dnsRedirect) {
+                "Dials resolved IP of \"${parsed.sni}\" and sends decoy SNI (${parsed.method}) with TTL ${parsed.ttl}$suffix."
+            } else {
+                "Keeps server IP and sends decoy SNI \"${parsed.sni}\" (${parsed.method}) with TTL ${parsed.ttl}$suffix."
+            }
         }
         DialDesyncMode.TCP_OOB ->
             "Appends urgent byte(s) [${normalizedParam().removePrefix("oob.")}] using TCP MSG_OOB."
@@ -178,7 +186,8 @@ data class DialDesyncConfig(
         DialDesyncMode.OFF -> "Off"
         DialDesyncMode.DECOY_SNI -> {
             val parsed = parsedDecoySpec()
-            "Decoy SNI (${parsed.sni}, TTL ${parsed.ttl})"
+            val dnsNote = if (parsed.dnsRedirect) ", DNS redirect" else ""
+            "Decoy SNI (${parsed.sni}, ${parsed.method}, TTL ${parsed.ttl}$dnsNote)"
         }
         DialDesyncMode.TCP_OOB -> "TCP OOB (${normalizedParam().removePrefix("oob.")})"
         DialDesyncMode.TTL_DESYNC -> "TTL Desync (${normalizedParam().removePrefix("ttl.")})"
@@ -191,6 +200,10 @@ data class DialDesyncConfig(
         const val DEFAULT_DECOY_SPEC = "dns.auto.chatgpt.com"
         const val DEFAULT_OOB_SPEC = "0"
         const val DEFAULT_TTL_VALUE = "10"
+        const val DECOY_METHOD_HELPER =
+            "swap is default when omitted in dns.auto.<sni> (full ClientHello); hello sends a separate spoofed ClientHello."
+
+        val DECOY_METHODS = listOf("swap", "hello", "get", "post", "hex")
 
         val DEFAULT_OFF = DialDesyncConfig(mode = DialDesyncMode.OFF)
         val INHERIT = DialDesyncConfig(mode = DialDesyncMode.INHERIT)
@@ -200,8 +213,48 @@ data class DialDesyncConfig(
         )
 
         /**
+         * Updates or inserts the decoy method token while preserving `[strict.]`, `[dns.]`,
+         * drop/TTL modifiers, and the target domain.
+         */
+        fun replaceDecoyMethod(
+            raw: String,
+            newMethod: String,
+            fallbackSni: String = DEFAULT_DECOY_SNI
+        ): String {
+            val normalizedMethod = when (val m = newMethod.trim().lowercase()) {
+                "clienthello" -> "hello"
+                "fullhello" -> "swap"
+                else -> m
+            }.ifBlank { "swap" }
+
+            val parsed = parseDecoySpec(raw.ifBlank { fallbackSni })
+            if (normalizedMethod == "hex") {
+                val payload = parsed.sni.takeIf { raw.trim().lowercase().startsWith("hex.") }
+                    ?: "1603010004aabbccdd"
+                return "hex.$payload"
+            }
+
+            return buildString {
+                if (parsed.strict) append("strict.")
+                if (parsed.dnsRedirect) append("dns.")
+                if (normalizedMethod != "swap") {
+                    append(normalizedMethod)
+                    append('.')
+                }
+                when (parsed.drop) {
+                    "ttl" -> append(parsed.ttl).append('.')
+                    "ipopt" -> append("ipopt.")
+                    "md5" -> append("md5.")
+                    else -> if (raw.contains("auto.", ignoreCase = true)) append("auto.")
+                }
+                val domain = if (parsed.sni == "hex") fallbackSni else parsed.sni
+                append(domain)
+            }
+        }
+
+        /**
          * Parses upstream dot-syntax tokens into normalized runtime values.
-         * Example: `dns.auto.chatgpt.com` -> `sni="chatgpt.com"`, `ttl="10"`, `drop="auto"`, `legacyDnsIgnored=true`.
+         * Example: `dns.auto.chatgpt.com` -> `sni="chatgpt.com"`, `ttl="10"`, `drop="auto"`, `dnsRedirect=true`.
          */
         fun parseDecoySpec(raw: String, fallbackTtl: String = DEFAULT_TTL_VALUE): ParsedDecoySpec {
             val trimmed = raw.trim()
@@ -219,7 +272,7 @@ data class DialDesyncConfig(
             }
 
             var strict = false
-            var legacyDns = false
+            var dnsRedirect = false
             var method = "swap"
             var drop = "auto"
             var ttl = safeFallbackTtl
@@ -237,7 +290,7 @@ data class DialDesyncConfig(
                 nextToken().let { word = it.first; rest = it.second }
             }
             if (word.equals("dns", ignoreCase = true) && rest.isNotEmpty()) {
-                legacyDns = true
+                dnsRedirect = true
                 remaining = rest
                 nextToken().let { word = it.first; rest = it.second }
             }
@@ -284,7 +337,7 @@ data class DialDesyncConfig(
                 method = method,
                 drop = drop,
                 strict = strict,
-                legacyDnsIgnored = legacyDns
+                dnsRedirect = dnsRedirect
             )
         }
 
