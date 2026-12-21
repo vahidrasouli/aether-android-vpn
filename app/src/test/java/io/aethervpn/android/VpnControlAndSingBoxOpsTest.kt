@@ -83,7 +83,7 @@ class VpnControlAndSingBoxOpsTest {
                 "MASQUE (HTTP/2 TCP)",
                 "WireGuard (WARP)",
                 "GOOL (WireGuard over MASQUE)",
-                "GOOL Classic (Nested MASQUE)",
+                "GOOL Classic (Nested WireGuard)",
                 "MIM (Nested MASQUE)"
             ),
             VpnControlCatalog.warpOptions.map { it.label }
