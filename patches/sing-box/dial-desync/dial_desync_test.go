@@ -125,6 +125,22 @@ func TestParseDialDesyncSpec(t *testing.T) {
 	if _, err := parseDialDesyncSpec("mode=decoy_sni;sni=192.168.1.1"); err == nil {
 		t.Fatalf("expected error for raw IP decoy domain")
 	}
+	cfg, err = parseDialDesyncSpec("clienthello.auto.chatgpt.com")
+	if err != nil || cfg == nil || cfg.method != "hello" || cfg.sni != "chatgpt.com" || cfg.drop != "auto" {
+		t.Fatalf("unexpected clienthello alias config: %+v err=%v", cfg, err)
+	}
+	cfg, err = parseDialDesyncSpec("fullhello.12.chatgpt.com")
+	if err != nil || cfg == nil || cfg.method != "swap" || cfg.ttl != 12 || cfg.sni != "chatgpt.com" {
+		t.Fatalf("unexpected fullhello alias config: %+v err=%v", cfg, err)
+	}
+	cfg, err = parseDialDesyncSpec("mode=decoy_sni;sni=chatgpt.com;method=clienthello")
+	if err != nil || cfg == nil || cfg.method != "hello" {
+		t.Fatalf("unexpected kv clienthello alias config: %+v err=%v", cfg, err)
+	}
+	cfg, err = parseDialDesyncSpec("mode=decoy_sni;sni=chatgpt.com;method=fullhello")
+	if err != nil || cfg == nil || cfg.method != "swap" {
+		t.Fatalf("unexpected kv fullhello alias config: %+v err=%v", cfg, err)
+	}
 }
 
 func TestBuildDecoySwapPlanLengthPreserving(t *testing.T) {
@@ -284,5 +300,154 @@ func TestResolveDialDesyncTarget(t *testing.T) {
 	}
 	if _, ok := resolveDialDesyncTarget(context.Background(), "1.2.3.4:443", false); ok {
 		t.Fatalf("expected fallback (ok=false) when DNS lookup fails")
+	}
+}
+
+func buildTestServerHello(sid []byte) []byte {
+	body := make([]byte, 0, 40+len(sid))
+	body = append(body, 0x03, 0x03) // legacy version
+	body = append(body, make([]byte, 32)...)
+	body = append(body, byte(len(sid)))
+	body = append(body, sid...)
+	body = append(body, 0x13, 0x01, 0x00) // cipher suite + compression
+
+	hs := make([]byte, 4+len(body))
+	hs[0] = tlsHandshakeServerHello
+	hs[1] = byte(len(body) >> 16)
+	hs[2] = byte(len(body) >> 8)
+	hs[3] = byte(len(body))
+	copy(hs[4:], body)
+
+	rec := make([]byte, 5+len(hs))
+	rec[0] = tlsRecordHandshake
+	rec[1], rec[2] = 0x03, 0x03
+	binary.BigEndian.PutUint16(rec[3:5], uint16(len(hs)))
+	copy(rec[5:], hs)
+	return rec
+}
+
+func TestDesyncDropCacheAdaptiveLoop(t *testing.T) {
+	dc := newDesyncDropCache(2)
+
+	// Unprivileged-safe auto defaults to ttl + configured TTL.
+	if drop, ttl := dc.pick("1.2.3.4", "auto", 10, false); drop != "ttl" || ttl != 10 {
+		t.Fatalf("expected auto default ttl=10, got drop=%s ttl=%d", drop, ttl)
+	}
+	// Explicit drop/ttl overrides bypass cache.
+	if drop, ttl := dc.pick("1.2.3.4", "ipopt", 15, false); drop != "ipopt" || ttl != 15 {
+		t.Fatalf("expected explicit ipopt/15, got drop=%s ttl=%d", drop, ttl)
+	}
+
+	// reached lowers TTL margin by 1 down to floor 1.
+	if next, adj := dc.reached("1.2.3.4", "ttl", 10); next != 9 || !adj {
+		t.Fatalf("expected ttl margin 10->9 adjusted=true, got next=%d adj=%t", next, adj)
+	}
+	if drop, ttl := dc.pick("1.2.3.4", "auto", 10, false); drop != "ttl" || ttl != 9 {
+		t.Fatalf("expected cached ttl=9, got drop=%s ttl=%d", drop, ttl)
+	}
+	if next, _ := dc.reached("1.2.3.4", "ttl", 1); next != 1 {
+		t.Fatalf("expected ttl floor 1, got %d", next)
+	}
+
+	// worked clears consecutive ttl failures.
+	if nextDrop, fellBack, forgiven := dc.failed("1.2.3.4", "ttl", true); nextDrop != "ttl" || fellBack || forgiven {
+		t.Fatalf("expected first failure to stay on ttl, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+	dc.worked("1.2.3.4", "ttl", 9)
+	if nextDrop, fellBack, forgiven := dc.failed("1.2.3.4", "ttl", true); nextDrop != "ttl" || fellBack || forgiven {
+		t.Fatalf("expected failure counter reset after worked, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+
+	// Second consecutive ttl failure falls back to ipopt (IPv4 auto).
+	if nextDrop, fellBack, forgiven := dc.failed("1.2.3.4", "ttl", true); nextDrop != "ipopt" || !fellBack || forgiven {
+		t.Fatalf("expected fallback to ipopt, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+	if drop, _ := dc.pick("1.2.3.4", "auto", 10, false); drop != "ipopt" {
+		t.Fatalf("expected picked drop=ipopt after fallback, got %s", drop)
+	}
+	// IPv6 never picks ipopt even if cached.
+	if drop, _ := dc.pick("1.2.3.4", "auto", 10, true); drop != "ttl" {
+		t.Fatalf("expected IPv6 auto to stay on ttl, got %s", drop)
+	}
+
+	// Repeated ipopt failures when ttl also failed trigger forgive reset.
+	if nextDrop, fellBack, forgiven := dc.failed("1.2.3.4", "ipopt", true); nextDrop != "ipopt" || fellBack || forgiven {
+		t.Fatalf("expected first ipopt failure to stay on ipopt, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+	if nextDrop, fellBack, forgiven := dc.failed("1.2.3.4", "ipopt", true); nextDrop != "ttl" || fellBack || !forgiven {
+		t.Fatalf("expected forgive reset after both drops failed, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+	if drop, ttl := dc.pick("1.2.3.4", "auto", 10, false); drop != "ttl" || ttl != 10 {
+		t.Fatalf("expected reset to default ttl=10 after forgive, got drop=%s ttl=%d", drop, ttl)
+	}
+
+	// Explicit forgive clears state.
+	dc.reached("2.2.2.2", "ttl", 8)
+	dc.forgive("2.2.2.2")
+	if drop, ttl := dc.pick("2.2.2.2", "auto", 10, false); drop != "ttl" || ttl != 10 {
+		t.Fatalf("expected default after explicit forgive, got drop=%s ttl=%d", drop, ttl)
+	}
+
+	// Bounded cache eviction (max = 2).
+	dc.reached("10.0.0.1", "ttl", 10)
+	dc.reached("10.0.0.2", "ttl", 10)
+	dc.reached("10.0.0.3", "ttl", 10)
+	dc.mu.Lock()
+	nEntries := len(dc.entries)
+	dc.mu.Unlock()
+	if nEntries > 2 {
+		t.Fatalf("expected dropCache size <= 2, got %d", nEntries)
+	}
+}
+
+func TestTlsSessionIdAndInspectServerHello(t *testing.T) {
+	origCache := dialDesyncDropCache
+	dialDesyncDropCache = newDesyncDropCache(8)
+	defer func() { dialDesyncDropCache = origCache }()
+
+	decoySid := bytes.Repeat([]byte{0xAB}, 16)
+	realSid := bytes.Repeat([]byte{0x42}, 16)
+	shDecoy := buildTestServerHello(decoySid)
+	if got, ok := tlsSessionID(shDecoy, tlsHandshakeServerHello); !ok || !bytes.Equal(got, decoySid) {
+		t.Fatalf("expected extracted decoy sid, got ok=%t len=%d", ok, len(got))
+	}
+
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	// Echoing decoy session ID marks reached and lowers cached TTL.
+	conn := &decoySniConn{Conn: c1, host: "198.51.100.1", sni: "chatgpt.com", ttl: 10, drop: "ttl"}
+	att := &decoyAttempt{host: "198.51.100.1", sni: "chatgpt.com", drop: "ttl", ttl: 10, decoySid: decoySid, realSid: realSid}
+	conn.inspectServerHello(shDecoy, att)
+	if !conn.reached.Load() {
+		t.Fatalf("expected decoy reach detection when ServerHello echoes decoy session ID")
+	}
+	if _, ttl := dialDesyncDropCache.pick("198.51.100.1", "auto", 10, false); ttl != 9 {
+		t.Fatalf("expected TTL adjusted to 9 after decoy reached, got %d", ttl)
+	}
+
+	// Echoing real session ID must NOT mark decoy as reached.
+	conn2 := &decoySniConn{Conn: c1, host: "198.51.100.2", sni: "chatgpt.com", ttl: 10, drop: "ttl"}
+	att2 := &decoyAttempt{host: "198.51.100.2", sni: "chatgpt.com", drop: "ttl", ttl: 10, decoySid: decoySid, realSid: realSid}
+	conn2.inspectServerHello(buildTestServerHello(realSid), att2)
+	if conn2.reached.Load() {
+		t.Fatalf("did not expect decoy reach detection when ServerHello echoes real session ID")
+	}
+}
+
+func TestIsLikelySameNetwork(t *testing.T) {
+	resolved := []netip.Addr{
+		netip.MustParseAddr("172.64.155.209"),
+		netip.MustParseAddr("2606:4700:3030::6815:1001"),
+	}
+	if !isLikelySameNetwork(netip.MustParseAddr("172.64.155.10"), resolved) {
+		t.Fatalf("expected same IPv4 /24 to match")
+	}
+	if !isLikelySameNetwork(netip.MustParseAddr("2606:4700:3030::dead:beef"), resolved) {
+		t.Fatalf("expected same IPv6 /48 to match")
+	}
+	if isLikelySameNetwork(netip.MustParseAddr("198.51.100.42"), resolved) {
+		t.Fatalf("expected unrelated IPv4 not to match")
 	}
 }
