@@ -8,7 +8,7 @@
   - **HEV SOCKS5 Tunnel** (`heiher/hev-socks5-tunnel` `2.20.0`, `libhev-socks5-tunnel.so`): TUN-to-SOCKS5 (`127.0.0.1:1819`), `TProxyService` JNI.
   - **Psiphon Tunnel Core** (`scripts/build-psiphon.sh`, Go `1.26.3`): `libpsiphon-tunnel-core.so` executed via `execve()`, patched with `FRONTED-MEEK-CDN-OSSH`, S3/inproxy support.
   - **Sing-box Core** (`scripts/build-singbox.sh`, `v1.12.25`): ARM64 binary/core supporting VLESS/VMess/Trojan/SS/Hysteria2/TUIC/WG/SSH, DNS hijack, mux, and multi-hop chaining.
-  - **Soar DNS Tunnel** (`scripts/build-soar.sh`, `soar-wrapper/`, Go `1.26.3`): `libsoar.so` ARM64 DNS tunnel wrapper for extreme TCP/UDP blocking scenarios.
+  - **Soar DNS Tunnel** (`scripts/build-soar.sh`, `soar-rs-wrapper/`, Rust `getlantern/soar-rs` @ `062dab3`, Apache-2.0): `libsoar.so` ARM64 DNS tunnel wrapper (16KB ELF aligned, 2-worker Tokio RT; replaces Go `soar-wrapper/` pending CI verification).
 - **CI/CD**: `.github/workflows/android-build.yml` (Gradle `8.9`, JDK 17, NDK `26.3.11579264`, `cargo-ndk 3.5.4`, rolling `debug-latest` pre-releases + tag-gated `v*` releases).
 
 ## 2. Completed Milestones & Architectural Decisions
@@ -34,15 +34,18 @@
   - `EdgeToEdgeHelper`: unified `statusBars`/`displayCutout`/`navigationBars`/`ime` `WindowInsets` applied across `SingBoxProfilesActivity`, `SingBoxTuningActivity`, `EngineLabActivity`, `UpdateActivity`, `AppSplitTunnelActivity`, and `QrScannerActivity`.
 
 ## 3. Current State & Known Issues/Blockers
-- **Repo State**: `main` branch updated with Home `VPN CONTROL` Dark Glassmorphism single-open accordion (`VpnControlModel`, strictly English/LTR), Sing-box `Test Config` NPE/freeze fix (`ConcurrentHashMap<String, Int>`, `withTimeoutOrNull`, throttled UI updates), multi-select batch deletion (`SingBoxProfileRepository.deleteProfiles`), ultra-compact `~50dp` Sing-box rows, and `RecyclerView` smoothness tuning (`rvLogs`, `rvSoarProfiles`, `rvSoarPacks`); 23 JUnit test files in `app/src/test/java/io/aethervpn/android/`.
+  - **Stage A — Soar DNS Tunnel (Go -> Rust, Prepared)**: Added `soar-rs-wrapper/` pinned to `getlantern/soar-rs` commit `062dab34df415db6a4abe8ace4ec4a80bb1b1128` (late-hello-rtt PR #7), updated `scripts/build-soar.sh` to build `arm64-v8a` with `cargo-ndk` + `-Wl,-z,max-page-size=16384`, updated `.github/workflows/android-build.yml` (`cache-soar` key, Rust/`cargo-ndk` gating, `readelf -l` 16KB check on `libsoar.so`), and updated `SoarEngineManager.kt` doc comment. Wire-compatible with existing `--config`/`--listen` CLI and `Resolvers:` telemetry. Legacy `soar-wrapper/` retained until CI passes.
+- **Repo State**: `main` branch synced with latest green CI run `47216372359` (`success`, 7m28s); 23 JUnit test files in `app/src/test/java/io/aethervpn/android/`. Local uncommitted changes: user's `.agents/rules/android-ci.md` + Stage A `soar-rs` files (`soar-rs-wrapper/`, `scripts/build-soar.sh`, `.github/workflows/android-build.yml`, `SoarEngineManager.kt`).
 - **Recent Changes**: Replaced `Servers & Tunnels` with `VPN CONTROL` accordion (`activity_main.xml`, `MainActivity.kt`, `VpnControlModel.kt`), fixed `runProfileTest` crash & added multi-select delete (`SingBoxProfilesActivity.kt`, `SingBoxProfileRepository.kt`, `item_singbox_profile.xml`, `activity_singbox_profiles.xml`), added `VpnControlAndSingBoxOpsTest.kt`, and fixed `SoarRuntimeState(phase = SoarPhase.STOPPED)` constructor usage in `VpnControlAndSingBoxOpsTest.kt`.
 - **Known Limitations / Unverified Areas**:
   - `gradle/wrapper/gradle-wrapper.jar` is not committed in `gradle/wrapper/` (CI uses `gradle/actions/setup-gradle@v4` with Gradle `8.9`; local builds require pre-installed Gradle `8.9` or bootstrapping the wrapper).
   - `docs/README.md` and `docs/VERIFICATION_AND_LIMITATIONS.md` reflect pre-Sing-box/Psiphon architecture and need updating if used as user-facing docs.
-  - Physical ARM64 device verification (throughput, battery drain via `scripts/benchmark-device.sh`, Always-On Lockdown, and real-world multi-hop/Sing-box stability) is ongoing/manual outside CI.
+  - `[LIMITATION/ASSUMPTION]` Physical ARM64 device verification (throughput, battery drain via `scripts/benchmark-device.sh`, Always-On Lockdown, and real-world multi-hop/Sing-box stability) is ongoing/manual outside CI.
   - `arti-client` (Tor) remains excluded (`default-features = false`) for APK/RAM efficiency; Zero Trust OTP UI is not wired.
+  - Stage A (`soar-rs` `libsoar.so`) has NOT yet been compiled/verified in CI (no local Rust/NDK build per project rules).
 
 ## 4. Next Planned Steps
-- Verify CI build and all 17 unit test suites (including `SingBoxTuningTest` `.srs` rule-set and TLS Fragmentation/uTLS/ECH cases) pass on `main` (`android-build.yml`).
-- Run physical ARM64 device smoke & benchmark tests (`scripts/benchmark-device.sh`) covering Sing-box Only mode (MTU 1500, TCP remote DNS), multi-hop chains, and `bsdiff` delta updates.
-- Sync `README.md` / `docs/` with the current Sing-box 1.12, Psiphon, and `UpdateManager` architecture when preparing the next release tag.
+- Commit/push Stage A (`soar-rs-wrapper/`) and verify CI pass (`android-build.yml`), all 23 unit test files, `readelf -l` 16KB alignment on `libsoar.so`, and APK size/RAM delta; then remove legacy `soar-wrapper/`.
+- **Stage B — Aether Core Upgrade**: Upgrade `native/aether` from `v2.4.0` to `v2.5.0` (`88393a60b4976f334446ce59f125fa7426fa4ec7`), preserving `VpnService.protect(fd)`, 2-worker Tokio RT, 16KB ELF alignment, and deterministic CI caching.
+- `[LIMITATION/ASSUMPTION]` Run physical ARM64 device smoke & benchmark tests (`scripts/benchmark-device.sh`) covering Sing-box Only mode (MTU 1500, TCP remote DNS), `soar-rs`, multi-hop chains, and `bsdiff` delta updates.
+- Sync `README.md` / `docs/` with the current Sing-box 1.12, Psiphon, `soar-rs`, and `UpdateManager` architecture when preparing the next release tag.

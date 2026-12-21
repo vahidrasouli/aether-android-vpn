@@ -1,0 +1,26 @@
+[package]
+name = "soar-rs-wrapper"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Low-memory ARM64 SOCKS5 wrapper around getlantern/soar-rs for DISCOVERED Android VPN"
+
+[[bin]]
+name = "soar"
+path = "src/main.rs"
+
+[dependencies]
+# Pinned to getlantern/soar-rs main commit 062dab3 (2026-12-01, includes late-hello-rtt PR #7)
+soar = { git = "https://github.com/getlantern/soar-rs.git", rev = "062dab34df415db6a4abe8ace4ec4a80bb1b1128" }
+base64 = "0.22"
+ed25519-dalek = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "signal", "macros"] }
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

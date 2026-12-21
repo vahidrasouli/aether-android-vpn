@@ -3,33 +3,46 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 JNILIBS_ARM64="${ROOT_DIR}/app/src/main/jniLibs/arm64-v8a"
-WRAPPER_DIR="${ROOT_DIR}/soar-wrapper"
+WRAPPER_DIR="${ROOT_DIR}/soar-rs-wrapper"
 OUTPUT_SO="${JNILIBS_ARM64}/libsoar.so"
+BUILD_JOBS="${BUILD_JOBS:-2}"
+ANDROID_API="${ANDROID_API:-26}"
 
-echo "[*] Building soar-wrapper (github.com/getlantern/soar) for ARM64 (android/arm64)..."
+echo "[*] Building soar-rs-wrapper (github.com/getlantern/soar-rs) for ARM64 (arm64-v8a, -j ${BUILD_JOBS})..."
 
-if ! command -v go >/dev/null 2>&1; then
-  echo "[!] FATAL: 'go' toolchain not found on PATH." >&2
+if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+  echo "[!] ANDROID_NDK_HOME is not set. Point it to your Android NDK." >&2
   exit 1
 fi
+
+command -v cargo-ndk >/dev/null 2>&1 || {
+  echo "[!] cargo-ndk not found. Install with: cargo install cargo-ndk" >&2
+  exit 1
+}
 
 mkdir -p "${JNILIBS_ARM64}"
 
 pushd "${WRAPPER_DIR}" >/dev/null
 
-export GOOS=android
-export GOARCH=arm64
-export CGO_ENABLED=0
-export GOTOOLCHAIN=local
+rustup target add aarch64-linux-android >/dev/null 2>&1 || true
 
-go mod tidy
-go build -v -trimpath -ldflags="-s -w -buildid=" -o "${OUTPUT_SO}" .
+RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,defs ${RUSTFLAGS:-}" cargo ndk \
+  -t arm64-v8a \
+  -p "${ANDROID_API}" \
+  build --release --bin soar -j "${BUILD_JOBS}"
 
+BUILT_BIN="${WRAPPER_DIR}/target/aarch64-linux-android/release/soar"
+if [ ! -s "${BUILT_BIN}" ]; then
+  echo "[!] FATAL: expected compiled binary not found at ${BUILT_BIN}" >&2
+  exit 1
+fi
+
+cp -f "${BUILT_BIN}" "${OUTPUT_SO}"
 chmod 755 "${OUTPUT_SO}"
 
 popd >/dev/null
 
-echo "[+] Successfully compiled ARM64 libsoar.so:"
+echo "[+] Successfully compiled ARM64 Rust libsoar.so:"
 ls -lh "${OUTPUT_SO}"
 file "${OUTPUT_SO}" || true
 

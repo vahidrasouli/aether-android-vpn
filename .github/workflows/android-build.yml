@@ -68,8 +68,15 @@ jobs:
           path: app/src/main/jniLibs/arm64-v8a/libaether_jni.so
           key: aether-jni-${{ hashFiles('native/aether/**', 'native/aether-jni/**', 'scripts/build-natives.sh') }}-ndk-${{ env.ANDROID_NDK_VERSION }}-arm64-v1
 
+      - name: Cache compiled ARM64 libsoar.so
+        id: cache-soar
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs/arm64-v8a/libsoar.so
+          key: soar-rs-062dab3-${{ hashFiles('scripts/build-soar.sh', 'soar-rs-wrapper/**') }}-ndk-${{ env.ANDROID_NDK_VERSION }}-arm64-v1
+
       - name: Set up Rust (aarch64-linux-android)
-        if: steps.cache-aether-jni.outputs.cache-hit != 'true'
+        if: steps.cache-aether-jni.outputs.cache-hit != 'true' || steps.cache-soar.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
@@ -96,7 +103,7 @@ jobs:
           key: hev-socks5-tunnel-${{ env.HEV_VERSION }}-${{ env.ANDROID_NDK_VERSION }}
 
       - name: Cache cargo-ndk binary
-        if: steps.cache-aether-jni.outputs.cache-hit != 'true'
+        if: steps.cache-aether-jni.outputs.cache-hit != 'true' || steps.cache-soar.outputs.cache-hit != 'true'
         id: cache-cargo-ndk
         uses: actions/cache@v4
         with:
@@ -104,7 +111,7 @@ jobs:
           key: cargo-ndk-3.5.4
 
       - name: Install cargo-ndk
-        if: steps.cache-aether-jni.outputs.cache-hit != 'true' && steps.cache-cargo-ndk.outputs.cache-hit != 'true'
+        if: (steps.cache-aether-jni.outputs.cache-hit != 'true' || steps.cache-soar.outputs.cache-hit != 'true') && steps.cache-cargo-ndk.outputs.cache-hit != 'true'
         run: cargo install cargo-ndk --version 3.5.4 --locked
 
       - name: Set up Go (for Psiphon compilation)
@@ -162,15 +169,11 @@ jobs:
           fi
           echo "sing-box core built successfully."
 
-      - name: Cache compiled ARM64 libsoar.so
-        id: cache-soar
-        uses: actions/cache@v4
-        with:
-          path: app/src/main/jniLibs/arm64-v8a/libsoar.so
-          key: soar-${{ hashFiles('scripts/build-soar.sh', 'soar-wrapper/main.go', 'soar-wrapper/go.mod') }}-go-1.26.3-arm64-v1
-
-      - name: Build ARM64 soar DNS tunnel wrapper (Go layer)
+      - name: Build ARM64 soar-rs DNS tunnel wrapper (Rust layer)
         if: steps.cache-soar.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: "${{ env.ANDROID_HOME }}/ndk/${{ env.ANDROID_NDK_VERSION }}"
+          BUILD_JOBS: "${{ env.BUILD_JOBS }}"
         run: |
           LOG=$(mktemp)
           if ! bash scripts/build-soar.sh >"$LOG" 2>&1; then
@@ -221,7 +224,7 @@ jobs:
 
       - name: Verify 16KB ELF alignment and DT_NEEDED dependency resolution
         run: |
-          echo "=== 1. Checking 16KB PT_LOAD segment alignment for libaether_jni.so and libsing-box.so ==="
+          echo "=== 1. Checking 16KB PT_LOAD segment alignment for libaether_jni.so, libsing-box.so, and libsoar.so ==="
           readelf -l app/src/main/jniLibs/arm64-v8a/libaether_jni.so | grep LOAD
           if readelf -l app/src/main/jniLibs/arm64-v8a/libaether_jni.so | grep LOAD | grep -q "0x1000$"; then
             echo "ERROR: libaether_jni.so has 4KB (0x1000) PT_LOAD alignment instead of 16KB" >&2
@@ -230,6 +233,11 @@ jobs:
           readelf -l app/src/main/jniLibs/arm64-v8a/libsing-box.so | grep LOAD
           if readelf -l app/src/main/jniLibs/arm64-v8a/libsing-box.so | grep LOAD | grep -q "0x1000$"; then
             echo "ERROR: libsing-box.so has 4KB (0x1000) PT_LOAD alignment instead of 16KB" >&2
+            exit 1
+          fi
+          readelf -l app/src/main/jniLibs/arm64-v8a/libsoar.so | grep LOAD
+          if readelf -l app/src/main/jniLibs/arm64-v8a/libsoar.so | grep LOAD | grep -q "0x1000$"; then
+            echo "ERROR: libsoar.so has 4KB (0x1000) PT_LOAD alignment instead of >=16KB" >&2
             exit 1
           fi
           echo "16KB ELF segment alignment verified."
