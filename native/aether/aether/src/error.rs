@@ -57,6 +57,9 @@ pub enum AetherError {
     ExitLocation(#[from] crate::exitloc::ExitLocationError),
 
     #[error(transparent)]
+    Handoff(#[from] crate::handoff::HandoffError),
+
+    #[error(transparent)]
     Config(#[from] crate::config::ConfigError),
 
     #[error(transparent)]
@@ -73,6 +76,12 @@ pub enum AetherError {
 
     #[error(transparent)]
     Egress(#[from] crate::egress::EgressError),
+
+    #[error(transparent)]
+    Nat64(#[from] crate::nat64::Nat64Error),
+
+    #[error(transparent)]
+    Opener(#[from] crate::opener::OpenerError),
 
     #[error(transparent)]
     Bridge(#[from] crate::bridges::BridgeError),

@@ -12,13 +12,16 @@ pub mod error;
 pub mod exitloc;
 pub mod ffi;
 pub mod fragment;
+pub mod handoff;
 pub mod https;
 pub mod lastconn;
 pub mod masque;
 pub mod masque_h2;
 mod modes;
+pub mod nat64;
 pub mod netstack;
 pub mod noize;
+pub mod opener;
 pub mod prober;
 mod prompt;
 mod provision;
@@ -27,6 +30,7 @@ pub mod quic;
 mod relay;
 pub mod routing;
 pub mod settings;
+pub mod sni;
 pub mod sniff;
 pub mod socks;
 pub mod stats;
@@ -69,6 +73,9 @@ pub async fn run() -> Result<()> {
 
 pub async fn run_with(args: Vec<String>) -> Result<()> {
     let _settings = crate::settings::fresh();
+    sni::forget();
+    opener::forget();
+    handoff::forget();
     if cli::parse_args(args)? == cli::Parsed::Done {
         return Ok(());
     }
@@ -96,9 +103,12 @@ pub async fn run_with(args: Vec<String>) -> Result<()> {
 
     install_netstack_panic_guard();
     tls::check_tls_options()?;
-    quic::masque_sni()?;
+    sni::current()?;
+    opener::current()?;
     account::check_api_settings()?;
     upstream::check_setting()?;
+    handoff::check_setting()?;
+    nat64::check_setting()?;
     account::forget_api_ech();
     account::forget_answered_api_host();
 
@@ -167,6 +177,18 @@ pub async fn run_with(args: Vec<String>) -> Result<()> {
             protocol.label()
         );
     }
+
+    if (protocol != Protocol::WarpInWarp || gool_classic()) && nat64::named()? {
+        log::warn!(
+            "[-] the NAT64 you named is ignored on {}; only gool over MASQUE goes through one",
+            protocol.label()
+        );
+    }
+
+    handoff::check_protocol(
+        protocol.label(),
+        !needs_udp_to_warp(protocol, gool_classic()),
+    )?;
 
     let mut tor_and_psiphon = TaskGuard::new();
     let held = crate::socks::dialable(listeners.socks.local_addr().unwrap_or(listen));

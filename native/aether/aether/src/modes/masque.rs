@@ -8,6 +8,7 @@ use super::{
 };
 use crate::error::{AetherError, Result};
 use crate::modes::gool::run_gool_tunnel;
+use crate::opener::Opener;
 use crate::prompt::{select_ip_version, select_scan_mode_str, want_quick_reconnect};
 use crate::relay::TaskGuard;
 use crate::{
@@ -66,7 +67,7 @@ pub(crate) async fn hunt_masque_peer(
     );
     let mode = prober::ScanMode::parse(mode_str);
     let probe = prober::MasqueProbe {
-        sni: quic::masque_sni()?,
+        guises: std::sync::Arc::from(prober::guises()?),
         authority: quic::default_authority().to_string(),
         path: quic::default_path().to_string(),
         cert_pem: std::sync::Arc::from(identity.cert_pem.clone()),
@@ -79,6 +80,11 @@ pub(crate) async fn hunt_masque_peer(
     };
 
     let best = prober::hunt_best_gateway_avoiding(&probe, mode, avoid).await?;
+    let guise = &probe.guises[best.guise];
+    if let Some(what) = guise.apart_from(&probe.guises[0]) {
+        log::warn!("[-] the scan reached gateways only with {what}; switching to it");
+    }
+    guise.adopt();
     log::info!(
         "[+] selected MASQUE gateway {}:{} (rtt {:?})",
         best.ip,
@@ -102,9 +108,9 @@ pub(crate) async fn quick_verify_masque_peer(
     ech: Option<Vec<u8>>,
     noize: noize::NoizeConfig,
 ) -> bool {
-    let sni = match quic::masque_sni() {
-        Ok(sni) => sni,
-        Err(e) => {
+    let (sni, opener) = match (crate::sni::current(), crate::opener::current()) {
+        (Ok(sni), Ok(opener)) => (sni, opener),
+        (Err(e), _) | (_, Err(e)) => {
             log::warn!("[-] {e}");
             return false;
         }
@@ -120,6 +126,7 @@ pub(crate) async fn quick_verify_masque_peer(
         noize,
         timeout: std::time::Duration::from_secs(5),
         local_ipv4: parse_local_v4(&identity.ipv4),
+        opener,
     };
 
     if masque_h2::enabled() {
@@ -154,12 +161,17 @@ pub(crate) async fn run_masque(
     lastconn_path: String,
     gool_inner: Option<String>,
 ) -> Result<()> {
+    let _handoff = crate::handoff::session();
     let forced = pinned_peer();
 
     let mut quick_peer: Option<SocketAddr> = None;
 
     if forced.is_none() {
-        if let Some(assigned) = team_endpoint() {
+        if let Some(cached) = lastconn::load(&lastconn_path) {
+            crate::sni::adopt(&cached.sni);
+            crate::opener::adopt_named(&cached.opener);
+        }
+        if let Some(assigned) = team_endpoint().filter(crate::handoff::takes) {
             log::info!("[*] verifying the endpoint the organization assigned: {assigned}");
             if quick_verify_masque_peer(&identity, assigned, tls::session_ech(), noize_config())
                 .await
@@ -176,7 +188,8 @@ pub(crate) async fn run_masque(
 
     if forced.is_none() && quick_peer.is_none() {
         if let Some(cached) = lastconn::load(&lastconn_path) {
-            let ring = lastconn::usable_peers(&cached, masque_carrier());
+            let mut ring = lastconn::usable_peers(&cached, masque_carrier());
+            ring.retain(crate::handoff::takes);
             if !ring.is_empty() && want_quick_reconnect(&cached).await {
                 for peer in ring {
                     log::info!("[*] verifying cached gateway {peer} before reuse");
@@ -215,6 +228,8 @@ pub(crate) async fn run_masque(
                     MASQUE_GATEWAY_REST
                 );
                 last_good_peer = None;
+                crate::sni::forget();
+                crate::opener::forget();
             }
         }
 
@@ -263,6 +278,7 @@ pub(crate) async fn run_masque(
                             log::warn!(
                                 "[-] no usable MASQUE gateway found: {e}; rescanning shortly"
                             );
+                            strikes.forgive();
                             tokio::time::sleep(masque_reconnect_delay()).await;
                             continue;
                         }
@@ -275,11 +291,13 @@ pub(crate) async fn run_masque(
 
         if forced.is_none() {
             let profile = noize_profile();
-            lastconn::save(
+            lastconn::save_masque(
                 &lastconn_path,
                 &peer.to_string(),
                 &profile,
                 masque_carrier(),
+                &crate::sni::current()?,
+                &crate::opener::current()?.to_string(),
             );
         }
 
@@ -303,6 +321,12 @@ pub(crate) async fn run_masque(
             }
         };
         strikes.ended(started.elapsed());
+        if forced.is_some() {
+            reconsider_opener(&ended, started.elapsed());
+        }
+        if matches!(ended, Err(AetherError::ExitLocation(_))) {
+            crate::handoff::exit_refused().await;
+        }
         match ended {
             Ok(()) => log::warn!("[-] MASQUE tunnel closed; reconnecting"),
             Err(e) => log::warn!("[-] MASQUE tunnel ended: {e}; reconnecting"),
@@ -310,6 +334,30 @@ pub(crate) async fn run_masque(
 
         tokio::time::sleep(masque_reconnect_delay()).await;
     }
+}
+
+pub(crate) fn reconsider_opener(ended: &Result<()>, lasted: std::time::Duration) {
+    if masque_h2::enabled() {
+        return;
+    }
+    if never_came_up(ended) {
+        if let Some(opener) = crate::opener::turn() {
+            log::info!("[*] the next try goes behind the {opener} opener");
+        }
+    } else if count_tunnel_end(0, lasted) > 0 {
+        crate::opener::forget();
+    }
+}
+
+fn never_came_up(ended: &Result<()>) -> bool {
+    matches!(
+        ended,
+        Err(AetherError::Tunnel(
+            TunnelError::ExitedBeforeValidation { .. }
+                | TunnelError::FailedBeforeValidation { .. }
+                | TunnelError::StartupTimeout { .. }
+        ))
+    )
 }
 
 const MASQUE_GATEWAY_STRIKES: u32 = 2;
@@ -345,6 +393,10 @@ impl GatewayStrikes {
         Some(peer)
     }
 
+    fn forgive(&mut self) {
+        self.resting.clear();
+    }
+
     fn left_out(&mut self, now: Instant) -> HashSet<IpAddr> {
         self.resting.retain(|_, until| *until > now);
         self.resting.keys().copied().collect()
@@ -365,7 +417,7 @@ pub(crate) struct Hop<'a> {
     pub(crate) h2: bool,
     pub(crate) mtu: usize,
     pub(crate) datagram: usize,
-    pub(crate) version_bait: bool,
+    pub(crate) outer: bool,
     pub(crate) startup: std::time::Duration,
     pub(crate) label: &'a str,
 }
@@ -381,11 +433,11 @@ pub(crate) async fn establish_masque(
         h2,
         mtu,
         datagram,
-        version_bait,
+        outer,
         startup,
         label,
     } = hop;
-    let sni = quic::masque_sni()?;
+    let sni = crate::sni::current()?;
     let (chans, internals) = quic::channels();
     let quic::Channels {
         outbound_tx,
@@ -448,17 +500,41 @@ pub(crate) async fn establish_masque(
             local_ipv4: parse_local_v4(&identity.ipv4),
             quiet: false,
             max_datagram: datagram,
-            version_bait,
+            opener: if outer {
+                crate::opener::current()?
+            } else {
+                Opener::NONE
+            },
         };
-        log::info!(
-            "[+] [{label}] MASQUE transport: HTTP/3 (QUIC) to {peer} (inner mtu {mtu}, datagram {})",
-            cfg.datagram_budget()
-        );
-        tokio::spawn(quic::run(cfg, internals, Some(addr_tx), Some(ready_tx)))
+        match crate::handoff::via().filter(|_| crate::handoff::enabled_for_hop(outer)) {
+            Some(via) => {
+                log::info!(
+                    "[+] [{label}] MASQUE transport: HTTP/3 (QUIC) to {peer}, the handshake through {via} and then this line (inner mtu {mtu}, datagram {})",
+                    cfg.datagram_budget()
+                );
+                tokio::spawn(crate::handoff::run(
+                    cfg,
+                    internals,
+                    Some(addr_tx),
+                    Some(ready_tx),
+                ))
+            }
+            None => {
+                log::info!(
+                    "[+] [{label}] MASQUE transport: HTTP/3 (QUIC) to {peer} (inner mtu {mtu}, datagram {})",
+                    cfg.datagram_budget()
+                );
+                tokio::spawn(quic::run(cfg, internals, Some(addr_tx), Some(ready_tx)))
+            }
+        }
     };
     guard.push(tunnel_task.abort_handle());
 
-    let startup_timeout = startup;
+    let startup_timeout = if !h2 && crate::handoff::enabled_for_hop(outer) {
+        crate::handoff::startup_budget(startup)
+    } else {
+        startup
+    };
     match tokio::time::timeout(startup_timeout, ready_rx).await {
         Ok(Ok(())) => {}
         Ok(Err(_)) => {
@@ -514,7 +590,7 @@ pub(crate) async fn run_masque_tunnel(
             h2,
             mtu: masque_tunnel_mtu(),
             datagram: quic::MAX_DATAGRAM_SIZE,
-            version_bait: true,
+            outer: true,
             startup: masque_startup_timeout(),
             label: "masque",
         },
@@ -752,7 +828,7 @@ mod tests {
                                     h2,
                                     mtu,
                                     datagram,
-                                    version_bait: false,
+                                    outer: false,
                                     startup,
                                     label: "test",
                                 },
@@ -867,7 +943,7 @@ mod tests {
                     h2,
                     mtu,
                     datagram,
-                    version_bait: false,
+                    outer: false,
                     startup,
                     label: "test",
                 },
