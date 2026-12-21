@@ -1249,7 +1249,7 @@
                                     android:layout_height="wrap_content"
                                     android:ellipsize="end"
                                     android:maxLines="1"
-                                    android:text="Encrypts SNI on standard TLS (skipped on Reality)"
+                                    android:text="Opt-in; requires ECH config (skipped on Reality/blank)"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="11sp" />
                             </LinearLayout>
@@ -1266,7 +1266,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:hint="Optional PEM/Config — leave blank for DNS HTTPS"
+                            android:hint="Required ECH config (Base64/PEM) — blank skips ECH safely"
                             app:boxBackgroundColor="@color/surface_elevated"
                             app:boxStrokeColor="@color/card_border"
                             app:hintTextColor="@color/text_secondary">

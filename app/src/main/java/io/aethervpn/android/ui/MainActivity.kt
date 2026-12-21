@@ -18,6 +18,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Debug
+import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -316,6 +317,13 @@ class MainActivity : AppCompatActivity() {
                 cachedSoarStoreState = soarStore
                 initialLoadCompleted = true
                 loadConfigIntoUi(cfg)
+                Looper.myQueue().addIdleHandler {
+                    if (!isFinishing && !isDestroyed && settingsBinding == null) {
+                        ensureSettingsInflated().root.visibility =
+                            if (currentTabId == R.id.nav_settings) View.VISIBLE else View.GONE
+                    }
+                    false
+                }
             }
 
             lifecycleScope.launch {

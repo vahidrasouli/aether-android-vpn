@@ -313,9 +313,7 @@ class SingBoxTuningTest {
         val utls = autoTls.getJSONObject("utls")
         assertTrue(utls.getBoolean("enabled"))
         assertEquals("firefox", utls.getString("fingerprint"))
-        val autoEch = autoTls.getJSONObject("ech")
-        assertTrue(autoEch.getBoolean("enabled"))
-        assertFalse(autoEch.has("config"))
+        assertFalse(autoTls.has("ech"))
 
         val customEchCfg = autoEchCfg.copy(sbEchConfig = "AEj+DQBEAQAgACBW...base64==")
         val customRuntime = JSONObject(
@@ -393,7 +391,49 @@ class SingBoxTuningTest {
         assertEquals("safari", tls.getJSONObject("utls").getString("fingerprint"))
         assertTrue(tls.getBoolean("fragment"))
         assertEquals("250ms", tls.getString("fragment_fallback_delay"))
-        assertTrue(tls.getJSONObject("ech").getBoolean("enabled"))
+        assertFalse(tls.has("ech"))
+    }
+
+    @Test
+    fun vmessWsTlsSafelySkipsBlankEchAndEmitsExplicitEchConfig() {
+        val vmessJson = JSONObject().apply {
+            put("v", "2")
+            put("ps", "VmessWsTls")
+            put("add", "www.windowssearchtools.com")
+            put("port", "443")
+            put("id", "11111111-2222-3333-4444-555555555555")
+            put("aid", "0")
+            put("net", "ws")
+            put("type", "none")
+            put("host", "www.windowssearchtools.com")
+            put("path", "/ws")
+            put("tls", "tls")
+            put("sni", "www.windowssearchtools.com")
+            put("ech", "auto")
+        }.toString()
+        val vmessUri = "vmess://" + java.util.Base64.getEncoder().encodeToString(vmessJson.toByteArray())
+
+        val blankEchRuntime = JSONObject(
+            SingBoxConfigParser.buildRuntimeConfig(
+                vmessUri,
+                config = VpnConfig(sbEchEnabled = true, sbEchConfig = "")
+            ).getOrThrow()
+        )
+        val blankEchTls = blankEchRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
+        assertFalse(blankEchTls.has("ech"))
+
+        val explicitEchRuntime = JSONObject(
+            SingBoxConfigParser.buildRuntimeConfig(
+                vmessUri,
+                config = VpnConfig(sbEchEnabled = true, sbEchConfig = "AEj+DQBEAQAgACBW...base64==")
+            ).getOrThrow()
+        )
+        val explicitEchTls = explicitEchRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
+        assertTrue(explicitEchTls.getJSONObject("ech").getBoolean("enabled"))
+        assertEquals(
+            "AEj+DQBEAQAgACBW...base64==",
+            explicitEchTls.getJSONObject("ech").getJSONArray("config").getString(0)
+        )
     }
 
     @Test

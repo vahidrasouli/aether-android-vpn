@@ -1751,18 +1751,18 @@ object SingBoxConfigParser {
         if (echEnabled) {
             val rawConfig = when {
                 config.sbEchEnabled && config.sbEchConfig.isNotBlank() -> config.sbEchConfig.trim()
-                parsed?.echEnabled == true -> parsed.echConfig.trim()
+                parsed?.echEnabled == true && parsed.echConfig.isNotBlank() -> parsed.echConfig.trim()
                 else -> ""
             }
-            tls.put("ech", JSONObject().apply {
-                put("enabled", true)
-                if (rawConfig.isNotBlank()) {
-                    val configLines = rawConfig.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                    if (configLines.isNotEmpty()) {
-                        put("config", JSONArray(configLines))
-                    }
-                }
-            })
+            val configLines = rawConfig.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            // Never emit bare ECH without an explicit config: Sing-box 1.12 fails handshakes with
+            // "no ECH config found in DNS records" when HTTPS/SVCB records are missing or blocked.
+            if (configLines.isNotEmpty()) {
+                tls.put("ech", JSONObject().apply {
+                    put("enabled", true)
+                    put("config", JSONArray(configLines))
+                })
+            }
         }
     }
 
