@@ -81,7 +81,8 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         rawUriOrJson: String,
         listenPort: Int = VpnConfig.SING_BOX_SOCKS_PORT,
         upstreamSocksPort: Int? = null,
-        readinessTimeoutMs: Long? = null
+        readinessTimeoutMs: Long? = null,
+        dialDesync: DialDesyncConfig? = null
     ): Result<Unit> {
         if (!config.singBoxEnabled) {
             return Result.failure(IllegalStateException("Sing-box is disabled (master switch OFF)"))
@@ -93,6 +94,10 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             )
 
         val storeState = SingBoxProfileRepository.load(context.filesDir)
+        val matchedProfile = storeState.profiles.firstOrNull { it.rawUriOrJson.trim() == rawUriOrJson.trim() }
+            ?: storeState.activeProfile
+        val effectiveDialDesync = dialDesync
+            ?: SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, matchedProfile)
         val ruleSetsDir = SingBoxRuleSetManager.getRuleSetsDir(context)
         val effectiveReadinessTimeoutMs = readinessTimeoutMs ?: resolveReadinessTimeoutMs(
             adBlockSrsEnabled = storeState.adBlockSrsEnabled,
@@ -107,7 +112,8 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             adBlockSrsEnabled = storeState.adBlockSrsEnabled,
             bypassDomesticLanEnabled = storeState.bypassDomesticLanEnabled,
             ruleSetsDir = ruleSetsDir,
-            cacheDbFile = SingBoxRuleSetManager.getCacheDbFile(context)
+            cacheDbFile = SingBoxRuleSetManager.getCacheDbFile(context),
+            dialDesync = effectiveDialDesync
         )
         if (runtimeJsonResult.isFailure) {
             return Result.failure(
@@ -121,17 +127,18 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         val stateDir = File(privateDataDir, "singbox").apply { mkdirs() }
         val configFile = File(stateDir, "singbox-config.json")
         val runtimeJson = runtimeJsonResult.getOrThrow()
-        configFile.writeText(runtimeJson, Charsets.UTF_8)
+        val sanitizedJson = DialDesyncConfig.stripFromRuntimeJson(runtimeJson)
+        configFile.writeText(sanitizedJson, Charsets.UTF_8)
         activeConfigFile = configFile
 
-        val envMap = resolveGoEnvironment(config)
+        val envMap = resolveGoEnvironment(config, effectiveDialDesync)
         val versionInfo = queryBinaryVersion(binary)
         if (!versionInfo.isNullOrBlank()) {
             DiagnosticsLog.record("SingBox", "Binary version: $versionInfo")
         }
         DiagnosticsLog.record(
             "SingBox",
-            "Starting sing-box on 127.0.0.1:$listenPort [Go: mem=${envMap["GOMEMLIMIT"] ?: "unset"}, procs=${envMap["GOMAXPROCS"] ?: "auto"}, gc=${envMap["GOGC"] ?: "100"}, log=${config.sbLogLevel.ifBlank { "warn" }}, dns=${config.sbRemoteDns}, tfo=${config.sbTcpFastOpen}]"
+            "Starting sing-box on 127.0.0.1:$listenPort [Go: mem=${envMap["GOMEMLIMIT"] ?: "unset"}, procs=${envMap["GOMAXPROCS"] ?: "auto"}, gc=${envMap["GOGC"] ?: "100"}, log=${config.sbLogLevel.ifBlank { "warn" }}, dns=${config.sbRemoteDns}, tfo=${config.sbTcpFastOpen}, desync=${effectiveDialDesync.summaryLabel()}]"
         )
         DiagnosticsLog.record("SingBox", SingBoxConfigParser.summarizeRuntimeConfig(runtimeJson))
 
@@ -288,7 +295,10 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             return SINGBOX_CONN_PREFIX_REGEX.replace(noAnsi, "").trim()
         }
 
-        internal fun resolveGoEnvironment(config: VpnConfig): Map<String, String?> {
+        internal fun resolveGoEnvironment(
+            config: VpnConfig,
+            dialDesync: DialDesyncConfig? = null
+        ): Map<String, String?> {
             val env = linkedMapOf<String, String?>()
             // Unset GOMEMLIMIT so Go's GC never pauses TCP streams during downloads.
             env["GOMEMLIMIT"] = null
@@ -298,6 +308,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             } else {
                 config.sbGoMaxProcs
             }
+            env[DialDesyncConfig.ENV_VAR] = dialDesync?.toEnvSpec()
             return env
         }
 
@@ -321,11 +332,17 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             }.getOrNull()
         }
 
-        internal fun resolveEphemeralTestGoEnvironment(): Map<String, String> = linkedMapOf(
-            "GOMEMLIMIT" to "24MiB",
-            "GOMAXPROCS" to "1",
-            "GOGC" to "25"
-        )
+        internal fun resolveEphemeralTestGoEnvironment(
+            dialDesync: DialDesyncConfig? = null
+        ): Map<String, String> = linkedMapOf<String, String>().apply {
+            put("GOMEMLIMIT", "24MiB")
+            put("GOMAXPROCS", "1")
+            put("GOGC", "25")
+            val spec = dialDesync?.toEnvSpec()
+            if (spec != null) {
+                put(DialDesyncConfig.ENV_VAR, spec)
+            }
+        }
 
         fun findSingBoxBinary(context: Context): File? {
             val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
@@ -364,13 +381,15 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             context: Context,
             config: VpnConfig,
             rawUriOrJson: String,
-            timeoutMs: Long = EPHEMERAL_TEST_TIMEOUT_MS
+            timeoutMs: Long = EPHEMERAL_TEST_TIMEOUT_MS,
+            dialDesync: DialDesyncConfig? = null
         ): Result<ValidationResult> {
             return withEphemeralSingBox(
                 context = context,
                 config = config,
                 rawUriOrJson = rawUriOrJson,
-                timeoutMs = timeoutMs
+                timeoutMs = timeoutMs,
+                dialDesync = dialDesync
             ) { ephemeralPort, totalDeadline ->
                 val remainingTimeoutMs = (totalDeadline - System.currentTimeMillis()).coerceIn(1_500L, timeoutMs).toInt()
                 TunnelValidator.verifyThroughSocks(
@@ -391,14 +410,16 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             config: VpnConfig,
             rawUriOrJson: String,
             testUrl: String = config.effectiveSbSpeedTestUrl(),
-            timeoutMs: Long = EPHEMERAL_TEST_TIMEOUT_MS
+            timeoutMs: Long = EPHEMERAL_TEST_TIMEOUT_MS,
+            dialDesync: DialDesyncConfig? = null
         ): Result<Long> {
             val effectiveUrl = testUrl.trim().ifBlank { config.effectiveSbSpeedTestUrl() }
             return withEphemeralSingBox(
                 context = context,
                 config = config,
                 rawUriOrJson = rawUriOrJson,
-                timeoutMs = timeoutMs
+                timeoutMs = timeoutMs,
+                dialDesync = dialDesync
             ) { ephemeralPort, totalDeadline ->
                 val remainingTimeoutMs = (totalDeadline - System.currentTimeMillis()).coerceIn(1_500L, timeoutMs).toInt()
                 runDirectSocks5UrlLatencyProbe(
@@ -415,13 +436,15 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         fun buildSpeedTestRuntimeConfig(
             rawUriOrJson: String,
             listenPort: Int,
-            config: VpnConfig = VpnConfig()
+            config: VpnConfig = VpnConfig(),
+            dialDesync: DialDesyncConfig? = null
         ): Result<String> {
             return SingBoxConfigParser.buildRuntimeConfig(
                 rawUriOrJson = rawUriOrJson,
                 listenPort = listenPort,
                 upstreamSocksPort = null,
-                config = config
+                config = config,
+                dialDesync = dialDesync
             )
         }
 
@@ -435,6 +458,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             rawUriOrJson: String,
             traceTimeoutMs: Long = EPHEMERAL_TEST_TIMEOUT_MS,
             speedProbeTimeoutMs: Int = 25_000,
+            dialDesync: DialDesyncConfig? = null,
             onSpeedProgress: ((SpeedProbeProgress) -> Unit)? = null
         ): Result<EphemeralTestWithSpeedResult> {
             return withEphemeralSingBox(
@@ -442,7 +466,8 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 config = config,
                 rawUriOrJson = rawUriOrJson,
                 timeoutMs = traceTimeoutMs,
-                upstreamSocksPort = null
+                upstreamSocksPort = null,
+                dialDesync = dialDesync
             ) { ephemeralPort, totalDeadline ->
                 val remainingTimeoutMs = (totalDeadline - System.currentTimeMillis()).coerceIn(1_500L, traceTimeoutMs).toInt()
                 val validationResult = TunnelValidator.verifyThroughSocks(
@@ -564,18 +589,23 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             rawUriOrJson: String,
             timeoutMs: Long,
             upstreamSocksPort: Int? = null,
+            dialDesync: DialDesyncConfig? = null,
             block: suspend (ephemeralPort: Int, totalDeadline: Long) -> Result<T>
         ): Result<T> = withEphemeralSingBoxJson(
             context = context,
             configJsonProvider = { ephemeralPort ->
-                SingBoxConfigParser.buildRuntimeConfig(
-                    rawUriOrJson = rawUriOrJson,
-                    listenPort = ephemeralPort,
-                    upstreamSocksPort = upstreamSocksPort,
-                    config = config
-                ).getOrThrow()
+                DialDesyncConfig.stripFromRuntimeJson(
+                    SingBoxConfigParser.buildRuntimeConfig(
+                        rawUriOrJson = rawUriOrJson,
+                        listenPort = ephemeralPort,
+                        upstreamSocksPort = upstreamSocksPort,
+                        config = config,
+                        dialDesync = dialDesync
+                    ).getOrThrow()
+                )
             },
-            timeoutMs = timeoutMs
+            timeoutMs = timeoutMs,
+            dialDesync = dialDesync
         ) { ephemeralPort, totalDeadline, _ ->
             block(ephemeralPort, totalDeadline)
         }
@@ -585,6 +615,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             configJsonProvider: (ephemeralPort: Int) -> String,
             timeoutMs: Long,
             maxLogLines: Int = 20,
+            dialDesync: DialDesyncConfig? = null,
             block: suspend (ephemeralPort: Int, totalDeadline: Long, recentLogs: () -> List<String>) -> Result<T>
         ): Result<T> {
             val binary = findSingBoxBinary(context)
@@ -608,7 +639,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             var drainJob: Job? = null
             val outputTail = StringBuilder()
             val recentLines = ArrayDeque<String>()
-            val envMap = resolveEphemeralTestGoEnvironment()
+            val envMap = resolveEphemeralTestGoEnvironment(dialDesync)
             val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
                 runCatching { proc?.destroyForcibly() }
             }
@@ -616,7 +647,10 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 val pb = ProcessBuilder(binary.absolutePath, "run", "-c", testConfig.absolutePath)
                     .directory(testDir)
                     .redirectErrorStream(true)
-                pb.environment().putAll(envMap)
+                pb.environment().apply {
+                    remove(DialDesyncConfig.ENV_VAR)
+                    putAll(envMap)
+                }
                 proc = pb.start()
 
                 // Continuously drain combined stdout/stderr so a full OS pipe buffer can never deadlock libsing-box.so

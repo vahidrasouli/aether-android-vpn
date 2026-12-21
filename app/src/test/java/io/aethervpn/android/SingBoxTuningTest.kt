@@ -1,5 +1,7 @@
 package io.aethervpn.android
 
+import io.aethervpn.android.core.DialDesyncConfig
+import io.aethervpn.android.core.DialDesyncMode
 import io.aethervpn.android.core.SingBoxBlockQuicMode
 import io.aethervpn.android.core.SingBoxConfigParser
 import io.aethervpn.android.core.SingBoxEngineManager
@@ -669,5 +671,102 @@ class SingBoxTuningTest {
         val loaded2 = SingBoxProfileRepository.load(dir)
         assertEquals(1500, loaded1.profiles.size)
         assertTrue(loaded1 === loaded2)
+    }
+
+    @Test
+    fun dialDesyncPrecedenceResolvesConfigOverCardOverGlobalDefault() {
+        val globalOff = DialDesyncConfig.DEFAULT_OFF
+        val cardOob = DialDesyncConfig(mode = DialDesyncMode.TCP_OOB, param = "0,0")
+        val cfgDecoy = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "chatgpt.com", decoyTtl = "10")
+        val cfgOff = DialDesyncConfig.DEFAULT_OFF
+
+        // Config > Card > Global
+        assertEquals(cfgDecoy, DialDesyncConfig.resolveEffective(cfgDecoy, cardOob, globalOff))
+        assertEquals(cfgOff, DialDesyncConfig.resolveEffective(cfgOff, cardOob, globalOff))
+        assertEquals(cardOob, DialDesyncConfig.resolveEffective(DialDesyncConfig.INHERIT, cardOob, globalOff))
+        assertEquals(cardOob, DialDesyncConfig.resolveEffective(null, cardOob, globalOff))
+        assertEquals(globalOff, DialDesyncConfig.resolveEffective(null, null, globalOff))
+        assertEquals(globalOff, DialDesyncConfig.resolveEffective(DialDesyncConfig.INHERIT, DialDesyncConfig.INHERIT, globalOff))
+    }
+
+    @Test
+    fun dialDesyncEmitsJsonAndStripsCleanlyForSingBoxRuntime() {
+        val decoy = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "chatgpt.com", decoyTtl = "8")
+        val oob = DialDesyncConfig(mode = DialDesyncMode.TCP_OOB, param = "0,0")
+        val ttl = DialDesyncConfig(mode = DialDesyncMode.TTL_DESYNC, param = "10")
+
+        val decoyJson = SingBoxConfigParser.buildRuntimeConfig(sampleVlessUri, dialDesync = decoy).getOrThrow()
+        val decoyOutbound = JSONObject(decoyJson).getJSONArray("outbounds").getJSONObject(0)
+        val desyncObj = decoyOutbound.getJSONObject(DialDesyncConfig.JSON_KEY)
+        assertEquals("decoy_sni", desyncObj.getString("mode"))
+        assertEquals("chatgpt.com", desyncObj.getString("sni"))
+        assertEquals("8", desyncObj.getString("ttl"))
+
+        val stripped = JSONObject(DialDesyncConfig.stripFromRuntimeJson(decoyJson))
+        assertFalse(stripped.getJSONArray("outbounds").getJSONObject(0).has(DialDesyncConfig.JSON_KEY))
+
+        val oobRuntime = JSONObject(SingBoxConfigParser.buildRuntimeConfig(sampleVlessUri, dialDesync = oob).getOrThrow())
+        assertEquals("0,0", oobRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject(DialDesyncConfig.JSON_KEY).getString("spec"))
+
+        val ttlRuntime = JSONObject(SingBoxConfigParser.buildRuntimeConfig(sampleVlessUri, dialDesync = ttl).getOrThrow())
+        assertEquals("10", ttlRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject(DialDesyncConfig.JSON_KEY).getString("spec"))
+
+        val offRuntime = JSONObject(SingBoxConfigParser.buildRuntimeConfig(sampleVlessUri, dialDesync = DialDesyncConfig.DEFAULT_OFF).getOrThrow())
+        assertFalse(offRuntime.getJSONArray("outbounds").getJSONObject(0).has(DialDesyncConfig.JSON_KEY))
+    }
+
+    @Test
+    fun dialDesyncPersistsPerCardAndPerConfigAndResolvesInRepo() {
+        val dir = tempFolder.newFolder("desync_repo")
+        SingBoxProfileRepository.clearCache()
+
+        val (imported, _, cardId) = SingBoxProfileRepository.addProfilesToCard(
+            filesDir = dir,
+            rawInput = sampleVlessUri,
+            newCardName = "DesyncCard"
+        ).getOrThrow()
+        val profile = imported.single()
+
+        val cardTtl = DialDesyncConfig(mode = DialDesyncMode.TTL_DESYNC, param = "10")
+        SingBoxProfileRepository.updateCardDialDesync(dir, cardId, cardTtl).getOrThrow()
+
+        SingBoxProfileRepository.clearCache()
+        val afterCard = SingBoxProfileRepository.load(dir)
+        val reloadedProfile = afterCard.profiles.single { it.id == profile.id }
+        assertEquals(cardTtl, SingBoxProfileRepository.resolveEffectiveDialDesync(afterCard, reloadedProfile))
+
+        val cfgOob = DialDesyncConfig(mode = DialDesyncMode.TCP_OOB, param = "0,0")
+        SingBoxProfileRepository.updateProfileDialDesync(dir, profile.id, cfgOob).getOrThrow()
+
+        SingBoxProfileRepository.clearCache()
+        val afterConfig = SingBoxProfileRepository.load(dir)
+        assertEquals(cfgOob, SingBoxProfileRepository.resolveEffectiveDialDesync(afterConfig, afterConfig.profiles.single()))
+
+        val manualDesync = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "auto", decoyTtl = "10")
+        SingBoxProfileRepository.updateCardDialDesync(dir, SingBoxProfileRepository.TAB_MANUAL_ID, manualDesync).getOrThrow()
+        SingBoxProfileRepository.clearCache()
+        val afterManual = SingBoxProfileRepository.load(dir)
+        assertEquals(manualDesync, SingBoxProfileRepository.getCardDialDesync(afterManual, SingBoxProfileRepository.TAB_MANUAL_ID))
+    }
+
+    @Test
+    fun dialDesyncWiresIntoRuntimeAndEphemeralTestRunnerEnv() {
+        val desync = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "chatgpt.com", decoyTtl = "10")
+        val runtimeEnv = SingBoxEngineManager.resolveGoEnvironment(VpnConfig(), desync)
+        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=10", runtimeEnv[DialDesyncConfig.ENV_VAR])
+
+        val offEnv = SingBoxEngineManager.resolveGoEnvironment(VpnConfig(), DialDesyncConfig.DEFAULT_OFF)
+        assertNull(offEnv[DialDesyncConfig.ENV_VAR])
+
+        val testEnv = SingBoxEngineManager.resolveEphemeralTestGoEnvironment(desync)
+        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=10", testEnv[DialDesyncConfig.ENV_VAR])
+
+        val speedCfg = JSONObject(
+            SingBoxEngineManager.buildSpeedTestRuntimeConfig(sampleVlessUri, 18999, dialDesync = desync).getOrThrow()
+        )
+        assertEquals(
+            "decoy_sni",
+            speedCfg.getJSONArray("outbounds").getJSONObject(0).getJSONObject(DialDesyncConfig.JSON_KEY).getString("mode")
+        )
     }
 }

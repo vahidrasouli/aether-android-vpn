@@ -288,7 +288,8 @@ object SingBoxConfigParser {
         adBlockSrsEnabled: Boolean = false,
         bypassDomesticLanEnabled: Boolean = false,
         ruleSetsDir: File? = null,
-        cacheDbFile: File? = null
+        cacheDbFile: File? = null,
+        dialDesync: DialDesyncConfig? = null
     ): Result<String> = runCatching {
         val effectiveUpstreamSocksPort = upstreamSocksPort
         val isWarpToSingBox = effectiveUpstreamSocksPort == VpnConfig.DEFAULT_SOCKS_PORT ||
@@ -335,6 +336,7 @@ object SingBoxConfigParser {
                         }
                         if (!isSystemType) {
                             applyTlsAntiCensorship(ob, config, parsed)
+                            applyDialDesyncMetadata(ob, dialDesync)
                         }
                         if (isWarpToSingBox && !isSystemType) {
                             applyWarpChainHysteria2Defaults(ob, config)
@@ -359,6 +361,7 @@ object SingBoxConfigParser {
                             val ob = existingOutbounds.optJSONObject(i) ?: continue
                             if (ob.optString("type") !in SYSTEM_OUTBOUND_TYPES) {
                                 applyTlsAntiCensorship(ob, config, parsed)
+                                applyDialDesyncMetadata(ob, dialDesync)
                             }
                         }
                     }
@@ -385,6 +388,7 @@ object SingBoxConfigParser {
                     })
                 }
                 applyTlsAntiCensorship(this, config, parsed)
+                applyDialDesyncMetadata(this, dialDesync)
                 if (isWarpToSingBox) {
                     applyWarpChainHysteria2Defaults(this, config)
                 }
@@ -764,10 +768,12 @@ object SingBoxConfigParser {
      */
     fun exportPrettyRuntimeConfig(
         rawUriOrJson: String,
-        config: VpnConfig = VpnConfig()
+        config: VpnConfig = VpnConfig(),
+        dialDesync: DialDesyncConfig? = null
     ): Result<String> = buildRuntimeConfig(
         rawUriOrJson = rawUriOrJson,
-        config = config
+        config = config,
+        dialDesync = dialDesync
     )
 
     private val KNOWN_COUNTRY_CODES = setOf(
@@ -949,6 +955,9 @@ object SingBoxConfigParser {
             }
             val flow = target.optString("flow").takeIf { it.isNotBlank() }
             val pkt = target.optString("packet_encoding").takeIf { it.isNotBlank() }
+            val desyncMode = target.optJSONObject(DialDesyncConfig.JSON_KEY)
+                ?.optString("mode")
+                ?.takeIf { it.isNotBlank() }
 
             buildString {
                 append("Outbound shape: proto=").append(proto)
@@ -959,6 +968,7 @@ object SingBoxConfigParser {
                 append(", alpn=[").append(alpnStr).append(']')
                 if (flow != null) append(", flow=").append(flow)
                 if (pkt != null) append(", pkt=").append(pkt)
+                if (desyncMode != null) append(", desync=").append(desyncMode)
             }
         }.getOrElse { "Outbound shape: unavailable" }
     }
@@ -1764,6 +1774,14 @@ object SingBoxConfigParser {
                 })
             }
         }
+    }
+
+    private fun applyDialDesyncMetadata(
+        outbound: JSONObject,
+        dialDesync: DialDesyncConfig?
+    ) {
+        val json = dialDesync?.toJsonObject() ?: return
+        outbound.put(DialDesyncConfig.JSON_KEY, json)
     }
 
     private fun isTruthy(value: String?): Boolean {

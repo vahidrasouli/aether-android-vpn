@@ -22,13 +22,15 @@ data class SingBoxProfile(
     val utlsEnabled: Boolean = false,
     val utlsFingerprint: String = "chrome",
     val echEnabled: Boolean = false,
-    val echConfig: String = ""
+    val echConfig: String = "",
+    val dialDesync: DialDesyncConfig? = null
 )
 
 data class SingBoxSubscription(
     val id: String,
     val name: String,
-    val url: String? = null
+    val url: String? = null,
+    val dialDesync: DialDesyncConfig? = null
 )
 
 data class SingBoxProfileStoreState(
@@ -39,7 +41,8 @@ data class SingBoxProfileStoreState(
     val bypassDomesticLanEnabled: Boolean = false,
     val selectedTabId: String = SingBoxProfileRepository.TAB_ALL_ID,
     val manualTabName: String? = null,
-    val testAllWorkers: Int = SingBoxProfileRepository.DEFAULT_TEST_ALL_WORKERS
+    val testAllWorkers: Int = SingBoxProfileRepository.DEFAULT_TEST_ALL_WORKERS,
+    val manualDialDesync: DialDesyncConfig? = null
 ) {
     val activeProfile: SingBoxProfile?
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
@@ -114,7 +117,8 @@ object SingBoxProfileRepository {
                         utlsEnabled = o.optBoolean("utlsEnabled", false),
                         utlsFingerprint = o.optString("utlsFingerprint").ifBlank { "chrome" },
                         echEnabled = o.optBoolean("echEnabled", false),
-                        echConfig = o.optString("echConfig", "")
+                        echConfig = o.optString("echConfig", ""),
+                        dialDesync = DialDesyncConfig.fromPersistenceJson(o.optJSONObject("dialDesync"))
                     )
                 )
             }
@@ -125,7 +129,8 @@ object SingBoxProfileRepository {
                 val id = s.optString("id").takeIf { it.isNotBlank() } ?: continue
                 val name = s.optString("name").takeIf { it.isNotBlank() } ?: "Subscription"
                 val url = s.optString("url").takeIf { it.isNotBlank() }
-                subs.add(SingBoxSubscription(id = id, name = name, url = url))
+                val dialDesync = DialDesyncConfig.fromPersistenceJson(s.optJSONObject("dialDesync"))
+                subs.add(SingBoxSubscription(id = id, name = name, url = url, dialDesync = dialDesync))
             }
             val adBlockSrsEnabled = root.optBoolean("adBlockSrsEnabled", false)
             val bypassDomesticLanEnabled = root.optBoolean("bypassDomesticLanEnabled", false)
@@ -134,6 +139,7 @@ object SingBoxProfileRepository {
             val testAllWorkers = clampWorkerCount(
                 root.optInt("testAllWorkers", DEFAULT_TEST_ALL_WORKERS)
             )
+            val manualDialDesync = DialDesyncConfig.fromPersistenceJson(root.optJSONObject("manualDialDesync"))
             SingBoxProfileStoreState(
                 activeProfileId = activeId,
                 profiles = list,
@@ -142,7 +148,8 @@ object SingBoxProfileRepository {
                 bypassDomesticLanEnabled = bypassDomesticLanEnabled,
                 selectedTabId = selectedTabId,
                 manualTabName = manualTabName,
-                testAllWorkers = testAllWorkers
+                testAllWorkers = testAllWorkers,
+                manualDialDesync = manualDialDesync
             )
         }.getOrDefault(SingBoxProfileStoreState())
         synchronized(cacheLock) {
@@ -179,6 +186,9 @@ object SingBoxProfileRepository {
                 if (p.utlsFingerprint != "chrome") put("utlsFingerprint", p.utlsFingerprint)
                 if (p.echEnabled) put("echEnabled", true)
                 if (p.echConfig.isNotBlank()) put("echConfig", p.echConfig)
+                p.dialDesync?.takeIf { it.mode != DialDesyncMode.INHERIT }?.let {
+                    put("dialDesync", it.toPersistenceJson())
+                }
             })
         }
         val subArr = JSONArray()
@@ -187,6 +197,9 @@ object SingBoxProfileRepository {
                 put("id", s.id)
                 put("name", s.name)
                 if (!s.url.isNullOrBlank()) put("url", s.url)
+                s.dialDesync?.takeIf { it.mode != DialDesyncMode.INHERIT }?.let {
+                    put("dialDesync", it.toPersistenceJson())
+                }
             })
         }
         val root = JSONObject().apply {
@@ -209,6 +222,9 @@ object SingBoxProfileRepository {
             }
             if (state.testAllWorkers != DEFAULT_TEST_ALL_WORKERS) {
                 put("testAllWorkers", clampWorkerCount(state.testAllWorkers))
+            }
+            state.manualDialDesync?.takeIf { it.mode != DialDesyncMode.INHERIT }?.let {
+                put("manualDialDesync", it.toPersistenceJson())
             }
         }
         val jsonPayload = root.toString()
@@ -673,6 +689,82 @@ object SingBoxProfileRepository {
         val resultProfile = updatedProfile ?: throw IllegalArgumentException("Profile not found")
         save(filesDir, current.copy(profiles = updatedList))
         resultProfile
+    }
+
+    fun updateProfileDialDesync(
+        filesDir: File,
+        profileId: String,
+        dialDesync: DialDesyncConfig?
+    ): Result<SingBoxProfile> = runCatching {
+        val normalized = dialDesync?.takeIf { it.mode != DialDesyncMode.INHERIT }
+        val current = load(filesDir)
+        var updatedProfile: SingBoxProfile? = null
+        val updatedList = current.profiles.map { existing ->
+            if (existing.id == profileId) {
+                val next = existing.copy(dialDesync = normalized)
+                updatedProfile = next
+                next
+            } else {
+                existing
+            }
+        }
+        val resultProfile = updatedProfile ?: throw IllegalArgumentException("Profile not found")
+        save(filesDir, current.copy(profiles = updatedList))
+        resultProfile
+    }
+
+    fun updateCardDialDesync(
+        filesDir: File,
+        tabId: String,
+        dialDesync: DialDesyncConfig?
+    ): Result<SingBoxProfileStoreState> = runCatching {
+        require(tabId != TAB_ALL_ID) { "Select a specific card tab to set a card override" }
+        val normalized = dialDesync?.takeIf { it.mode != DialDesyncMode.INHERIT }
+        val current = load(filesDir)
+        val updated = if (tabId == TAB_MANUAL_ID) {
+            current.copy(manualDialDesync = normalized)
+        } else {
+            val hasSub = current.subscriptions.any { it.id == tabId } ||
+                current.profiles.any { it.subscriptionId == tabId }
+            require(hasSub) { "Card not found" }
+            val nextSubs = if (current.subscriptions.any { it.id == tabId }) {
+                current.subscriptions.map { sub ->
+                    if (sub.id == tabId) sub.copy(dialDesync = normalized) else sub
+                }
+            } else {
+                val name = current.profiles.firstOrNull { it.subscriptionId == tabId }?.subscriptionName
+                    ?: "Card"
+                current.subscriptions + SingBoxSubscription(id = tabId, name = name, dialDesync = normalized)
+            }
+            current.copy(subscriptions = nextSubs)
+        }
+        save(filesDir, updated)
+        updated
+    }
+
+    fun getCardDialDesync(state: SingBoxProfileStoreState, tabId: String): DialDesyncConfig? = when (tabId) {
+        TAB_ALL_ID -> null
+        TAB_MANUAL_ID -> state.manualDialDesync
+        else -> state.subscriptions.firstOrNull { it.id == tabId }?.dialDesync
+    }
+
+    fun resolveEffectiveDialDesync(
+        state: SingBoxProfileStoreState,
+        profile: SingBoxProfile?,
+        globalDefault: DialDesyncConfig = DialDesyncConfig.DEFAULT_OFF
+    ): DialDesyncConfig {
+        val cardOverride = if (profile == null) {
+            null
+        } else if (profile.subscriptionId.isNullOrBlank()) {
+            state.manualDialDesync
+        } else {
+            state.subscriptions.firstOrNull { it.id == profile.subscriptionId }?.dialDesync
+        }
+        return DialDesyncConfig.resolveEffective(
+            configOverride = profile?.dialDesync,
+            cardOverride = cardOverride,
+            globalDefault = globalDefault
+        )
     }
 
     fun sortProfilesByPing(filesDir: File): SingBoxProfileStoreState {

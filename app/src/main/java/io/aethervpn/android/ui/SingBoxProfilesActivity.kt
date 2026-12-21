@@ -39,6 +39,8 @@ import com.google.android.material.textfield.TextInputLayout
 import io.aethervpn.android.R
 import io.aethervpn.android.core.ChainMode
 import io.aethervpn.android.core.DiagnosticsLog
+import io.aethervpn.android.core.DialDesyncConfig
+import io.aethervpn.android.core.DialDesyncMode
 import io.aethervpn.android.core.QrCodeHelper
 import io.aethervpn.android.core.SingBoxConfigParser
 import io.aethervpn.android.core.SingBoxEditableConfig
@@ -222,6 +224,14 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 }
                 R.id.action_singbox_tuning -> {
                     startActivity(Intent(this, SingBoxTuningActivity::class.java))
+                    true
+                }
+                R.id.action_card_dial_desync -> {
+                    if (selectedTabId == SingBoxProfileRepository.TAB_ALL_ID) {
+                        showSnack("Select a specific card tab to configure Dial Desync")
+                    } else {
+                        showCardDialDesyncDialog(selectedTabId, currentCardDisplayName())
+                    }
                     true
                 }
                 R.id.action_speed_probe -> {
@@ -427,7 +437,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 binding.tabLayoutSubscriptions.addTab(tab, id == selectedTabId)
                 if (id != SingBoxProfileRepository.TAB_ALL_ID) {
                     tab.view.setOnLongClickListener {
-                        showRenameCardDialog(id, rawName)
+                        showCardActionsDialog(id, rawName)
                         true
                     }
                 }
@@ -993,6 +1003,252 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun showCardActionsDialog(tabId: String, currentName: String) {
+        val currentDesync = SingBoxProfileRepository.getCardDialDesync(storeState, tabId)
+            ?.summaryLabel()
+            ?: "Inherit"
+        val items = arrayOf(
+            "Rename Card",
+            "DPI Dial Desync ($currentDesync)"
+        )
+        MaterialAlertDialogBuilder(this)
+            .setTitle(currentName)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showRenameCardDialog(tabId, currentName)
+                    1 -> showCardDialDesyncDialog(tabId, currentName)
+                }
+            }
+            .setNegativeButton(R.string.action_cancel, null)
+            .show()
+    }
+
+    private fun showCardDialDesyncDialog(tabId: String, cardName: String) {
+        val current = SingBoxProfileRepository.getCardDialDesync(storeState, tabId)
+            ?: DialDesyncConfig.INHERIT
+        showDialDesyncDialog(
+            title = "Dial Desync • $cardName",
+            subtitle = "Card override applies to all configs in this card set to Inherit. Precedence: Config > Card > Global (Off).",
+            initial = current
+        ) { nextConfig ->
+            lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    SingBoxProfileRepository.updateCardDialDesync(filesDir, tabId, nextConfig)
+                }
+                if (res.isSuccess) {
+                    storeState = res.getOrThrow()
+                    showSnack("Card Dial Desync set to ${nextConfig.summaryLabel()}")
+                } else {
+                    showSnack(res.exceptionOrNull()?.message ?: "Failed to update card Dial Desync")
+                }
+            }
+        }
+    }
+
+    private fun showProfileDialDesyncDialog(profile: SingBoxProfile) {
+        val cardOverride = if (profile.subscriptionId.isNullOrBlank()) {
+            storeState.manualDialDesync
+        } else {
+            storeState.subscriptions.firstOrNull { it.id == profile.subscriptionId }?.dialDesync
+        }
+        val inheritedLabel = (cardOverride?.takeIf { it.mode != DialDesyncMode.INHERIT }
+            ?: DialDesyncConfig.DEFAULT_OFF).summaryLabel()
+        showDialDesyncDialog(
+            title = "Dial Desync • ${profile.name}",
+            subtitle = "Config override takes priority over card override. Inherit currently resolves to: $inheritedLabel.",
+            initial = profile.dialDesync ?: DialDesyncConfig.INHERIT
+        ) { nextConfig ->
+            lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    SingBoxProfileRepository.updateProfileDialDesync(filesDir, profile.id, nextConfig)
+                }
+                if (res.isSuccess) {
+                    val updated = withContext(Dispatchers.IO) { SingBoxProfileRepository.load(filesDir) }
+                    storeState = updated
+                    profileById = updated.profiles.associateBy { it.id }
+                    showSnack("Dial Desync set to ${nextConfig.summaryLabel()}")
+                } else {
+                    showSnack(res.exceptionOrNull()?.message ?: "Failed to update Dial Desync")
+                }
+            }
+        }
+    }
+
+    private fun showDialDesyncDialog(
+        title: String,
+        subtitle: String,
+        initial: DialDesyncConfig,
+        onSave: (DialDesyncConfig) -> Unit
+    ) {
+        val density = resources.displayMetrics.density
+        val padH = (20 * density).toInt()
+        val padV = (8 * density).toInt()
+        val gap = (8 * density).toInt()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, 0)
+        }
+        val tvSubtitle = android.widget.TextView(this).apply {
+            text = subtitle
+            setTextColor(colorTextSecondary)
+            textSize = 12f
+        }
+        container.addView(tvSubtitle)
+
+        val modeGroup = ChipGroup(this).apply {
+            isSingleSelection = true
+            isSelectionRequired = true
+            chipSpacingHorizontal = (6 * density).toInt()
+            setPadding(0, gap, 0, 0)
+        }
+
+        var selectedMode = initial.mode
+        val presetGroup = ChipGroup(this).apply {
+            isSingleSelection = false
+            chipSpacingHorizontal = (6 * density).toInt()
+            setPadding(0, (4 * density).toInt(), 0, 0)
+        }
+
+        val tilParam = TextInputLayout(this).apply {
+            setPadding(0, gap, 0, 0)
+        }
+        val etParam = TextInputEditText(this).apply {
+            maxLines = 1
+            setText(initial.param)
+        }
+        tilParam.addView(etParam)
+
+        val tilTtl = TextInputLayout(this).apply {
+            hint = "Decoy TTL (1..255, default 10)"
+            setPadding(0, gap, 0, 0)
+        }
+        val etTtl = TextInputEditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            maxLines = 1
+            setText(initial.decoyTtl.ifBlank { DialDesyncConfig.DEFAULT_TTL_VALUE })
+        }
+        tilTtl.addView(etTtl)
+
+        fun refreshParamUi(mode: DialDesyncMode) {
+            presetGroup.removeAllViews()
+            when (mode) {
+                DialDesyncMode.INHERIT, DialDesyncMode.OFF -> {
+                    presetGroup.visibility = View.GONE
+                    tilParam.visibility = View.GONE
+                    tilTtl.visibility = View.GONE
+                }
+                DialDesyncMode.DECOY_SNI -> {
+                    presetGroup.visibility = View.VISIBLE
+                    tilParam.visibility = View.VISIBLE
+                    tilTtl.visibility = View.VISIBLE
+                    tilParam.hint = "Decoy SNI (auto or domain)"
+                    if (etParam.text.isNullOrBlank()) etParam.setText("auto")
+                    for (preset in DialDesyncConfig.DECOY_SNI_PRESETS) {
+                        presetGroup.addView(Chip(this).apply {
+                            text = preset
+                            isCheckable = false
+                            setOnClickListener {
+                                etParam.setText(preset)
+                                etParam.setSelection(preset.length)
+                            }
+                        })
+                    }
+                }
+                DialDesyncMode.TCP_OOB -> {
+                    presetGroup.visibility = View.VISIBLE
+                    tilParam.visibility = View.VISIBLE
+                    tilTtl.visibility = View.GONE
+                    tilParam.hint = "Urgent byte list (e.g. 0 or 0,0)"
+                    if (etParam.text.isNullOrBlank()) etParam.setText("0")
+                    for (preset in DialDesyncConfig.OOB_PRESETS) {
+                        presetGroup.addView(Chip(this).apply {
+                            text = preset
+                            isCheckable = false
+                            setOnClickListener {
+                                etParam.setText(preset)
+                                etParam.setSelection(preset.length)
+                            }
+                        })
+                    }
+                }
+                DialDesyncMode.TTL_DESYNC -> {
+                    presetGroup.visibility = View.VISIBLE
+                    tilParam.visibility = View.VISIBLE
+                    tilTtl.visibility = View.GONE
+                    tilParam.hint = "TTL value (1..255, e.g. 10)"
+                    if (etParam.text.isNullOrBlank()) etParam.setText("10")
+                    for (preset in DialDesyncConfig.TTL_PRESETS) {
+                        presetGroup.addView(Chip(this).apply {
+                            text = preset
+                            isCheckable = false
+                            setOnClickListener {
+                                etParam.setText(preset)
+                                etParam.setSelection(preset.length)
+                            }
+                        })
+                    }
+                }
+            }
+        }
+
+        for (mode in DialDesyncMode.entries) {
+            modeGroup.addView(Chip(this).apply {
+                id = View.generateViewId()
+                text = mode.label
+                isCheckable = true
+                isChecked = mode == selectedMode
+                setOnClickListener {
+                    selectedMode = mode
+                    refreshParamUi(mode)
+                }
+            })
+        }
+
+        container.addView(modeGroup)
+        container.addView(presetGroup)
+        container.addView(tilParam)
+        container.addView(tilTtl)
+        refreshParamUi(selectedMode)
+
+        val tvNote = android.widget.TextView(this).apply {
+            text = "Unprivileged Android compatible (IP_TTL / MSG_OOB / memfd+sendfile; no root required)."
+            setTextColor(colorTextSecondary)
+            textSize = 11f
+            setPadding(0, gap, 0, 0)
+        }
+        container.addView(tvNote)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setView(container)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_save) { _, _ ->
+                val rawParam = etParam.text?.toString()?.trim().orEmpty()
+                val rawTtl = etTtl.text?.toString()?.trim().orEmpty()
+                    .ifBlank { DialDesyncConfig.DEFAULT_TTL_VALUE }
+                val next = when (selectedMode) {
+                    DialDesyncMode.INHERIT -> DialDesyncConfig.INHERIT
+                    DialDesyncMode.OFF -> DialDesyncConfig.DEFAULT_OFF
+                    DialDesyncMode.DECOY_SNI -> DialDesyncConfig(
+                        mode = DialDesyncMode.DECOY_SNI,
+                        param = rawParam.ifBlank { DialDesyncConfig.DEFAULT_DECOY_SNI },
+                        decoyTtl = rawTtl
+                    )
+                    DialDesyncMode.TCP_OOB -> DialDesyncConfig(
+                        mode = DialDesyncMode.TCP_OOB,
+                        param = rawParam.ifBlank { DialDesyncConfig.DEFAULT_OOB_SPEC }
+                    )
+                    DialDesyncMode.TTL_DESYNC -> DialDesyncConfig(
+                        mode = DialDesyncMode.TTL_DESYNC,
+                        param = rawParam.ifBlank { DialDesyncConfig.DEFAULT_TTL_VALUE }
+                    )
+                }
+                onSave(next)
+            }
+            .show()
+    }
+
     private fun showRenameCardDialog(tabId: String, currentName: String) {
         val density = resources.displayMetrics.density
         val padH = (20 * density).toInt()
@@ -1413,12 +1669,17 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                                 testingIds.add(profile.id)
                                 testErrors.remove(profile.id)
 
+                                val effectiveDesync = SingBoxProfileRepository.resolveEffectiveDialDesync(
+                                    state = storeState,
+                                    profile = profile
+                                )
                                 val result = SingBoxEngineManager.runEphemeralUrlLatencyTest(
                                     context = this@SingBoxProfilesActivity,
                                     config = resolvedCfg,
                                     rawUriOrJson = profile.rawUriOrJson,
                                     testUrl = testUrl,
-                                    timeoutMs = SingBoxEngineManager.EPHEMERAL_TEST_TIMEOUT_MS
+                                    timeoutMs = SingBoxEngineManager.EPHEMERAL_TEST_TIMEOUT_MS,
+                                    dialDesync = effectiveDesync
                                 )
 
                                 if (result.isSuccess) {
@@ -1605,12 +1866,17 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             var lastProgressUiMs = 0L
             try {
                 val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@SingBoxProfilesActivity) }
+                val effectiveDesync = SingBoxProfileRepository.resolveEffectiveDialDesync(
+                    state = storeState,
+                    profile = profile
+                )
                 val result = withContext(Dispatchers.IO) {
                     withTimeoutOrNull(42_000L) {
                         SingBoxEngineManager.runEphemeralTraceAndSpeedTest(
                             context = this@SingBoxProfilesActivity,
                             config = cfg,
                             rawUriOrJson = profile.rawUriOrJson,
+                            dialDesync = effectiveDesync,
                             onSpeedProgress = { progress ->
                                 val now = SystemClock.uptimeMillis()
                                 if (now - lastProgressUiMs >= 350L || progress.percent >= 100) {
@@ -1684,7 +1950,12 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val jsonResult = withContext(Dispatchers.IO) {
                 val cfg = VpnConfig.load(this@SingBoxProfilesActivity)
-                SingBoxConfigParser.exportPrettyRuntimeConfig(profile.rawUriOrJson, cfg)
+                val effectiveDesync = SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, profile)
+                SingBoxConfigParser.exportPrettyRuntimeConfig(
+                    rawUriOrJson = profile.rawUriOrJson,
+                    config = cfg,
+                    dialDesync = effectiveDesync
+                )
             }
             if (jsonResult.isFailure) {
                 showSnack("Failed to generate JSON: ${jsonResult.exceptionOrNull()?.message ?: "unknown error"}")
@@ -1815,10 +2086,11 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 PopupMenu(this@SingBoxProfilesActivity, anchor).apply {
                     menu.add(0, 1, 0, R.string.action_test)
                     menu.add(0, 2, 1, R.string.action_edit_profile)
-                    menu.add(0, 3, 2, R.string.action_share_qr)
-                    menu.add(0, 4, 3, R.string.action_copy_uri)
-                    menu.add(0, 5, 4, R.string.action_export_singbox_json)
-                    menu.add(0, 6, 5, R.string.action_delete)
+                    menu.add(0, 7, 2, R.string.action_dial_desync)
+                    menu.add(0, 3, 3, R.string.action_share_qr)
+                    menu.add(0, 4, 4, R.string.action_copy_uri)
+                    menu.add(0, 5, 5, R.string.action_export_singbox_json)
+                    menu.add(0, 6, 6, R.string.action_delete)
                     setOnMenuItemClickListener { menuItem ->
                         when (menuItem.itemId) {
                             1 -> {
@@ -1827,6 +2099,10 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                             }
                             2 -> {
                                 showProfileSheet(p)
+                                true
+                            }
+                            7 -> {
+                                showProfileDialDesyncDialog(p)
                                 true
                             }
                             3 -> {

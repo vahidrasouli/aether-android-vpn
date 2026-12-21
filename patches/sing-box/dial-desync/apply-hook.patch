@@ -1,0 +1,13 @@
+diff --git a/common/dialer/default.go b/common/dialer/default.go
+--- a/common/dialer/default.go
++++ b/common/dialer/default.go
+@@ -362,6 +362,9 @@ func (d *DefaultDialer) ListenPacketCompat(network, address string) (net.PacketC
+ }
+ 
+ func trackConn(conn net.Conn, err error) (net.Conn, error) {
++	if err == nil {
++		conn = wrapDialDesync(conn)
++	}
+ 	if !conntrack.Enabled || err != nil {
+ 		return conn, err
+ 	}

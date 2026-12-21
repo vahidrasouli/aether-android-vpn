@@ -34,6 +34,27 @@ fi
 
 pushd "${SINGBOX_SRC_DIR}" >/dev/null
 
+# Apply modular DPI Dial Desync patch (pinned to sing-box v1.12.25)
+DESYNC_PATCH_DIR="${ROOT_DIR}/patches/sing-box/dial-desync"
+EXPECTED_SINGBOX_VERSION="v1.12.25"
+if [ -d "${DESYNC_PATCH_DIR}" ]; then
+  if [ "${SINGBOX_VERSION}" != "${EXPECTED_SINGBOX_VERSION}" ]; then
+    echo "[!] ERROR: Dial Desync patch expects sing-box ${EXPECTED_SINGBOX_VERSION}, got ${SINGBOX_VERSION}. Re-verify patches/sing-box/dial-desync/apply-hook.patch before building." >&2
+    exit 1
+  fi
+  echo "[*] Applying modular DPI Dial Desync patch..."
+  cp -f "${DESYNC_PATCH_DIR}/dial_desync.go" "common/dialer/dial_desync.go"
+  if git apply --reverse --check "${DESYNC_PATCH_DIR}/apply-hook.patch" >/dev/null 2>&1; then
+    echo "[*] Dial Desync hook already applied."
+  elif git apply --check "${DESYNC_PATCH_DIR}/apply-hook.patch" >/dev/null 2>&1; then
+    git apply "${DESYNC_PATCH_DIR}/apply-hook.patch"
+    echo "[+] Applied Dial Desync hook cleanly."
+  else
+    echo "[!] ERROR: Failed to apply patches/sing-box/dial-desync/apply-hook.patch — upstream sing-box context shifted!" >&2
+    exit 1
+  fi
+fi
+
 LDFLAGS="-s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=${SINGBOX_VERSION#v} -X runtime.godebugDefault=multipathtcp=0,tlssha1=1"
 if go version | grep -qE "go1\.(2[3-9]|[3-9][0-9])"; then
   LDFLAGS="${LDFLAGS} -checklinkname=0"
