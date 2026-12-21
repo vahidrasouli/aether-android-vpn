@@ -70,7 +70,7 @@ async fn main() {
             Some((k, v)) => (k, Some(v.to_owned())),
             None => (stripped, None),
         };
-        let next_val = || {
+        let mut next_val = || {
             inline
                 .clone()
                 .or_else(|| args.next())
