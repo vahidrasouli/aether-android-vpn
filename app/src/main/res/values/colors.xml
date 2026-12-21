@@ -51,5 +51,22 @@
     <color name="cyan_glow">#00D4FF</color>
     <color name="emerald_glow">#00E5A3</color>
 
+    <!-- Model B: Compact Soft Glass / Midnight Silver Network Activity -->
+    <color name="network_activity_outer_bg">#111820</color>
+    <color name="network_activity_card_bg">#192831</color>
+    <color name="network_activity_card_border">#34444B</color>
+    <color name="network_activity_reflection">#60747A</color>
+    <color name="network_activity_header">#B9C8CE</color>
+    <color name="network_activity_download">#91CFC8</color>
+    <color name="network_activity_upload">#B5C0CB</color>
+    <color name="network_activity_footer">#758A93</color>
+
+    <!-- Midnight Silver - Soft Matte Bottom Navigation -->
+    <color name="nav_bg">#222832</color>
+    <color name="nav_active_bg">#596372</color>
+    <color name="nav_border">#353D49</color>
+    <color name="nav_inactive_fg">#AEB6C2</color>
+    <color name="nav_active_fg">#FFFFFF</color>
+
     <color name="log_text">#E6EDF3</color>
 </resources>

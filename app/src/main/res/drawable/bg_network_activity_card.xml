@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/network_activity_card_bg" />
+            <corners android:radius="12dp" />
+            <stroke
+                android:width="0.5dp"
+                android:color="@color/network_activity_card_border" />
+        </shape>
+    </item>
+    <!-- Barely visible, static, thin top glass reflection -->
+    <item
+        android:height="1dp"
+        android:gravity="top"
+        android:left="12dp"
+        android:right="12dp"
+        android:top="0.5dp">
+        <shape android:shape="rectangle">
+            <solid android:color="#2660747A" />
+        </shape>
+    </item>
+</layer-list>

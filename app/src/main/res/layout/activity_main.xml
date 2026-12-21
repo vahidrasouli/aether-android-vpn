@@ -734,116 +734,207 @@
                         android:textSize="12.5sp" />
                 </com.google.android.material.card.MaterialCardView>
 
-                <!-- Dual Speed Cards (Download & Upload) with Live Mini Sparklines -->
+                <!-- Model B: Compact Soft Glass / Midnight Silver Network Activity -->
                 <LinearLayout
+                    android:id="@+id/cardNetworkActivity"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:orientation="horizontal">
+                    android:background="@drawable/bg_network_activity_container"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:id="@+id/tvNetworkActivityHeader"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFamily="sans-serif-medium"
+                        android:letterSpacing="0.08"
+                        android:maxLines="1"
+                        android:text="@string/network_activity_header"
+                        android:textAllCaps="true"
+                        android:textColor="@color/network_activity_header"
+                        android:textSize="10sp" />
 
                     <LinearLayout
-                        android:id="@+id/cardDownload"
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="5dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_glass_card_cyan"
-                        android:orientation="vertical"
-                        android:padding="12dp">
+                        android:layout_marginTop="8dp"
+                        android:baselineAligned="false"
+                        android:orientation="horizontal">
 
                         <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
+                            android:id="@+id/cardDownload"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginEnd="4dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_network_activity_card"
+                            android:orientation="vertical"
+                            android:padding="8dp">
 
-                            <ImageView
-                                android:layout_width="15dp"
-                                android:layout_height="15dp"
-                                android:contentDescription="@null"
-                                android:src="@drawable/ic_arrow_down_24"
-                                app:tint="@color/cyan_glow" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
+                            <LinearLayout
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="5dp"
-                                android:text="@string/label_download"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11.5sp" />
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:layout_width="12dp"
+                                    android:layout_height="12dp"
+                                    android:contentDescription="@null"
+                                    android:src="@drawable/ic_arrow_down_24"
+                                    app:tint="@color/network_activity_download" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="4dp"
+                                    android:ellipsize="end"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:letterSpacing="0.06"
+                                    android:maxLines="1"
+                                    android:text="@string/label_download"
+                                    android:textAllCaps="true"
+                                    android:textColor="@color/network_activity_download"
+                                    android:textSize="9.5sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:baselineAligned="true"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/tvTrafficDownload"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:ellipsize="end"
+                                    android:fontFamily="sans-serif-light"
+                                    android:fontFeatureSettings="tnum"
+                                    android:includeFontPadding="false"
+                                    android:maxLines="1"
+                                    android:text="0"
+                                    android:textColor="@color/network_activity_download"
+                                    android:textSize="20sp" />
+
+                                <TextView
+                                    android:id="@+id/tvTrafficDownloadUnit"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="3dp"
+                                    android:alpha="0.82"
+                                    android:fontFamily="sans-serif"
+                                    android:includeFontPadding="false"
+                                    android:maxLines="1"
+                                    android:text="B/s"
+                                    android:textColor="@color/network_activity_download"
+                                    android:textSize="10sp" />
+                            </LinearLayout>
+
+                            <io.aethervpn.android.ui.MiniSparklineView
+                                android:id="@+id/sparklineDownload"
+                                android:layout_width="match_parent"
+                                android:layout_height="13dp"
+                                android:layout_marginTop="6dp" />
                         </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/tvTrafficDownload"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:fontFamily="monospace"
-                            android:fontFeatureSettings="tnum"
-                            android:maxLines="1"
-                            android:text="0 B/s"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <io.aethervpn.android.ui.MiniSparklineView
-                            android:id="@+id/sparklineDownload"
-                            android:layout_width="match_parent"
-                            android:layout_height="28dp"
-                            android:layout_marginTop="6dp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/cardUpload"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="5dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_glass_card_emerald"
-                        android:orientation="vertical"
-                        android:padding="12dp">
 
                         <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
+                            android:id="@+id/cardUpload"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_network_activity_card"
+                            android:orientation="vertical"
+                            android:padding="8dp">
 
-                            <ImageView
-                                android:layout_width="15dp"
-                                android:layout_height="15dp"
-                                android:contentDescription="@null"
-                                android:src="@drawable/ic_arrow_up_24"
-                                app:tint="@color/emerald_glow" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
+                            <LinearLayout
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="5dp"
-                                android:text="@string/label_upload"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11.5sp" />
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:layout_width="12dp"
+                                    android:layout_height="12dp"
+                                    android:contentDescription="@null"
+                                    android:src="@drawable/ic_arrow_up_24"
+                                    app:tint="@color/network_activity_upload" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="4dp"
+                                    android:ellipsize="end"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:letterSpacing="0.06"
+                                    android:maxLines="1"
+                                    android:text="@string/label_upload"
+                                    android:textAllCaps="true"
+                                    android:textColor="@color/network_activity_upload"
+                                    android:textSize="9.5sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:baselineAligned="true"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/tvTrafficUpload"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:ellipsize="end"
+                                    android:fontFamily="sans-serif-light"
+                                    android:fontFeatureSettings="tnum"
+                                    android:includeFontPadding="false"
+                                    android:maxLines="1"
+                                    android:text="0"
+                                    android:textColor="@color/network_activity_upload"
+                                    android:textSize="20sp" />
+
+                                <TextView
+                                    android:id="@+id/tvTrafficUploadUnit"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="3dp"
+                                    android:alpha="0.82"
+                                    android:fontFamily="sans-serif"
+                                    android:includeFontPadding="false"
+                                    android:maxLines="1"
+                                    android:text="B/s"
+                                    android:textColor="@color/network_activity_upload"
+                                    android:textSize="10sp" />
+                            </LinearLayout>
+
+                            <io.aethervpn.android.ui.MiniSparklineView
+                                android:id="@+id/sparklineUpload"
+                                android:layout_width="match_parent"
+                                android:layout_height="13dp"
+                                android:layout_marginTop="6dp" />
                         </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/tvTrafficUpload"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:fontFamily="monospace"
-                            android:fontFeatureSettings="tnum"
-                            android:maxLines="1"
-                            android:text="0 B/s"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <io.aethervpn.android.ui.MiniSparklineView
-                            android:id="@+id/sparklineUpload"
-                            android:layout_width="match_parent"
-                            android:layout_height="28dp"
-                            android:layout_marginTop="6dp" />
                     </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvNetworkActivityFooter"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:ellipsize="end"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:letterSpacing="0.10"
+                        android:maxLines="1"
+                        android:text="@string/network_activity_footer"
+                        android:textAllCaps="true"
+                        android:textColor="@color/network_activity_footer"
+                        android:textSize="9sp" />
                 </LinearLayout>
 
                 <!-- Quick-Switch Mode Strip -->
@@ -958,25 +1049,118 @@
             android:layout="@layout/layout_tab_soar" />
     </FrameLayout>
 
-    <!-- Floating Glassy Pill Bottom Navigation Bar (Always Visible) -->
+    <!-- Midnight Silver - Soft Matte Compact Luxury Bottom Navigation Bar -->
     <FrameLayout
         android:id="@+id/bottom_nav_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="18dp"
-        android:layout_marginBottom="12dp">
+        android:layout_marginBottom="12dp"
+        android:layoutDirection="ltr">
 
-        <com.google.android.material.bottomnavigation.BottomNavigationView
+        <FrameLayout
             android:id="@+id/bottomNav"
             android:layout_width="match_parent"
-            android:layout_height="60dp"
+            android:layout_height="44dp"
             android:background="@drawable/bg_floating_bottom_bar"
-            android:elevation="8dp"
-            app:itemActiveIndicatorStyle="@style/Widget.Aether.NavIndicator"
-            app:itemIconSize="21dp"
-            app:itemIconTint="@color/cyan_glow"
-            app:itemTextColor="@color/text_primary"
-            app:labelVisibilityMode="labeled"
-            app:menu="@menu/bottom_nav_menu" />
+            android:clipToPadding="false"
+            android:layoutDirection="ltr"
+            android:paddingHorizontal="4dp">
+
+            <!-- Sliding active pill indicator (50% height corner radius) -->
+            <View
+                android:id="@+id/navActivePill"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_gravity="start|center_vertical"
+                android:layout_marginVertical="4dp"
+                android:background="@drawable/bg_nav_active_indicator"
+                android:importantForAccessibility="no" />
+
+            <!-- Equal-width horizontal tab items: Home (LEFT), Settings (RIGHT) -->
+            <LinearLayout
+                android:id="@+id/navItemsRow"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:baselineAligned="false"
+                android:gravity="center_vertical"
+                android:layoutDirection="ltr"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/navTabHome"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:contentDescription="@string/nav_home"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="12dp">
+
+                    <ImageView
+                        android:id="@+id/ivNavHome"
+                        android:layout_width="15dp"
+                        android:layout_height="15dp"
+                        android:contentDescription="@null"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_home_24"
+                        app:tint="@color/nav_active_fg" />
+
+                    <TextView
+                        android:id="@+id/tvNavHome"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:ellipsize="end"
+                        android:fontFamily="sans-serif-medium"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="@string/nav_home"
+                        android:textAllCaps="false"
+                        android:textColor="@color/nav_active_fg"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/navTabSettings"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:contentDescription="@string/nav_settings"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="12dp">
+
+                    <ImageView
+                        android:id="@+id/ivNavSettings"
+                        android:layout_width="15dp"
+                        android:layout_height="15dp"
+                        android:contentDescription="@null"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_settings_24"
+                        app:tint="@color/nav_inactive_fg" />
+
+                    <TextView
+                        android:id="@+id/tvNavSettings"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:ellipsize="end"
+                        android:fontFamily="sans-serif"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="@string/nav_settings"
+                        android:textAllCaps="false"
+                        android:textColor="@color/nav_inactive_fg"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </FrameLayout>
     </FrameLayout>
 </LinearLayout>

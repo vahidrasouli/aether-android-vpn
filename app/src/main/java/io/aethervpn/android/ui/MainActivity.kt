@@ -1,6 +1,7 @@
 package io.aethervpn.android.ui
 
 import android.Manifest
+import android.animation.ArgbEvaluator
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.ClipData
@@ -26,6 +27,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
@@ -138,6 +140,15 @@ class MainActivity : AppCompatActivity() {
     private var speedCompareJob: Job? = null
     private var currentTabId: Int = R.id.nav_home
     private val currentTabFlow = MutableStateFlow(R.id.nav_home)
+    private var navActiveTabId: Int = R.id.nav_home
+    private var navTransitionAnimator: ValueAnimator? = null
+    private val navArgbEvaluator = ArgbEvaluator()
+    private val navActiveTypeface: Typeface by lazy(LazyThreadSafetyMode.NONE) {
+        Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+    private val navInactiveTypeface: Typeface by lazy(LazyThreadSafetyMode.NONE) {
+        Typeface.create("sans-serif", Typeface.NORMAL)
+    }
     private var isSoarQuickSelected: Boolean = false
     private var isBindingQuickSwitch: Boolean = false
     private lateinit var soarTabController: SoarTabController
@@ -346,6 +357,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         stopOrbPulse()
+        navTransitionAnimator?.cancel()
+        navTransitionAnimator = null
         delayProbeJob?.cancel()
         debounceSaveJob?.cancel()
         speedCompareJob?.cancel()
@@ -372,9 +385,6 @@ class MainActivity : AppCompatActivity() {
             }
             windowInsets
         }
-        // Prevent BottomNavigationView from consuming navigationBars bottom padding internally
-        // inside its fixed 60dp height, which would push icons/labels off-screen.
-        ViewCompat.setOnApplyWindowInsetsListener(binding.bottomNav) { _, insets -> insets }
     }
 
     private fun setupBackNavigation() {
@@ -385,7 +395,7 @@ class MainActivity : AppCompatActivity() {
                         switchToInlineTab(R.id.nav_settings)
                     }
                     currentTabId != R.id.nav_home -> {
-                        binding.bottomNav.selectedItemId = R.id.nav_home
+                        selectBottomNavTab(R.id.nav_home, animate = true)
                     }
                     else -> {
                         isEnabled = false
@@ -398,16 +408,84 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupNavigation() {
-        binding.bottomNav.setOnItemSelectedListener { item ->
-            switchToInlineTab(item.itemId)
-            true
-        }
-        binding.bottomNav.setOnItemReselectedListener { item ->
-            if (item.itemId == R.id.nav_settings &&
-                (currentTabId == R.id.nav_soar || currentTabId == R.id.nav_logs)
-            ) {
-                switchToInlineTab(R.id.nav_settings)
+        binding.navItemsRow.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val halfWidth = v.width / 2
+            if (halfWidth > 0 && binding.navActivePill.layoutParams.width != halfWidth) {
+                binding.navActivePill.updateLayoutParams {
+                    width = halfWidth
+                }
+                binding.navActivePill.translationX =
+                    if (navActiveTabId == R.id.nav_home) 0f else halfWidth.toFloat()
             }
+        }
+        binding.navTabHome.setOnClickListener {
+            if (currentTabId != R.id.nav_home) {
+                selectBottomNavTab(R.id.nav_home, animate = true)
+            }
+        }
+        binding.navTabSettings.setOnClickListener {
+            when (currentTabId) {
+                R.id.nav_soar, R.id.nav_logs -> switchToInlineTab(R.id.nav_settings)
+                R.id.nav_settings -> Unit
+                else -> selectBottomNavTab(R.id.nav_settings, animate = true)
+            }
+        }
+        applyBottomNavSelection(R.id.nav_home, animate = false)
+    }
+
+    private fun selectBottomNavTab(tabId: Int, animate: Boolean) {
+        applyBottomNavSelection(tabId, animate = animate)
+        switchToInlineTab(tabId)
+    }
+
+    private fun applyBottomNavSelection(targetTabId: Int, animate: Boolean) {
+        val navTab = if (targetTabId == R.id.nav_home) R.id.nav_home else R.id.nav_settings
+        navActiveTabId = navTab
+        val isHome = navTab == R.id.nav_home
+
+        binding.navTabHome.isSelected = isHome
+        binding.navTabSettings.isSelected = !isHome
+        binding.tvNavHome.typeface = if (isHome) navActiveTypeface else navInactiveTypeface
+        binding.tvNavSettings.typeface = if (isHome) navInactiveTypeface else navActiveTypeface
+
+        val targetX = if (isHome) 0f else binding.navActivePill.width.toFloat()
+        val activeColor = ContextCompat.getColor(this, R.color.nav_active_fg)
+        val inactiveColor = ContextCompat.getColor(this, R.color.nav_inactive_fg)
+
+        navTransitionAnimator?.cancel()
+        navTransitionAnimator = null
+
+        if (!animate || binding.navActivePill.width == 0) {
+            binding.navActivePill.translationX = targetX
+            val homeColor = if (isHome) activeColor else inactiveColor
+            val settingsColor = if (isHome) inactiveColor else activeColor
+            binding.tvNavHome.setTextColor(homeColor)
+            binding.ivNavHome.imageTintList = ColorStateList.valueOf(homeColor)
+            binding.tvNavSettings.setTextColor(settingsColor)
+            binding.ivNavSettings.imageTintList = ColorStateList.valueOf(settingsColor)
+            return
+        }
+
+        val startX = binding.navActivePill.translationX
+        val startHomeColor = binding.tvNavHome.currentTextColor
+        val startSettingsColor = binding.tvNavSettings.currentTextColor
+        val endHomeColor = if (isHome) activeColor else inactiveColor
+        val endSettingsColor = if (isHome) inactiveColor else activeColor
+
+        navTransitionAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 180L
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener { animator ->
+                val f = animator.animatedFraction
+                binding.navActivePill.translationX = startX + (targetX - startX) * f
+                val homeColor = navArgbEvaluator.evaluate(f, startHomeColor, endHomeColor) as Int
+                val settingsColor = navArgbEvaluator.evaluate(f, startSettingsColor, endSettingsColor) as Int
+                binding.tvNavHome.setTextColor(homeColor)
+                binding.ivNavHome.imageTintList = ColorStateList.valueOf(homeColor)
+                binding.tvNavSettings.setTextColor(settingsColor)
+                binding.ivNavSettings.imageTintList = ColorStateList.valueOf(settingsColor)
+            }
+            start()
         }
     }
 
@@ -1256,8 +1334,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupHomeHeaderAndActions() {
-        binding.sparklineDownload.setLineColor(ContextCompat.getColor(this, R.color.cyan_glow))
-        binding.sparklineUpload.setLineColor(ContextCompat.getColor(this, R.color.emerald_glow))
+        binding.sparklineDownload.setLineColor(
+            ContextCompat.getColor(this, R.color.network_activity_download)
+        )
+        binding.sparklineUpload.setLineColor(
+            ContextCompat.getColor(this, R.color.network_activity_upload)
+        )
 
         binding.tvHomeVersionText.text = "v${BuildConfig.VERSION_NAME}"
         binding.pillHomeVersion.setOnClickListener {
@@ -1690,8 +1772,11 @@ class MainActivity : AppCompatActivity() {
             lastRxBytes = -1L
             lastTxBytes = -1L
             lastStatsAtMs = 0L
-            binding.tvTrafficDownload.text = "0 B/s"
-            binding.tvTrafficUpload.text = "0 B/s"
+            val zeroSpeed = HomeTelemetry.formatSpeedParts(0L)
+            binding.tvTrafficDownload.text = zeroSpeed.value
+            binding.tvTrafficDownloadUnit.text = zeroSpeed.unit
+            binding.tvTrafficUpload.text = zeroSpeed.value
+            binding.tvTrafficUploadUnit.text = zeroSpeed.unit
             binding.sparklineDownload.reset()
             binding.sparklineUpload.reset()
             binding.tvDelayPill.text = getString(R.string.delay_tap_short)
@@ -1833,11 +1918,15 @@ class MainActivity : AppCompatActivity() {
         val stats = AetherVpnService.readLiveStats()
         val now = System.currentTimeMillis()
         if (lastRxBytes >= 0L && now > lastStatsAtMs) {
-            val dtSec = ((now - lastStatsAtMs) / 1000.0).coerceAtLeast(0.5)
-            val rxRate = ((stats.rxBytes - lastRxBytes).coerceAtLeast(0L) / dtSec).toLong()
-            val txRate = ((stats.txBytes - lastTxBytes).coerceAtLeast(0L) / dtSec).toLong()
-            binding.tvTrafficDownload.text = HomeTelemetry.formatSpeed(rxRate)
-            binding.tvTrafficUpload.text = HomeTelemetry.formatSpeed(txRate)
+            val elapsedMs = now - lastStatsAtMs
+            val rxRate = HomeTelemetry.computeSafeRateBytesPerSec(stats.rxBytes, lastRxBytes, elapsedMs)
+            val txRate = HomeTelemetry.computeSafeRateBytesPerSec(stats.txBytes, lastTxBytes, elapsedMs)
+            val rxFormatted = HomeTelemetry.formatSpeedParts(rxRate)
+            val txFormatted = HomeTelemetry.formatSpeedParts(txRate)
+            binding.tvTrafficDownload.text = rxFormatted.value
+            binding.tvTrafficDownloadUnit.text = rxFormatted.unit
+            binding.tvTrafficUpload.text = txFormatted.value
+            binding.tvTrafficUploadUnit.text = txFormatted.unit
             binding.sparklineDownload.pushSample(rxRate.toFloat())
             binding.sparklineUpload.pushSample(txRate.toFloat())
         }

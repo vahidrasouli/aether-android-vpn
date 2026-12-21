@@ -160,14 +160,30 @@ object HomeTelemetry {
         }
     }
 
-    fun formatSpeed(bytesPerSec: Long): String {
+    data class FormattedSpeed(val value: String, val unit: String)
+
+    fun formatSpeedParts(bytesPerSec: Long): FormattedSpeed {
         val b = bytesPerSec.coerceAtLeast(0L)
         return when {
-            b < 1024L -> "$b B/s"
-            b < 1024L * 1024L -> String.format(Locale.US, "%.0f KB/s", b / 1024.0)
-            b < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.2f MB/s", b / (1024.0 * 1024.0))
-            else -> String.format(Locale.US, "%.2f GB/s", b / (1024.0 * 1024.0 * 1024.0))
+            b < 1024L -> FormattedSpeed("$b", "B/s")
+            b < 1024L * 1024L -> FormattedSpeed(String.format(Locale.US, "%.0f", b / 1024.0), "KB/s")
+            b < 1024L * 1024L * 1024L -> FormattedSpeed(String.format(Locale.US, "%.2f", b / (1024.0 * 1024.0)), "MB/s")
+            else -> FormattedSpeed(String.format(Locale.US, "%.2f", b / (1024.0 * 1024.0 * 1024.0)), "GB/s")
         }
+    }
+
+    fun formatSpeed(bytesPerSec: Long): String {
+        val parts = formatSpeedParts(bytesPerSec)
+        return "${parts.value} ${parts.unit}"
+    }
+
+    /** Computes non-negative bytes/sec rate safely, returning 0L on invalid elapsed time or counter reset. */
+    fun computeSafeRateBytesPerSec(currentBytes: Long, previousBytes: Long, elapsedMs: Long): Long {
+        if (previousBytes < 0L || elapsedMs <= 0L) return 0L
+        val delta = (currentBytes - previousBytes).coerceAtLeast(0L)
+        val dtSec = (elapsedMs / 1000.0).coerceAtLeast(0.5)
+        val raw = delta / dtSec
+        return if (raw.isFinite() && raw >= 0.0) raw.toLong() else 0L
     }
 
     fun formatDuration(seconds: Long): String {

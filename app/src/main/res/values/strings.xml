@@ -134,6 +134,8 @@
     <string name="label_your_ip">Your IP</string>
     <string name="label_download">Download</string>
     <string name="label_upload">Upload</string>
+    <string name="network_activity_header">NETWORK ACTIVITY</string>
+    <string name="network_activity_footer">LIVE NETWORK TRAFFIC</string>
     <string name="label_connected_for">Connected for</string>
     <string name="delay_tap_short">Tap</string>
     <string name="action_copy_ip">Copy IP</string>

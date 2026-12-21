@@ -219,6 +219,27 @@ class HomeTelemetryTest {
         assertEquals("512 B/s", HomeTelemetry.formatSpeed(512L))
         assertEquals("320 KB/s", HomeTelemetry.formatSpeed(320L * 1024L))
         assertEquals("2.45 MB/s", HomeTelemetry.formatSpeed((2.45 * 1024 * 1024).toLong()))
+
+        assertEquals(HomeTelemetry.FormattedSpeed("0", "B/s"), HomeTelemetry.formatSpeedParts(0L))
+        assertEquals(HomeTelemetry.FormattedSpeed("512", "B/s"), HomeTelemetry.formatSpeedParts(512L))
+        assertEquals(HomeTelemetry.FormattedSpeed("320", "KB/s"), HomeTelemetry.formatSpeedParts(320L * 1024L))
+        assertEquals(
+            HomeTelemetry.FormattedSpeed("2.45", "MB/s"),
+            HomeTelemetry.formatSpeedParts((2.45 * 1024 * 1024).toLong())
+        )
+        assertEquals(
+            HomeTelemetry.FormattedSpeed("1.50", "GB/s"),
+            HomeTelemetry.formatSpeedParts((1.50 * 1024 * 1024 * 1024).toLong())
+        )
+    }
+
+    @Test
+    fun computeSafeRate_handlesCounterResetAndInvalidInputs() {
+        assertEquals(1024L, HomeTelemetry.computeSafeRateBytesPerSec(2048L, 1024L, 1000L))
+        assertEquals(0L, HomeTelemetry.computeSafeRateBytesPerSec(500L, 1000L, 1000L))
+        assertEquals(0L, HomeTelemetry.computeSafeRateBytesPerSec(1000L, -1L, 1000L))
+        assertEquals(0L, HomeTelemetry.computeSafeRateBytesPerSec(1000L, 0L, 0L))
+        assertEquals(0L, HomeTelemetry.computeSafeRateBytesPerSec(1000L, 0L, -500L))
     }
 
     @Test
@@ -230,6 +251,25 @@ class HomeTelemetryTest {
         assertEquals(0.2f, norm[0], 0.001f)
         assertEquals(0.5f, norm[1], 0.001f)
         assertEquals(1.0f, norm[2], 0.001f)
+    }
+
+    @Test
+    fun miniSparkline_smoothScalingPreservesNormalTrafficDuringSpikes() {
+        assertEquals(emptyList<Float>(), SparklineMath.normalizeSamplesSmooth(emptyList()))
+        assertEquals(
+            listOf(0f, 0f, 0f, 0f),
+            SparklineMath.normalizeSamplesSmooth(listOf(0f, -5f, Float.NaN, Float.POSITIVE_INFINITY))
+        )
+        val smooth = SparklineMath.normalizeSamplesSmooth(listOf(500f, 10_000f))
+        assertEquals(2, smooth.size)
+        assertEquals(0.2236f, smooth[0], 0.002f)
+        assertEquals(1.0f, smooth[1], 0.001f)
+
+        val out = FloatArray(3)
+        SparklineMath.normalizeIntoSmooth(floatArrayOf(0f, 25f, 100f), 3, out)
+        assertEquals(0f, out[0], 0.001f)
+        assertEquals(0.5f, out[1], 0.001f)
+        assertEquals(1.0f, out[2], 0.001f)
     }
 
     @Test
