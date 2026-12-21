@@ -936,56 +936,6 @@
                         android:textColor="@color/network_activity_footer"
                         android:textSize="9sp" />
                 </LinearLayout>
-
-                <!-- Quick-Switch Mode Strip -->
-                <HorizontalScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:clipToPadding="false"
-                    android:scrollbars="none">
-
-                    <com.google.android.material.chip.ChipGroup
-                        android:id="@+id/chipGroupQuickSwitch"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        app:selectionRequired="false"
-                        app:singleLine="true"
-                        app:singleSelection="true">
-
-                        <com.google.android.material.chip.Chip
-                            android:id="@+id/chipQuickWarp"
-                            style="@style/Widget.Aether.Chip.Choice.Compact"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:checkable="true"
-                            android:text="@string/quick_mode_warp" />
-
-                        <com.google.android.material.chip.Chip
-                            android:id="@+id/chipQuickWarpSingbox"
-                            style="@style/Widget.Aether.Chip.Choice.Compact"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:checkable="true"
-                            android:text="@string/quick_mode_warp_singbox" />
-
-                        <com.google.android.material.chip.Chip
-                            android:id="@+id/chipQuickSoar"
-                            style="@style/Widget.Aether.Chip.Choice.Compact"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:checkable="true"
-                            android:text="@string/quick_mode_soar" />
-
-                        <com.google.android.material.chip.Chip
-                            android:id="@+id/chipQuickPsiphon"
-                            style="@style/Widget.Aether.Chip.Choice.Compact"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:checkable="true"
-                            android:text="@string/quick_mode_psiphon" />
-                    </com.google.android.material.chip.ChipGroup>
-                </HorizontalScrollView>
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
 

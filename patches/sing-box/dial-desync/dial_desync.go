@@ -4,9 +4,13 @@ package dialer
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/tls"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
@@ -31,20 +35,23 @@ const (
 	dialDesyncAckLimit       = 5 * time.Second
 	dialDesyncSettleMin      = 5 * time.Millisecond
 	dialDesyncSettleMax      = 500 * time.Millisecond
+	dialDesyncRequestBytes   = 1200
 	tlsRecordHeaderSize      = 5
 	tlsHandshakeHeaderSize   = 4
 	tlsRecordHandshake       = 0x16
 	tlsHandshakeClientHello  = 0x01
 	tlsSessionIdOffset       = tlsRecordHeaderSize + tlsHandshakeHeaderSize + 2 + 32
 	tlsExtensionHeaderSize   = 4
-	tlsSniNameOffset         = 9
 	tlsSniExtLenOffset       = 2
 	tlsSniListLenOffset      = 4
 	tlsSniNameLenOffset      = 7
+	tlsSniNameOffset         = 9
 	tlsBytesAfterSni         = 16
 	tcpStateEstablishedState = 1
 	tcpStateCloseWaitState   = 8
 )
+
+var ipOptionNops = []byte{1, 1, 1, 1}
 
 type dialDesyncMode int
 
@@ -54,6 +61,19 @@ const (
 	dialDesyncTcpOob
 	dialDesyncTtl
 )
+
+func (m dialDesyncMode) String() string {
+	switch m {
+	case dialDesyncDecoySni:
+		return "decoy_sni"
+	case dialDesyncTcpOob:
+		return "oob"
+	case dialDesyncTtl:
+		return "ttl"
+	default:
+		return "off"
+	}
+}
 
 type dialDesyncStep struct {
 	passthrough bool
@@ -66,6 +86,8 @@ type dialDesyncConfig struct {
 	ttl              int
 	method           string
 	drop             string
+	raw              []byte
+	fresh            [][2]int
 	legacyDnsIgnored bool
 	steps            []dialDesyncStep
 	strict           bool
@@ -76,12 +98,16 @@ type parsedUpstreamDecoy struct {
 	ttl              int
 	drop             string
 	method           string
+	raw              []byte
+	fresh            [][2]int
 	strict           bool
 	legacyDnsIgnored bool
 }
 
-// parseUpstreamDecoySpec parses the upstream dot-separated decoy token syntax:
-//   [strict.][dns.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1..255.]<domain>
+// parseUpstreamDecoySpec parses the dot-separated decoy token syntax:
+//
+//	[strict.][dns.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1..255.]<domain-or-hex>
+//
 // Legacy "dns." is accepted and stripped without redirecting outbound destination IPs.
 func parseUpstreamDecoySpec(spec string, fallbackTtl int) (parsedUpstreamDecoy, error) {
 	trimmed := strings.TrimSpace(spec)
@@ -90,12 +116,12 @@ func parseUpstreamDecoySpec(spec string, fallbackTtl int) (parsedUpstreamDecoy, 
 		drop:   "auto",
 		method: "swap",
 	}
+	if out.ttl < 1 || out.ttl > 255 {
+		out.ttl = dialDesyncDefaultTtl
+	}
 	if trimmed == "" || strings.EqualFold(trimmed, "auto") {
 		out.sni = dialDesyncDefaultSni
 		return out, nil
-	}
-	if out.ttl < 1 || out.ttl > 255 {
-		out.ttl = dialDesyncDefaultTtl
 	}
 	word, rest, _ := strings.Cut(trimmed, ".")
 	lowerWord := strings.ToLower(word)
@@ -109,10 +135,15 @@ func parseUpstreamDecoySpec(spec string, fallbackTtl int) (parsedUpstreamDecoy, 
 		word, rest, _ = strings.Cut(rest, ".")
 		lowerWord = strings.ToLower(word)
 	}
-	if isDecoyMethodWord(lowerWord) && rest != "" {
+	if isDecoyMethodWord(lowerWord) && (normalizeDecoyMethod(lowerWord) == "hex" || rest != "") {
 		out.method = normalizeDecoyMethod(lowerWord)
-		word, rest, _ = strings.Cut(rest, ".")
-		lowerWord = strings.ToLower(word)
+		if rest != "" {
+			word, rest, _ = strings.Cut(rest, ".")
+			lowerWord = strings.ToLower(word)
+		} else {
+			word = ""
+			lowerWord = ""
+		}
 	}
 	name := word
 	if rest != "" {
@@ -134,6 +165,19 @@ func parseUpstreamDecoySpec(spec string, fallbackTtl int) (parsedUpstreamDecoy, 
 				name = rest
 			}
 		}
+	}
+	if out.method == "embed" && out.drop != "auto" && out.drop != "ttl" {
+		return parsedUpstreamDecoy{}, fmt.Errorf("embed only supports auto or ttl drop mode, got %q", out.drop)
+	}
+	if out.method == "hex" {
+		raw, err := hex.DecodeString(strings.TrimPrefix(strings.ToLower(name), "0x"))
+		if err != nil || len(raw) <= tlsRecordHeaderSize {
+			return parsedUpstreamDecoy{}, fmt.Errorf("invalid hex decoy payload %q", name)
+		}
+		out.raw = raw
+		out.fresh = freshHelloSpans(raw)
+		out.sni = "hex"
+		return out, nil
 	}
 	if !isValidDecoyDomain(name) {
 		return parsedUpstreamDecoy{}, fmt.Errorf("invalid decoy domain %q", name)
@@ -181,11 +225,49 @@ func isValidDecoyDomain(name string) bool {
 }
 
 var (
-	dialDesyncOnce     sync.Once
-	dialDesyncGlobal   *dialDesyncConfig
-	dialDesyncNoMemfd  atomic.Bool
-	dialDesyncMemfdNew = unix.MemfdCreate
+	dialDesyncOnce        sync.Once
+	dialDesyncGlobal      *dialDesyncConfig
+	dialDesyncNoMemfd     atomic.Bool
+	dialDesyncNoOutqnsd   atomic.Bool
+	dialDesyncMemfdNew    = unix.MemfdCreate
+	dialDesyncLogMu       sync.Mutex
+	dialDesyncLogState    = make(map[string]*desyncLogBucket)
+	dialDesyncHelloCache  sync.Map // map[string]*helloTemplate
+	dialDesyncLogInterval = 3 * time.Second
 )
+
+type desyncLogBucket struct {
+	count      int
+	suppressed int
+	last       time.Time
+}
+
+func logDesyncThrottled(bucket, format string, args ...any) {
+	now := time.Now()
+	dialDesyncLogMu.Lock()
+	st, ok := dialDesyncLogState[bucket]
+	if !ok {
+		st = &desyncLogBucket{}
+		dialDesyncLogState[bucket] = st
+	}
+	st.count++
+	if st.count > 5 && now.Sub(st.last) < dialDesyncLogInterval {
+		st.suppressed++
+		dialDesyncLogMu.Unlock()
+		return
+	}
+	suppressed := st.suppressed
+	st.suppressed = 0
+	st.last = now
+	dialDesyncLogMu.Unlock()
+
+	msg := fmt.Sprintf(format, args...)
+	if suppressed > 0 {
+		fmt.Fprintf(os.Stderr, "[DialDesync] %s (+%d suppressed)\n", msg, suppressed)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "[DialDesync] %s\n", msg)
+}
 
 func loadDialDesyncConfig() *dialDesyncConfig {
 	dialDesyncOnce.Do(func() {
@@ -195,17 +277,23 @@ func loadDialDesyncConfig() *dialDesyncConfig {
 		}
 		cfg, err := parseDialDesyncSpec(raw)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[dial-desync] invalid %s=%q: %v\n", dialDesyncEnvVar, raw, err)
+			fmt.Fprintf(os.Stderr, "[DialDesync] invalid %s=%q: %v\n", dialDesyncEnvVar, raw, err)
+			return
+		}
+		if cfg == nil {
+			fmt.Fprintf(os.Stderr, "[DialDesync] disabled (%s=%q)\n", dialDesyncEnvVar, raw)
 			return
 		}
 		dialDesyncGlobal = cfg
+		fmt.Fprintf(os.Stderr, "[DialDesync] loaded mode=%s method=%s sni=%s ttl=%d drop=%s strict=%t legacy_dns_ignored=%t\n",
+			cfg.mode, cfg.method, cfg.sni, cfg.ttl, cfg.drop, cfg.strict, cfg.legacyDnsIgnored)
 	})
 	return dialDesyncGlobal
 }
 
-// parseDialDesyncSpec parses semicolon-separated key=value pairs or upstream dot-syntax:
+// parseDialDesyncSpec parses semicolon-separated key=value pairs or dot-syntax:
 //   - "mode=decoy_sni;sni=chatgpt.com;ttl=10"
-//   - "mode=decoy_sni;sni=dns.auto.chatgpt.com;ttl=10"
+//   - "mode=decoy_sni;sni=chatgpt.com;ttl=10;method=hello;drop=ttl"
 //   - "mode=oob;spec=0,0"
 //   - "mode=ttl;spec=10"
 //   - "dns.auto.chatgpt.com" / "swap.17.chatgpt.com" / "oob.0,0" / "ttl.1,10"
@@ -240,6 +328,8 @@ func parseDialDesyncSpec(raw string) (*dialDesyncConfig, error) {
 			ttl:              parsed.ttl,
 			method:           parsed.method,
 			drop:             parsed.drop,
+			raw:              parsed.raw,
+			fresh:            parsed.fresh,
 			legacyDnsIgnored: parsed.legacyDnsIgnored,
 			strict:           parsed.strict,
 		}, nil
@@ -275,7 +365,15 @@ func parseDialDesyncSpec(raw string) (*dialDesyncConfig, error) {
 			ttl = parsedTtl
 			explicitTtl = true
 		}
-		parsed, err := parseUpstreamDecoySpec(kv["sni"], ttl)
+		methodOverride := ""
+		if m := strings.ToLower(kv["method"]); isDecoyMethodWord(m) {
+			methodOverride = normalizeDecoyMethod(m)
+		}
+		sniSpec := kv["sni"]
+		if methodOverride == "hex" && sniSpec != "" && !strings.HasPrefix(strings.ToLower(sniSpec), "hex.") {
+			sniSpec = "hex." + sniSpec
+		}
+		parsed, err := parseUpstreamDecoySpec(sniSpec, ttl)
 		if err != nil {
 			return nil, err
 		}
@@ -284,12 +382,15 @@ func parseDialDesyncSpec(raw string) (*dialDesyncConfig, error) {
 			finalTtl = ttl
 		}
 		method := parsed.method
-		if m := strings.ToLower(kv["method"]); isDecoyMethodWord(m) {
-			method = normalizeDecoyMethod(m)
+		if methodOverride != "" {
+			method = methodOverride
 		}
 		drop := parsed.drop
 		if d := strings.ToLower(kv["drop"]); d == "auto" || d == "ttl" || d == "ipopt" || d == "md5" {
 			drop = d
+		}
+		if method == "embed" && drop != "auto" && drop != "ttl" {
+			return nil, fmt.Errorf("embed only supports auto or ttl drop mode, got %q", drop)
 		}
 		return &dialDesyncConfig{
 			mode:             dialDesyncDecoySni,
@@ -297,6 +398,8 @@ func parseDialDesyncSpec(raw string) (*dialDesyncConfig, error) {
 			ttl:              finalTtl,
 			method:           method,
 			drop:             drop,
+			raw:              parsed.raw,
+			fresh:            parsed.fresh,
 			legacyDnsIgnored: parsed.legacyDnsIgnored,
 			strict:           strict || parsed.strict,
 		}, nil
@@ -357,8 +460,54 @@ func parseDialDesyncSteps(list string, minVal int) ([]dialDesyncStep, error) {
 	return steps, nil
 }
 
+// unwrapSyscallConn extracts the underlying syscall.Conn even when net.Conn is wrapped
+// by sing-box / sing helpers (Upstream(), NetConn(), or RawConn()).
+func unwrapSyscallConn(conn net.Conn) syscall.Conn {
+	cur := any(conn)
+	for depth := 0; depth < 8 && cur != nil; depth++ {
+		if sc, ok := cur.(syscall.Conn); ok {
+			return sc
+		}
+		switch w := cur.(type) {
+		case interface{ RawConn() net.Conn }:
+			cur = w.RawConn()
+		case interface{ NetConn() net.Conn }:
+			cur = w.NetConn()
+		case interface{ Upstream() any }:
+			cur = w.Upstream()
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+func isTcpRemoteAddr(addr net.Addr) (isTCP bool, ipv6 bool) {
+	if addr == nil {
+		return false, false
+	}
+	switch a := addr.(type) {
+	case *net.TCPAddr:
+		return true, a.IP != nil && a.IP.To4() == nil
+	case *net.UDPAddr, *net.IPAddr:
+		return false, false
+	default:
+		network := strings.ToLower(addr.Network())
+		if !strings.HasPrefix(network, "tcp") {
+			return false, false
+		}
+		host, _, err := net.SplitHostPort(addr.String())
+		if err != nil {
+			host = addr.String()
+		}
+		ip := net.ParseIP(host)
+		return true, ip != nil && ip.To4() == nil
+	}
+}
+
 // wrapDialDesync wraps newly dialed TCP connections when DISCOVERED_DIAL_DESYNC is active.
-// Non-TCP connections and disabled mode pass through untouched with zero allocations.
+// Called from common/dialer/default.go#trackConn after VpnService.protect(fd) and before
+// the first TLS ClientHello write.
 func wrapDialDesync(conn net.Conn) net.Conn {
 	if conn == nil {
 		return nil
@@ -367,26 +516,44 @@ func wrapDialDesync(conn net.Conn) net.Conn {
 	if cfg == nil || cfg.mode == dialDesyncOff {
 		return conn
 	}
-	addr, isTCP := conn.RemoteAddr().(*net.TCPAddr)
-	if !isTCP || addr == nil {
+	isTCP, ipv6 := isTcpRemoteAddr(conn.RemoteAddr())
+	if !isTCP {
 		return conn
 	}
-	if _, ok := conn.(syscall.Conn); !ok {
+	sc := unwrapSyscallConn(conn)
+	if sc == nil {
+		logDesyncThrottled("skip-nosock", "skipped tcp=%v reason=underlying conn (%T) does not expose syscall.Conn", conn.RemoteAddr(), conn)
 		return conn
 	}
-	ipv6 := addr.IP != nil && addr.IP.To4() == nil
+	raw, err := sc.SyscallConn()
+	if err != nil {
+		logDesyncThrottled("skip-rawconn", "skipped tcp=%v reason=SyscallConn error: %v", conn.RemoteAddr(), err)
+		return conn
+	}
 	switch cfg.mode {
 	case dialDesyncDecoySni:
+		logDesyncThrottled("wrap-decoy", "wrapped tcp=%v mode=decoy_sni method=%s sni=%s ttl=%d drop=%s",
+			conn.RemoteAddr(), cfg.method, cfg.sni, cfg.ttl, cfg.drop)
 		return &decoySniConn{
 			Conn:   conn,
+			sc:     sc,
+			raw:    raw,
 			ipv6:   ipv6,
 			sni:    cfg.sni,
 			ttl:    cfg.ttl,
+			method: cfg.method,
+			drop:   cfg.drop,
+			rawHex: cfg.raw,
+			fresh:  cfg.fresh,
 			strict: cfg.strict,
 		}
 	case dialDesyncTcpOob, dialDesyncTtl:
+		logDesyncThrottled("wrap-step", "wrapped tcp=%v mode=%s steps=%d",
+			conn.RemoteAddr(), cfg.mode, len(cfg.steps))
 		return &stepDesyncConn{
 			Conn:   conn,
+			sc:     sc,
+			raw:    raw,
 			mode:   cfg.mode,
 			steps:  cfg.steps,
 			ipv6:   ipv6,
@@ -399,6 +566,8 @@ func wrapDialDesync(conn net.Conn) net.Conn {
 
 type stepDesyncConn struct {
 	net.Conn
+	sc            syscall.Conn
+	raw           syscall.RawConn
 	mode          dialDesyncMode
 	steps         []dialDesyncStep
 	ipv6          bool
@@ -408,9 +577,15 @@ type stepDesyncConn struct {
 	writeDeadline atomic.Int64
 }
 
+func (c *stepDesyncConn) Upstream() any       { return c.Conn }
+func (c *stepDesyncConn) NetConn() net.Conn   { return c.Conn }
+func (c *stepDesyncConn) RawConn() net.Conn   { return c.Conn }
 func (c *stepDesyncConn) SyscallConn() (syscall.RawConn, error) {
-	if sc, ok := c.Conn.(syscall.Conn); ok {
-		return sc.SyscallConn()
+	if c.raw != nil {
+		return c.raw, nil
+	}
+	if c.sc != nil {
+		return c.sc.SyscallConn()
 	}
 	return nil, errors.New("underlying connection is not a syscall.Conn")
 }
@@ -437,7 +612,8 @@ func (c *stepDesyncConn) Write(p []byte) (int, error) {
 	if c.idx >= len(c.steps) {
 		return c.Conn.Write(p)
 	}
-	step := c.steps[c.idx]
+	stepIdx := c.idx
+	step := c.steps[stepIdx]
 	c.idx++
 	if step.passthrough {
 		return c.Conn.Write(p)
@@ -445,38 +621,64 @@ func (c *stepDesyncConn) Write(p []byte) (int, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {
 		if c.mode == dialDesyncTtl {
+			logDesyncThrottled("ttl-nosock", "skipped tcp=%v mode=ttl reason=%v", c.RemoteAddr(), err)
 			return 0, fmt.Errorf("dial-desync ttl: no socket: %w", err)
 		}
+		logDesyncThrottled("oob-nosock", "fallback tcp=%v mode=oob reason=%v", c.RemoteAddr(), err)
 		return c.Conn.Write(p)
 	}
 
 	if c.mode == dialDesyncTcpOob {
 		if c.urgentSent {
 			if err := c.waitAcked(raw); err != nil {
-				c.idx--
+				c.idx = stepIdx
 				return 0, err
 			}
 		}
-		return c.writeOob(raw, p, step.value)
+		n, err := c.writeOob(raw, p, step.value)
+		if err == nil {
+			logDesyncThrottled("fire-oob", "fired tcp=%v mode=oob step=%d byte=%d path=oob", c.RemoteAddr(), stepIdx, step.value)
+		} else {
+			logDesyncThrottled("err-oob", "fallback tcp=%v mode=oob step=%d reason=%v", c.RemoteAddr(), stepIdx, err)
+		}
+		return n, err
 	}
 
-	// TTL Desync mode: temporarily lower IP_TTL / IPV6_UNICAST_HOPS for this write only.
+	// TTL Desync mode: temporarily set IP_TTL / IPV6_UNICAST_HOPS for this write only.
 	if c.defTtl < 0 {
 		def, err := getSockTtl(raw, c.ipv6)
 		if err != nil {
+			logDesyncThrottled("ttl-read-err", "fallback tcp=%v mode=ttl reason=read default TTL: %v", c.RemoteAddr(), err)
 			return 0, fmt.Errorf("dial-desync ttl: read default TTL: %w", err)
 		}
 		c.defTtl = def
 	}
 	if err := setSockTtl(raw, c.ipv6, int(step.value)); err != nil {
+		logDesyncThrottled("ttl-set-err", "fallback tcp=%v mode=ttl reason=set TTL %d: %v", c.RemoteAddr(), step.value, err)
 		return 0, fmt.Errorf("dial-desync ttl: set TTL %d: %w", step.value, err)
 	}
 	n, err := c.Conn.Write(p)
-	_ = waitNotSentEmpty(raw, time.Millisecond)
+	// Match upstream dialmode_ttl_linux.go: wait 1ms first so the low-TTL segment leaves the socket.
+	if !waitStepTtlSent(raw) {
+		logDesyncThrottled("ttl-drain-warn", "tcp=%v mode=ttl step=%d ttl=%d not flushed within 1ms, restoring default TTL %d",
+			c.RemoteAddr(), stepIdx, step.value, c.defTtl)
+	}
 	if rerr := setSockTtl(raw, c.ipv6, c.defTtl); rerr != nil && err == nil {
 		err = fmt.Errorf("dial-desync ttl: restore default TTL: %w", rerr)
 	}
+	if err == nil {
+		logDesyncThrottled("fire-ttl", "fired tcp=%v mode=ttl step=%d ttl=%d path=ttl", c.RemoteAddr(), stepIdx, step.value)
+	}
 	return n, err
+}
+
+func waitStepTtlSent(raw syscall.RawConn) bool {
+	time.Sleep(dialDesyncPollInterval)
+	info := readTcpInfo(raw)
+	if info == nil {
+		return true
+	}
+	return info.Notsent_bytes == 0
 }
 
 func (c *stepDesyncConn) writeOob(raw syscall.RawConn, p []byte, urgentByte byte) (int, error) {
@@ -537,27 +739,50 @@ func (c *stepDesyncConn) waitAcked(raw syscall.RawConn) error {
 
 type decoySniConn struct {
 	net.Conn
+	sc     syscall.Conn
+	raw    syscall.RawConn
 	ipv6   bool
 	sni    string
 	ttl    int
+	method string
+	drop   string
+	rawHex []byte
+	fresh  [][2]int
 	strict bool
-	done   atomic.Bool
+	phase  atomic.Int32
 }
 
+func (c *decoySniConn) Upstream() any     { return c.Conn }
+func (c *decoySniConn) NetConn() net.Conn { return c.Conn }
+func (c *decoySniConn) RawConn() net.Conn { return c.Conn }
 func (c *decoySniConn) SyscallConn() (syscall.RawConn, error) {
-	if sc, ok := c.Conn.(syscall.Conn); ok {
-		return sc.SyscallConn()
+	if c.raw != nil {
+		return c.raw, nil
+	}
+	if c.sc != nil {
+		return c.sc.SyscallConn()
 	}
 	return nil, errors.New("underlying connection is not a syscall.Conn")
 }
 
 func (c *decoySniConn) Write(p []byte) (int, error) {
-	if !c.done.CompareAndSwap(false, true) {
-		return c.Conn.Write(p)
+	if c.phase.CompareAndSwap(0, 1) {
+		return c.spoof(p, 0)
 	}
+	// Handle second ClientHello after HelloRetryRequest (matching upstream decoy/conn.go).
+	if c.phase.Load() == 1 && !isChangeCipherSpec(p) {
+		c.phase.Store(2)
+		if at := secondHelloAt(p); at >= 0 {
+			return c.spoof(p, at)
+		}
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {
-		return c.fallback(p, "no socket")
+		return c.fallback(p, "no socket: "+err.Error())
 	}
 	fastOpen, proto := 0, 0
 	_ = raw.Control(func(fd uintptr) {
@@ -570,22 +795,52 @@ func (c *decoySniConn) Write(p []byte) (int, error) {
 	if proto == unix.IPPROTO_MPTCP {
 		return c.fallback(p, "incompatible with MPTCP socket")
 	}
-
-	realPart, decoyPart, tailPart, ok := buildDecoySwapPlan(p, c.sni)
-	if !ok {
-		return c.fallback(p, "first write is not a complete TLS ClientHello with SNI")
+	if c.drop == "md5" {
+		return c.fallback(p, "TCP_MD5SIG requires CAP_NET_ADMIN")
 	}
-	queued, err := sendLowTtlDecoyAndSwap(raw, realPart, decoyPart, c.ttl, c.ipv6)
+	if c.drop == "ipopt" && c.ipv6 {
+		return c.fallback(p, "ipopt is IPv4-only")
+	}
+	if c.method == "embed" {
+		return c.fallback(p, "embed requires TLS-layer decoy insertion")
+	}
+
+	plan, ok := buildDecoyPlan(p[skip:], c.method, c.sni, c.rawHex, c.fresh)
+	if !ok {
+		return c.fallback(p, plan.why)
+	}
+	if plan.why != "" && c.strict {
+		return c.fallback(p, "strict rejected fallback to "+plan.how+": "+plan.why)
+	}
+
+	pre := p[:skip]
+	sent := 0
+	if len(pre) > 0 {
+		n, err := c.Conn.Write(pre)
+		sent += n
+		if err != nil {
+			return sent, err
+		}
+	}
+
+	path, queued, err := sendDecoyAndSwap(raw, plan.real, plan.decoy, c.drop, c.ttl, c.ipv6)
 	if err != nil {
 		if !queued {
-			return c.fallback(p, err.Error())
+			n, ferr := c.fallback(p[sent:], err.Error())
+			return sent + n, ferr
 		}
+		logDesyncThrottled("close-decoy", "closed tcp=%v method=%s drop=%s reason=%v", c.RemoteAddr(), plan.how, c.drop, err)
 		_ = c.Conn.Close()
-		return 0, err
+		return sent, err
 	}
-	if len(tailPart) > 0 {
-		if _, err := c.Conn.Write(tailPart); err != nil {
-			return min(len(realPart), len(p)), err
+	sent += len(plan.real)
+	logDesyncThrottled("fire-decoy", "fired tcp=%v mode=decoy_sni method=%s sni=%s ttl=%d drop=%s path=%s real_bytes=%d",
+		c.RemoteAddr(), plan.how, c.sni, c.ttl, c.drop, path, len(plan.real))
+
+	if len(plan.tail) > 0 {
+		n, err := c.Conn.Write(plan.tail)
+		if err != nil {
+			return min(sent+n, len(p)), err
 		}
 	}
 	return len(p), nil
@@ -593,22 +848,44 @@ func (c *decoySniConn) Write(p []byte) (int, error) {
 
 func (c *decoySniConn) fallback(p []byte, reason string) (int, error) {
 	if c.strict {
+		logDesyncThrottled("strict-close", "strict closed tcp=%v method=%s reason=%s", c.RemoteAddr(), c.method, reason)
 		_ = c.Conn.Close()
 		return 0, fmt.Errorf("dial-desync decoy_sni strict: %s", reason)
 	}
-	fmt.Fprintf(os.Stderr, "[dial-desync] decoy_sni fallback (%s); sending unmodified\n", reason)
+	logDesyncThrottled("fallback-decoy", "fallback tcp=%v method=%s sni=%s reason=%s; sending unmodified",
+		c.RemoteAddr(), c.method, c.sni, reason)
 	return c.Conn.Write(p)
 }
 
-func sendLowTtlDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, ttl int, ipv6 bool) (queued bool, err error) {
+func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop string, ttl int, ipv6 bool) (path string, queued bool, err error) {
 	if len(realPart) != len(decoyPart) || len(realPart) == 0 {
-		return false, errors.New("decoy and real payloads must have identical non-zero length")
+		return "", false, errors.New("decoy and real payloads must have identical non-zero length")
 	}
 	buf, err := newSharedDecoyBuffer(decoyPart)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	defer buf.close()
+	path = "splice"
+	if buf.memfd >= 0 {
+		path = "memfd"
+	}
+
+	// Ensure TCP_NODELAY is enabled during decoy swap so decoy and trailing record do not coalesce.
+	oldNoDelay := -1
+	_ = raw.Control(func(fd uintptr) {
+		if v, e := unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NODELAY); e == nil && v == 0 {
+			oldNoDelay = 0
+			_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NODELAY, 1)
+		}
+	})
+	if oldNoDelay == 0 {
+		defer func() {
+			_ = raw.Control(func(fd uintptr) {
+				_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NODELAY, 0)
+			})
+		}()
+	}
 
 	settle := dialDesyncSettleMin
 	if info := readTcpInfo(raw); info != nil {
@@ -619,13 +896,36 @@ func sendLowTtlDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, ttl
 	}
 
 	_ = waitNotSentEmpty(raw, dialDesyncQueueWait)
-	oldTtl, err := getSockTtl(raw, ipv6)
-	if err != nil {
-		return false, fmt.Errorf("read default TTL: %w", err)
+
+	var undo func(int) error
+	if drop == "ipopt" {
+		path += "+ipopt"
+		if cerr := raw.Control(func(fd uintptr) {
+			err = unix.SetsockoptString(int(fd), unix.IPPROTO_IP, unix.IP_OPTIONS, string(ipOptionNops))
+			undo = func(fd int) error {
+				return unix.SetsockoptString(fd, unix.IPPROTO_IP, unix.IP_OPTIONS, "")
+			}
+		}); cerr != nil {
+			return path, false, cerr
+		}
+		if err != nil {
+			return path, false, fmt.Errorf("set IP_OPTIONS: %w", err)
+		}
+	} else {
+		path += "+ttl"
+		oldTtl, gerr := getSockTtl(raw, ipv6)
+		if gerr != nil {
+			return path, false, fmt.Errorf("read default TTL: %w", gerr)
+		}
+		if serr := setSockTtl(raw, ipv6, ttl); serr != nil {
+			return path, false, fmt.Errorf("set low TTL %d: %w", ttl, serr)
+		}
+		undo = func(fd int) error {
+			level, opt := ttlSockOpt(ipv6)
+			return unix.SetsockoptInt(fd, level, opt, oldTtl)
+		}
 	}
-	if err := setSockTtl(raw, ipv6, ttl); err != nil {
-		return false, fmt.Errorf("set low TTL %d: %w", ttl, err)
-	}
+
 	err = buf.send(raw)
 	if err == nil && !waitDecoyFlushed(raw, settle) {
 		err = fmt.Errorf("decoy buffer did not drain within %v", dialDesyncQueueWait)
@@ -633,11 +933,14 @@ func sendLowTtlDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, ttl
 	if err == nil {
 		copy(buf.mem, realPart)
 	}
-	rerr := setSockTtl(raw, ipv6, oldTtl)
-	if err == nil && rerr != nil {
-		err = fmt.Errorf("restore default TTL: %w", rerr)
+	var rerr error
+	if cerr := raw.Control(func(fd uintptr) { rerr = undo(int(fd)) }); cerr != nil {
+		rerr = cerr
 	}
-	return true, err
+	if err == nil && rerr != nil {
+		err = fmt.Errorf("restore socket option after %s: %w", drop, rerr)
+	}
+	return path, true, err
 }
 
 type sharedDecoyBuffer struct {
@@ -653,6 +956,7 @@ func newSharedDecoyBuffer(decoy []byte) (*sharedDecoyBuffer, error) {
 			b.memfd = fd
 		} else {
 			dialDesyncNoMemfd.Store(true)
+			logDesyncThrottled("memfd-fallback", "memfd_create failed (%v), switching to vmsplice/splice", err)
 		}
 	}
 	const rw = unix.PROT_READ | unix.PROT_WRITE
@@ -783,6 +1087,25 @@ func readTcpInfo(raw syscall.RawConn) *unix.TCPInfo {
 func waitNotSentEmpty(raw syscall.RawConn, maxWait time.Duration) bool {
 	deadline := time.Now().Add(maxWait)
 	for {
+		if !dialDesyncNoOutqnsd.Load() {
+			unsent := 0
+			var ierr error
+			if cerr := raw.Control(func(fd uintptr) {
+				unsent, ierr = unix.IoctlGetInt(int(fd), unix.SIOCOUTQNSD)
+			}); cerr == nil && ierr == nil {
+				if unsent == 0 {
+					return true
+				}
+				if !time.Now().Before(deadline) {
+					return false
+				}
+				time.Sleep(dialDesyncPollInterval)
+				continue
+			} else if ierr != nil {
+				// Android SELinux often blocks SIOCOUTQNSD; fall back cleanly to TCP_INFO.
+				dialDesyncNoOutqnsd.Store(true)
+			}
+		}
 		info := readTcpInfo(raw)
 		if info == nil || info.Notsent_bytes == 0 {
 			return true
@@ -824,79 +1147,311 @@ func readWmemAlloc(raw syscall.RawConn) int {
 	return v
 }
 
-// buildDecoySwapPlan replaces the SNI inside a TLS ClientHello with decoySni of
-// matching length (padding/truncating cleanly if needed) and frames the final bytes
-// as a trailing TLS record.
-func buildDecoySwapPlan(data []byte, decoySni string) (realPart, decoyPart, tailPart []byte, ok bool) {
+type decoyPlan struct {
+	real, decoy, tail []byte
+	how, why          string
+}
+
+func buildDecoyPlan(data []byte, method, decoySni string, rawHex []byte, fresh [][2]int) (decoyPlan, bool) {
 	start, end, found := findTlsSniSpan(data)
 	if !found {
-		return nil, nil, nil, false
+		return decoyPlan{why: "first write is not a complete TLS ClientHello with SNI"}, false
+	}
+	switch method {
+	case "hello":
+		p := buildHelloPlan(data, start, end, decoySni)
+		return p, len(p.real) > 0
+	case "get":
+		p := buildRequestPlan(data, "GET", "/", "get", decoySni)
+		return p, len(p.real) > 0
+	case "post":
+		p := buildRequestPlan(data, "POST", "/api", "post", decoySni)
+		return p, len(p.real) > 0
+	case "hex":
+		p := buildHexPlan(data, rawHex, fresh)
+		return p, len(p.real) > 0
+	default:
+		p := buildSwapPlan(data, start, end, decoySni)
+		return p, len(p.real) > 0
+	}
+}
+
+// buildSwapPlan replaces the SNI inside a TLS ClientHello using length-preserving
+// extension padding / session-ID shrinking, and splits the trailing bytes into a
+// separate TLS record (two cuts matching upstream swapPlan).
+func buildSwapPlan(data []byte, start, end int, decoySni string) decoyPlan {
+	head, err := buildFakeSniDecoyHead(data, start, end, decoySni)
+	if err != nil {
+		return decoyPlan{why: "swap: " + err.Error()}
 	}
 	recEnd := tlsRecordHeaderSize + int(binary.BigEndian.Uint16(data[3:5]))
-	if len(data) < recEnd || recEnd <= end {
-		return nil, nil, nil, false
+	if len(data) < recEnd || recEnd < tlsHelloEnd(data) {
+		return decoyPlan{why: "swap: ClientHello is not one complete TLS record"}
 	}
-	sniLen := end - start
-	paddedSni := fitSniLength(decoySni, sniLen)
-
-	decoy := make([]byte, recEnd)
-	copy(decoy, data[:recEnd])
-	copy(decoy[start:end], paddedSni)
-
 	cut := end + tlsBytesAfterSni
 	last := recEnd - tlsRecordHeaderSize
+	var framed []byte
 	if cut >= last || cut <= tlsRecordHeaderSize {
-		cut = (start + end) / 2
+		framed = splitTlsRecord(data, (start+end)/2)
+	} else {
+		framed = splitTlsRecord(data, cut, last)
 	}
-	framed := splitTlsRecord(data[:recEnd], cut)
 	if framed == nil {
+		return decoyPlan{why: "swap: ClientHello is too short to frame"}
+	}
+	whole := append(head, data[end:recEnd]...)
+	return decoyPlan{real: framed[:recEnd], decoy: whole, tail: framed[recEnd:], how: "swap"}
+}
+
+// buildDecoySwapPlan preserves compatibility with existing callers/tests.
+func buildDecoySwapPlan(data []byte, decoySni string) (realPart, decoyPart, tailPart []byte, ok bool) {
+	p, ok := buildDecoyPlan(data, "swap", decoySni, nil, nil)
+	if !ok {
 		return nil, nil, nil, false
 	}
-	tail := make([]byte, 0, len(framed)-recEnd+len(data)-recEnd)
-	tail = append(tail, framed[recEnd:]...)
-	tail = append(tail, data[recEnd:]...)
-	return framed[:recEnd], decoy, tail, true
+	return p.real, p.decoy, p.tail, true
 }
 
-func fitSniLength(raw string, targetLen int) []byte {
-	out := make([]byte, targetLen)
-	if targetLen == 0 {
-		return out
+func buildHelloPlan(data []byte, start, end int, decoySni string) decoyPlan {
+	decoy, err := freshDecoyHello(decoySni)
+	if err != nil {
+		fallback := buildSwapPlan(data, start, end, decoySni)
+		fallback.why = appendReason(fallback.why, "hello: failed to generate decoy ClientHello: "+err.Error())
+		return fallback
 	}
-	if len(raw) == targetLen {
-		copy(out, raw)
-		return out
+	framed := splitTlsRecord(data, len(decoy))
+	if framed == nil {
+		fallback := buildSwapPlan(data, start, end, decoySni)
+		fallback.why = appendReason(fallback.why, "hello: ClientHello is not longer than decoy")
+		return fallback
 	}
-	if len(raw) > targetLen {
-		copy(out, raw[:targetLen])
-		return out
+	return decoyPlan{real: framed[:len(decoy)], decoy: decoy, tail: framed[len(decoy):], how: "hello"}
+}
+
+func buildHexPlan(data, raw []byte, fresh [][2]int) decoyPlan {
+	if len(raw) <= tlsRecordHeaderSize {
+		return decoyPlan{why: "hex: payload too short"}
 	}
-	copy(out, raw)
-	// Pad with valid DNS label filler ".a..." so length matches exactly without altering TLS header offsets.
-	for i := len(raw); i < targetLen; i++ {
-		if i == len(raw) {
-			out[i] = '.'
-		} else {
-			out[i] = 'a'
+	framed := splitTlsRecord(data, len(raw))
+	if framed == nil {
+		return decoyPlan{why: "hex: decoy payload is not shorter than the ClientHello"}
+	}
+	return decoyPlan{real: framed[:len(raw)], decoy: refreshedBytes(raw, fresh), tail: framed[len(raw):], how: "hex"}
+}
+
+func buildRequestPlan(data []byte, verb, path, how, decoySni string) decoyPlan {
+	if len(data) <= 1 {
+		return decoyPlan{why: how + ": write too short"}
+	}
+	n := min(len(data)-1, dialDesyncRequestBytes)
+	head := []byte(verb + " " + path + " HTTP/1.1\r\nHost: " + decoySni + "\r\nX-Pad: ")
+	d := append(head, bytes.Repeat([]byte("a"), max(0, n-len(head)-4))...)
+	d = append(d, "\r\n\r\n"...)[:n]
+	return decoyPlan{real: data[:n], decoy: d, tail: data[n:], how: how}
+}
+
+func appendReason(existing, add string) string {
+	if existing == "" {
+		return add
+	}
+	return add + "; " + existing
+}
+
+func tlsHelloEnd(b []byte) int {
+	return tlsRecordHeaderSize + tlsHandshakeHeaderSize + (int(b[6])<<16 | int(b[7])<<8 | int(b[8]))
+}
+
+func helloExtensionsOffsets(b []byte) (extLenAt, extEnd int) {
+	p := tlsSessionIdOffset
+	p += 1 + int(b[p])
+	p += 2 + int(binary.BigEndian.Uint16(b[p:p+2]))
+	p += 1 + int(b[p])
+	return p, p + 2 + int(binary.BigEndian.Uint16(b[p:p+2]))
+}
+
+func addU16(b []byte, at, delta int) {
+	binary.BigEndian.PutUint16(b[at:], uint16(int(binary.BigEndian.Uint16(b[at:]))+delta))
+}
+
+func extensionTypesMap(b []byte, p, end int) map[uint16]bool {
+	seen := make(map[uint16]bool)
+	q := p + 2
+	for q+tlsExtensionHeaderSize <= min(end, len(b)) {
+		seen[binary.BigEndian.Uint16(b[q:q+2])] = true
+		q += tlsExtensionHeaderSize + int(binary.BigEndian.Uint16(b[q+2:q+4]))
+	}
+	return seen
+}
+
+func spareExtensionType(seen map[uint16]bool) []byte {
+	for v := 0x0a; v < 0x100; v += 0x10 {
+		if !seen[uint16(v<<8|v)] {
+			return []byte{byte(v), byte(v)}
 		}
 	}
-	return out
+	return nil
 }
 
-func splitTlsRecord(record []byte, cutAt int) []byte {
-	if len(record) <= tlsRecordHeaderSize || cutAt <= tlsRecordHeaderSize || cutAt >= len(record) {
+// buildFakeSniDecoyHead preserves exact byte length: a shorter decoy SNI is padded
+// with a spare GREASE-style extension, while a longer decoy SNI shrinks the session ID.
+func buildFakeSniDecoyHead(hello []byte, start, end int, decoySni string) (decoy []byte, err error) {
+	defer func() {
+		if recover() != nil {
+			decoy, err = nil, errors.New("malformed ClientHello")
+		}
+	}()
+	white := []byte(decoySni)
+	shrink := (end - start) - len(white)
+	sidLen := int(hello[tlsSessionIdOffset])
+	extLenAt, extEnd := helloExtensionsOffsets(hello)
+	extAt := start - tlsSniNameOffset
+	var filler []byte
+	cut := 0
+	if shrink < 0 {
+		cut = -shrink
+	} else if shrink > 0 {
+		cut = max(0, tlsExtensionHeaderSize-shrink)
+		seen := extensionTypesMap(hello, extLenAt, extEnd)
+		spare := spareExtensionType(seen)
+		if spare == nil {
+			return nil, errors.New("no spare extension type available")
+		}
+		body := max(0, shrink-tlsExtensionHeaderSize)
+		filler = append(append(spare, byte(body>>8), byte(body)), make([]byte, body)...)
+	}
+	if cut > sidLen {
+		return nil, fmt.Errorf("session ID (%d bytes) too short for decoy SNI (%d bytes)", sidLen, len(white))
+	}
+	d := append([]byte{}, hello[:start]...)
+	addU16(d, extLenAt, cut)
+	for _, at := range []int{tlsSniExtLenOffset, tlsSniListLenOffset, tlsSniNameLenOffset} {
+		addU16(d, extAt+at, -shrink)
+	}
+	d = append(append(d, white...), filler...)
+	d[tlsSessionIdOffset] = byte(sidLen - cut)
+	from := tlsSessionIdOffset + 1 + sidLen - cut
+	return append(d[:from], d[from+cut:]...), nil
+}
+
+func splitTlsRecord(data []byte, cuts ...int) []byte {
+	if len(data) <= tlsRecordHeaderSize || data[0] != tlsRecordHandshake {
 		return nil
 	}
-	recType := record[0]
-	verHi, verLo := record[1], record[2]
-	p1 := record[tlsRecordHeaderSize:cutAt]
-	p2 := record[cutAt:]
-	out := make([]byte, 0, len(record)+tlsRecordHeaderSize)
-	out = append(out, recType, verHi, verLo, byte(len(p1)>>8), byte(len(p1)))
-	out = append(out, p1...)
-	out = append(out, recType, verHi, verLo, byte(len(p2)>>8), byte(len(p2)))
-	out = append(out, p2...)
-	return out
+	end := tlsRecordHeaderSize + int(binary.BigEndian.Uint16(data[3:5]))
+	if end > len(data) {
+		return nil
+	}
+	body := data[tlsRecordHeaderSize:end]
+	bounds := []int{0}
+	for _, c := range cuts {
+		c -= tlsRecordHeaderSize
+		if c <= bounds[len(bounds)-1] || c >= len(body) {
+			return nil
+		}
+		bounds = append(bounds, c)
+	}
+	bounds = append(bounds, len(body))
+	var out []byte
+	for i := 0; i+1 < len(bounds); i++ {
+		part := body[bounds[i]:bounds[i+1]]
+		out = append(out, data[0], data[1], data[2], byte(len(part)>>8), byte(len(part)))
+		out = append(out, part...)
+	}
+	return append(out, data[end:]...)
+}
+
+type helloTemplate struct {
+	hello []byte
+	fresh [][2]int
+}
+
+func smallDecoyHello(name string) ([]byte, error) {
+	client, server := net.Pipe()
+	defer server.Close()
+	go func() {
+		c := tls.Client(client, &tls.Config{
+			ServerName:         name,
+			InsecureSkipVerify: true,
+			CurvePreferences:   []tls.CurveID{tls.X25519},
+			NextProtos:         []string{"http/1.1"},
+		})
+		_ = c.Handshake()
+		_ = client.Close()
+	}()
+	_ = server.SetDeadline(time.Now().Add(2 * time.Second))
+	head := make([]byte, tlsRecordHeaderSize)
+	if _, err := io.ReadFull(server, head); err != nil {
+		return nil, err
+	}
+	body := make([]byte, int(binary.BigEndian.Uint16(head[3:5])))
+	if _, err := io.ReadFull(server, body); err != nil {
+		return nil, err
+	}
+	return append(head, body...), nil
+}
+
+func freshDecoyHello(name string) ([]byte, error) {
+	v, ok := dialDesyncHelloCache.Load(name)
+	if !ok {
+		h, err := smallDecoyHello(name)
+		if err != nil {
+			return nil, err
+		}
+		v, _ = dialDesyncHelloCache.LoadOrStore(name, &helloTemplate{hello: h, fresh: freshHelloSpans(h)})
+	}
+	t := v.(*helloTemplate)
+	return refreshedBytes(t.hello, t.fresh), nil
+}
+
+func freshHelloSpans(h []byte) (spans [][2]int) {
+	defer func() {
+		if recover() != nil {
+			spans = nil
+		}
+	}()
+	if len(h) <= tlsSessionIdOffset || h[0] != tlsRecordHandshake || h[tlsRecordHeaderSize] != tlsHandshakeClientHello {
+		return nil
+	}
+	add := func(from, to int) {
+		_ = h[from:to]
+		spans = append(spans, [2]int{from, to})
+	}
+	add(tlsRecordHeaderSize+tlsHandshakeHeaderSize+2, tlsSessionIdOffset)
+	add(tlsSessionIdOffset+1, tlsSessionIdOffset+1+int(h[tlsSessionIdOffset]))
+	p, end := helloExtensionsOffsets(h)
+	for q := p + 2; q+tlsExtensionHeaderSize <= end; q += tlsExtensionHeaderSize + int(binary.BigEndian.Uint16(h[q+2:q+4])) {
+		if binary.BigEndian.Uint16(h[q:q+2]) != 51 {
+			continue
+		}
+		list := q + tlsExtensionHeaderSize + 2
+		for k := list; k+4 <= list+int(binary.BigEndian.Uint16(h[list-2:list])); k += 4 + int(binary.BigEndian.Uint16(h[k+2:k+4])) {
+			add(k+4, k+4+int(binary.BigEndian.Uint16(h[k+2:k+4])))
+		}
+	}
+	return spans
+}
+
+func refreshedBytes(hello []byte, spans [][2]int) []byte {
+	h := append([]byte{}, hello...)
+	for _, span := range spans {
+		_, _ = rand.Read(h[span[0]:span[1]])
+	}
+	return h
+}
+
+func isChangeCipherSpec(p []byte) bool {
+	return len(p) == 6 && p[0] == 0x14 && p[3] == 0 && p[4] == 1
+}
+
+func secondHelloAt(p []byte) int {
+	at := 0
+	if len(p) > 6 && isChangeCipherSpec(p[:6]) {
+		at = 6
+	}
+	if len(p) > at+tlsRecordHeaderSize && p[at] == tlsRecordHandshake && p[at+tlsRecordHeaderSize] == tlsHandshakeClientHello {
+		return at
+	}
+	return -1
 }
 
 func findTlsSniSpan(b []byte) (start, end int, ok bool) {
@@ -909,11 +1464,7 @@ func findTlsSniSpan(b []byte) (start, end int, ok bool) {
 		return 0, 0, false
 	}
 	limit := min(len(b), tlsRecordHeaderSize+int(binary.BigEndian.Uint16(b[3:5])))
-	p := tlsSessionIdOffset
-	p += 1 + int(b[p])
-	p += 2 + int(binary.BigEndian.Uint16(b[p:p+2]))
-	p += 1 + int(b[p])
-	extEnd := p + 2 + int(binary.BigEndian.Uint16(b[p:p+2]))
+	p, extEnd := helloExtensionsOffsets(b)
 	for p += 2; p+tlsExtensionHeaderSize <= min(extEnd, limit); {
 		extType := int(binary.BigEndian.Uint16(b[p : p+2]))
 		extLen := int(binary.BigEndian.Uint16(b[p+2 : p+4]))
@@ -929,7 +1480,3 @@ func findTlsSniSpan(b []byte) (start, end int, ok bool) {
 	}
 	return 0, 0, false
 }
-
-// Unused header constants referenced by TLS extension layout documentation.
-var _ = [3]int{tlsHandshakeHeaderSize, tlsSniExtLenOffset, tlsSniListLenOffset}
-var _ = bytes.Equal

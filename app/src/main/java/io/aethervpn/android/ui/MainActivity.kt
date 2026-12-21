@@ -83,7 +83,6 @@ import io.aethervpn.android.core.PerfProfile
 import io.aethervpn.android.core.ProfileLevel
 import io.aethervpn.android.core.ProxyTestResult
 import io.aethervpn.android.core.PsiphonMode
-import io.aethervpn.android.core.QuickSwitchMode
 import io.aethervpn.android.core.ReleaseInfo
 import io.aethervpn.android.core.RoutePipelineFormatter
 import io.aethervpn.android.core.SingBoxEngineManager
@@ -155,7 +154,6 @@ class MainActivity : AppCompatActivity() {
         Typeface.create("sans-serif", Typeface.NORMAL)
     }
     private var isSoarQuickSelected: Boolean = false
-    private var isBindingQuickSwitch: Boolean = false
     private lateinit var soarTabController: SoarTabController
     private var pendingUpdateRelease: ReleaseInfo? = null
     private var lastRxBytes: Long = -1L
@@ -1151,7 +1149,6 @@ class MainActivity : AppCompatActivity() {
         cfg: VpnConfig,
         activeProfile: SingBoxProfile? = cachedActiveSingBoxProfile
     ) {
-        syncQuickSwitchChips(cfg)
         renderRoutePipeline(cfg, activeProfile)
     }
 
@@ -1315,7 +1312,6 @@ class MainActivity : AppCompatActivity() {
                                         SoarProfileStore.setActiveProfile(filesDir, profile.id)
                                     }
                                     cachedSoarStoreState = updatedStore
-                                    syncQuickSwitchChips(resolvedCfg)
                                     renderRoutePipeline(resolvedCfg)
                                 }
                             }
@@ -1331,7 +1327,6 @@ class MainActivity : AppCompatActivity() {
         cachedConfig = updated
         lifecycleScope.launch {
             persistConfigAsync(updated)
-            syncQuickSwitchChips(updated)
             renderRoutePipeline(updated)
             notifyReconnectIfVpnActive()
         }
@@ -1403,27 +1398,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
-    private fun syncQuickSwitchChips(cfg: VpnConfig) {
-        val selected = QuickSwitchMode.fromConfig(cfg, isSoarQuickSelected)
-        isBindingQuickSwitch = true
-        try {
-            val targetId = when (selected) {
-                QuickSwitchMode.WARP -> R.id.chipQuickWarp
-                QuickSwitchMode.WARP_TO_SINGBOX -> R.id.chipQuickWarpSingbox
-                QuickSwitchMode.SOAR -> R.id.chipQuickSoar
-                QuickSwitchMode.PSIPHON -> R.id.chipQuickPsiphon
-                null -> View.NO_ID
-            }
-            if (targetId == View.NO_ID) {
-                binding.chipGroupQuickSwitch.clearCheck()
-            } else {
-                binding.chipGroupQuickSwitch.check(targetId)
-            }
-        } finally {
-            isBindingQuickSwitch = false
-        }
-    }
 
     private fun updateSpeedCompareButtonVisibility(cfg: VpnConfig? = cachedConfig) {
         val sb = settingsBinding ?: return
@@ -1497,37 +1471,6 @@ class MainActivity : AppCompatActivity() {
 
         binding.tvDelayPill.setOnClickListener {
             runOnDemandDelayProbe()
-        }
-
-        binding.chipGroupQuickSwitch.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isBindingQuickSwitch) return@setOnCheckedStateChangeListener
-            val checkedId = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
-            val mode = when (checkedId) {
-                R.id.chipQuickWarp -> QuickSwitchMode.WARP
-                R.id.chipQuickWarpSingbox -> QuickSwitchMode.WARP_TO_SINGBOX
-                R.id.chipQuickSoar -> QuickSwitchMode.SOAR
-                R.id.chipQuickPsiphon -> QuickSwitchMode.PSIPHON
-                else -> return@setOnCheckedStateChangeListener
-            }
-            applyQuickSwitchMode(mode)
-        }
-    }
-
-    private fun applyQuickSwitchMode(mode: QuickSwitchMode) {
-        val base = cachedConfig ?: return
-        if (mode == QuickSwitchMode.SOAR) {
-            isSoarQuickSelected = true
-            renderRoutePipeline(base)
-            notifyReconnectIfVpnActive()
-            return
-        }
-        isSoarQuickSelected = false
-        val updated = QuickSwitchMode.applyToConfig(base, mode)
-        cachedConfig = updated
-        lifecycleScope.launch {
-            persistConfigAsync(updated)
-            loadConfigIntoUi(updated)
-            notifyReconnectIfVpnActive()
         }
     }
 

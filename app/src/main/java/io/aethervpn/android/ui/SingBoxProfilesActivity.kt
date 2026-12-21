@@ -506,15 +506,16 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     pingText = if (progressPct != null) "$progressPct%" else "Testing…"
                     pingColor = colorAccentSecondary
                 }
-                !err.isNullOrBlank() -> {
+                !err.isNullOrBlank() || SingBoxProfileRepository.isFailedLatency(p.lastPingMs) -> {
                     pingText = "Timeout"
                     pingColor = colorErrorText
                 }
-                p.lastPingMs != null -> {
-                    pingText = "${p.lastPingMs} ms"
+                SingBoxProfileRepository.isHealthyLatency(p.lastPingMs) -> {
+                    val ms = p.lastPingMs!!
+                    pingText = "$ms ms"
                     pingColor = when {
-                        p.lastPingMs < 150L -> colorLogSuccess
-                        p.lastPingMs <= 400L -> colorWarningText
+                        ms < 150L -> colorLogSuccess
+                        ms <= 400L -> colorWarningText
                         else -> colorErrorText
                     }
                 }
@@ -596,7 +597,10 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun removeDeadAndDuplicates() {
-        val deadSnapshot = testErrors.keys.toSet()
+        val persistedDeadIds = storeState.profiles
+            .filter { SingBoxProfileRepository.isFailedLatency(it.lastPingMs) }
+            .mapTo(HashSet()) { it.id }
+        val deadSnapshot = testErrors.keys + persistedDeadIds
         lifecycleScope.launch {
             val (updated, removed) = withContext(Dispatchers.IO) {
                 SingBoxProfileRepository.removeDeadAndDuplicateProfiles(
@@ -1649,6 +1653,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             return
         }
         val concurrency = SingBoxProfileRepository.clampWorkerCount(workers)
+        val tabSnapshot = selectedTabId
 
         testAllJob = lifecycleScope.launch {
             binding.layoutTestAllProgress.visibility = View.VISIBLE
@@ -1661,6 +1666,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             val passedCount = AtomicInteger(0)
             val pendingResults = ConcurrentHashMap<String, Triple<Long?, String?, String?>>()
             val lastUiRefreshMs = java.util.concurrent.atomic.AtomicLong(0L)
+            var completedNormally = false
 
             try {
                 coroutineScope {
@@ -1684,12 +1690,20 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                                     dialDesync = effectiveDesync
                                 )
 
-                                if (result.isSuccess) {
+                                val latencyMs = result.getOrNull()
+                                if (result.isSuccess && SingBoxProfileRepository.isHealthyLatency(latencyMs)) {
                                     passedCount.incrementAndGet()
-                                    val latencyMs = result.getOrThrow()
+                                    testErrors.remove(profile.id)
                                     pendingResults[profile.id] = Triple(latencyMs, profile.lastExitIp, profile.lastCountry)
                                 } else {
-                                    testErrors[profile.id] = result.exceptionOrNull()?.message ?: "Test failed"
+                                    val errMsg = result.exceptionOrNull()?.message
+                                        ?: if (result.isSuccess) "Timeout (no valid numeric ping)" else "Test failed"
+                                    testErrors[profile.id] = errMsg
+                                    pendingResults[profile.id] = Triple(
+                                        SingBoxProfileRepository.FAILED_PING_MS,
+                                        null,
+                                        null
+                                    )
                                 }
 
                                 testingIds.remove(profile.id)
@@ -1722,9 +1736,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                         }
                     }.awaitAll()
                 }
-                if (isActive) {
-                    showSnack("Tested ${snapshot.size} profiles (${passedCount.get()} passed)")
-                }
+                completedNormally = isActive
             } finally {
                 if (pendingResults.isNotEmpty()) {
                     val batch = HashMap(pendingResults)
@@ -1734,6 +1746,19 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     }
                     storeState = updated
                     profileById = updated.profiles.associateBy { it.id }
+                }
+                if (completedNormally) {
+                    val failedSnapshot = testErrors.keys.toSet()
+                    val sortedState = withContext(Dispatchers.IO) {
+                        SingBoxProfileRepository.sortProfilesByPing(
+                            filesDir = filesDir,
+                            tabId = tabSnapshot,
+                            failedIds = failedSnapshot
+                        )
+                    }
+                    storeState = sortedState
+                    profileById = sortedState.profiles.associateBy { it.id }
+                    showSnack("Tested ${snapshot.size} profiles (${passedCount.get()} passed) — sorted by speed")
                 }
                 testingIds.clear()
                 binding.layoutTestAllProgress.visibility = View.GONE
@@ -1770,14 +1795,22 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun sortByPing() {
-        if (storeState.profiles.size < 2) return
+        val tabSnapshot = selectedTabId
+        val visibleCount = SingBoxProfileRepository.filterProfilesByTab(storeState.profiles, tabSnapshot).size
+        if (visibleCount < 2) return
+        val failedSnapshot = testErrors.keys.toSet()
         lifecycleScope.launch {
             val updated = withContext(Dispatchers.IO) {
-                SingBoxProfileRepository.sortProfilesByPing(filesDir)
+                SingBoxProfileRepository.sortProfilesByPing(
+                    filesDir = filesDir,
+                    tabId = tabSnapshot,
+                    failedIds = failedSnapshot
+                )
             }
             storeState = updated
+            profileById = updated.profiles.associateBy { it.id }
             renderList()
-            showSnack("Sorted by fastest ping")
+            showSnack("Sorted by speed (fastest first)")
         }
     }
 
@@ -1900,37 +1933,65 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 if (result.isSuccess) {
                     val res = result.getOrThrow()
                     val v = res.validation
-                    val speedProbeErr = res.speedProbe.exceptionOrNull()
-                    val speedLabel = if (res.speedProbe.isSuccess) {
-                        SingBoxEngineManager.formatSpeedRate(res.speedProbe.getOrThrow().kbPerSec)
-                    } else if (speedProbeErr is SpeedProbeStalledException) {
-                        "${speedProbeErr.percentReached}% • ${SingBoxEngineManager.formatSpeedRate(speedProbeErr.partialKbPerSec)}"
+                    if (!SingBoxProfileRepository.isHealthyLatency(v.latencyMs)) {
+                        val err = "Timeout (no valid numeric ping)"
+                        DiagnosticsLog.record("SingBox", "Test '${profile.name}' (Direct) failed: $err")
+                        testErrors[profile.id] = err
+                        val failedState = withContext(Dispatchers.IO) {
+                            SingBoxProfileRepository.updateTestResult(
+                                filesDir = filesDir,
+                                profileId = profile.id,
+                                pingMs = SingBoxProfileRepository.FAILED_PING_MS,
+                                exitIp = profile.lastExitIp,
+                                country = profile.lastCountry
+                            )
+                        }
+                        storeState = failedState
+                        profileById = failedState.profiles.associateBy { it.id }
                     } else {
-                        SingBoxEngineManager.formatCompactSpeedBadge(res.speedProbe)
-                    }
-                    testSpeeds[profile.id] = speedLabel
-                    val updatedState = withContext(Dispatchers.IO) {
-                        SingBoxProfileRepository.updateTestResult(
-                            filesDir = filesDir,
-                            profileId = profile.id,
-                            pingMs = v.latencyMs,
-                            exitIp = v.publicIp,
-                            country = v.colo
+                        val speedProbeErr = res.speedProbe.exceptionOrNull()
+                        val speedLabel = if (res.speedProbe.isSuccess) {
+                            SingBoxEngineManager.formatSpeedRate(res.speedProbe.getOrThrow().kbPerSec)
+                        } else if (speedProbeErr is SpeedProbeStalledException) {
+                            "${speedProbeErr.percentReached}% • ${SingBoxEngineManager.formatSpeedRate(speedProbeErr.partialKbPerSec)}"
+                        } else {
+                            SingBoxEngineManager.formatCompactSpeedBadge(res.speedProbe)
+                        }
+                        testSpeeds[profile.id] = speedLabel
+                        val updatedState = withContext(Dispatchers.IO) {
+                            SingBoxProfileRepository.updateTestResult(
+                                filesDir = filesDir,
+                                profileId = profile.id,
+                                pingMs = v.latencyMs,
+                                exitIp = v.publicIp,
+                                country = v.colo
+                            )
+                        }
+                        storeState = updatedState
+                        profileById = updatedState.profiles.associateBy { it.id }
+                        DiagnosticsLog.record(
+                            "SingBox",
+                            "Test '${profile.name}' (Direct): ${v.publicIp} • ${v.latencyMs}ms • $speedLabel"
                         )
-                    }
-                    storeState = updatedState
-                    profileById = updatedState.profiles.associateBy { it.id }
-                    DiagnosticsLog.record(
-                        "SingBox",
-                        "Test '${profile.name}' (Direct): ${v.publicIp} • ${v.latencyMs}ms • $speedLabel"
-                    )
-                    if (!isFinishing && !isDestroyed) {
-                        showSnack("${v.publicIp} • ${v.latencyMs}ms • $speedLabel")
+                        if (!isFinishing && !isDestroyed) {
+                            showSnack("${v.publicIp} • ${v.latencyMs}ms • $speedLabel")
+                        }
                     }
                 } else {
                     val err = result.exceptionOrNull()?.message ?: "Trace test failed"
                     DiagnosticsLog.record("SingBox", "Test '${profile.name}' (Direct) failed: $err")
                     testErrors[profile.id] = err
+                    val failedState = withContext(Dispatchers.IO) {
+                        SingBoxProfileRepository.updateTestResult(
+                            filesDir = filesDir,
+                            profileId = profile.id,
+                            pingMs = SingBoxProfileRepository.FAILED_PING_MS,
+                            exitIp = profile.lastExitIp,
+                            country = profile.lastCountry
+                        )
+                    }
+                    storeState = failedState
+                    profileById = failedState.profiles.associateBy { it.id }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -1938,6 +1999,17 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 val err = t.message ?: t.javaClass.simpleName
                 DiagnosticsLog.record("SingBox", "Test '${profile.name}' error: $err")
                 testErrors[profile.id] = err
+                val failedState = withContext(Dispatchers.IO) {
+                    SingBoxProfileRepository.updateTestResult(
+                        filesDir = filesDir,
+                        profileId = profile.id,
+                        pingMs = SingBoxProfileRepository.FAILED_PING_MS,
+                        exitIp = profile.lastExitIp,
+                        country = profile.lastCountry
+                    )
+                }
+                storeState = failedState
+                profileById = failedState.profiles.associateBy { it.id }
             } finally {
                 testingIds.remove(profile.id)
                 testProgressMap.remove(profile.id)

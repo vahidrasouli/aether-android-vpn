@@ -59,6 +59,74 @@ object SingBoxProfileRepository {
     const val MAX_TEST_ALL_WORKERS = 32
     const val DEFAULT_TEST_ALL_WORKERS = 8
     val TEST_ALL_WORKER_PRESETS = listOf(4, 8, 16, 32)
+    /** Sentinel stored in `lastPingMs` when a test failed, timed out, or returned no valid numeric ping. */
+    const val FAILED_PING_MS = -1L
+
+    /** Strict pass rule: a config is healthy/passed ONLY with a concrete positive latency (`> 0`). */
+    fun isHealthyLatency(latencyMs: Long?): Boolean =
+        latencyMs != null && latencyMs > 0L
+
+    /** True if explicitly marked failed or holding a non-positive sentinel (`<= 0`). */
+    fun isFailedLatency(latencyMs: Long?, isMarkedFailed: Boolean = false): Boolean =
+        isMarkedFailed || (latencyMs != null && latencyMs <= 0L)
+
+    /**
+     * Sorts profiles stably into 3 tiers:
+     * 0: Healthy (`latencyMs > 0`), ascending fastest-first.
+     * 1: Untested (`latencyMs == null` and not marked failed).
+     * 2: Failed / timeout (marked failed or `latencyMs <= 0`).
+     */
+    fun sortProfilesBySpeed(
+        profiles: List<SingBoxProfile>,
+        failedIds: Set<String> = emptySet()
+    ): List<SingBoxProfile> = profiles.sortedWith(
+        compareBy<SingBoxProfile> { p ->
+            when {
+                isFailedLatency(p.lastPingMs, p.id in failedIds) -> 2
+                isHealthyLatency(p.lastPingMs) -> 0
+                else -> 1
+            }
+        }.thenBy { p ->
+            if (!isFailedLatency(p.lastPingMs, p.id in failedIds) && isHealthyLatency(p.lastPingMs)) {
+                p.lastPingMs ?: Long.MAX_VALUE
+            } else {
+                Long.MAX_VALUE
+            }
+        }
+    )
+
+    /**
+     * Sorts only the profiles belonging to [tabId] in-place within [profiles],
+     * preserving other cards' relative order.
+     */
+    fun sortProfilesBySpeedInTab(
+        profiles: List<SingBoxProfile>,
+        tabId: String,
+        failedIds: Set<String> = emptySet()
+    ): List<SingBoxProfile> {
+        if (tabId == TAB_ALL_ID) {
+            return sortProfilesBySpeed(profiles, failedIds)
+        }
+        val inTab = ArrayList<SingBoxProfile>()
+        val indices = ArrayList<Int>()
+        profiles.forEachIndexed { idx, p ->
+            val matches = when (tabId) {
+                TAB_MANUAL_ID -> p.subscriptionId.isNullOrBlank()
+                else -> p.subscriptionId == tabId
+            }
+            if (matches) {
+                inTab.add(p)
+                indices.add(idx)
+            }
+        }
+        if (inTab.size < 2) return profiles
+        val sortedInTab = sortProfilesBySpeed(inTab, failedIds)
+        val result = ArrayList(profiles)
+        indices.forEachIndexed { sortedPos, originalIdx ->
+            result[originalIdx] = sortedInTab[sortedPos]
+        }
+        return result
+    }
 
     private val cacheLock = Any()
     @Volatile
@@ -767,12 +835,13 @@ object SingBoxProfileRepository {
         )
     }
 
-    fun sortProfilesByPing(filesDir: File): SingBoxProfileStoreState {
+    fun sortProfilesByPing(
+        filesDir: File,
+        tabId: String = TAB_ALL_ID,
+        failedIds: Set<String> = emptySet()
+    ): SingBoxProfileStoreState {
         val current = load(filesDir)
-        val sorted = current.profiles.sortedWith(
-            compareBy<SingBoxProfile> { it.lastPingMs == null }
-                .thenBy { it.lastPingMs ?: Long.MAX_VALUE }
-        )
+        val sorted = sortProfilesBySpeedInTab(current.profiles, tabId, failedIds)
         val updated = current.copy(profiles = sorted)
         save(filesDir, updated)
         return updated

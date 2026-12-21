@@ -422,11 +422,17 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 dialDesync = dialDesync
             ) { ephemeralPort, totalDeadline ->
                 val remainingTimeoutMs = (totalDeadline - System.currentTimeMillis()).coerceIn(1_500L, timeoutMs).toInt()
-                runDirectSocks5UrlLatencyProbe(
+                val probe = runDirectSocks5UrlLatencyProbe(
                     socksPort = ephemeralPort,
                     testUrl = effectiveUrl,
                     timeoutMs = remainingTimeoutMs
                 )
+                val latencyMs = probe.getOrNull()
+                if (probe.isSuccess && !SingBoxProfileRepository.isHealthyLatency(latencyMs)) {
+                    Result.failure(IllegalStateException("Timeout (no valid numeric ping)"))
+                } else {
+                    probe
+                }
             }
         }
 
@@ -481,6 +487,12 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                         validationResult.exceptionOrNull() ?: IllegalStateException("Trace test failed")
                     )
                 }
+                val validation = validationResult.getOrThrow()
+                if (!SingBoxProfileRepository.isHealthyLatency(validation.latencyMs)) {
+                    return@withEphemeralSingBox Result.failure(
+                        IllegalStateException("Timeout (no valid numeric ping)")
+                    )
+                }
                 val speedResult = runDirectSocks5SpeedProbeUrl(
                     socksPort = ephemeralPort,
                     speedTestUrl = config.effectiveSbSpeedTestUrl(),
@@ -489,7 +501,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 )
                 Result.success(
                     EphemeralTestWithSpeedResult(
-                        validation = validationResult.getOrThrow(),
+                        validation = validation,
                         speedProbe = speedResult
                     )
                 )

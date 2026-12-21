@@ -813,4 +813,125 @@ class SingBoxTuningTest {
         assertEquals("mode=ttl;spec=1,10", ttlShorthand.toEnvSpec())
         assertEquals("DS·TTL", ttlShorthand.badgeLabel())
     }
+
+    @Test
+    fun dialDesyncMethodAndDropEnvSpecsPreserveForRuntimeAndTests() {
+        val helloIpopt = DialDesyncConfig(
+            mode = DialDesyncMode.DECOY_SNI,
+            param = "hello.ipopt.example.com",
+            decoyTtl = "10"
+        )
+        assertEquals(
+            "mode=decoy_sni;sni=example.com;ttl=10;method=hello;drop=ipopt",
+            helloIpopt.toEnvSpec()
+        )
+        val runtimeEnv = SingBoxEngineManager.resolveGoEnvironment(VpnConfig(), helloIpopt)
+        val testEnv = SingBoxEngineManager.resolveEphemeralTestGoEnvironment(helloIpopt)
+        assertEquals(helloIpopt.toEnvSpec(), runtimeEnv[DialDesyncConfig.ENV_VAR])
+        assertEquals(helloIpopt.toEnvSpec(), testEnv[DialDesyncConfig.ENV_VAR])
+
+        val getDecoy = DialDesyncConfig(
+            mode = DialDesyncMode.DECOY_SNI,
+            param = "get.12.chatgpt.com",
+            decoyTtl = "10"
+        )
+        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=12;method=get;drop=ttl", getDecoy.toEnvSpec())
+
+        val md5Note = DialDesyncConfig(
+            mode = DialDesyncMode.DECOY_SNI,
+            param = "md5.chatgpt.com",
+            decoyTtl = "10"
+        )
+        assertTrue(md5Note.effectiveHelperText().contains("md5 needs root"))
+        assertFalse(SingBoxEngineManager.resolveEphemeralTestGoEnvironment(null).containsKey(DialDesyncConfig.ENV_VAR))
+        assertFalse(SingBoxEngineManager.resolveEphemeralTestGoEnvironment(DialDesyncConfig.DEFAULT_OFF).containsKey(DialDesyncConfig.ENV_VAR))
+    }
+
+    @Test
+    fun strictPassValidationRejectsNullZeroAndNegativeLatencies() {
+        assertFalse(SingBoxProfileRepository.isHealthyLatency(null))
+        assertFalse(SingBoxProfileRepository.isHealthyLatency(0L))
+        assertFalse(SingBoxProfileRepository.isHealthyLatency(-1L))
+        assertFalse(SingBoxProfileRepository.isHealthyLatency(SingBoxProfileRepository.FAILED_PING_MS))
+        assertFalse(SingBoxProfileRepository.isHealthyLatency(-42L))
+
+        assertTrue(SingBoxProfileRepository.isHealthyLatency(1L))
+        assertTrue(SingBoxProfileRepository.isHealthyLatency(145L))
+
+        assertFalse(SingBoxProfileRepository.isFailedLatency(null))
+        assertFalse(SingBoxProfileRepository.isFailedLatency(120L))
+        assertTrue(SingBoxProfileRepository.isFailedLatency(null, isMarkedFailed = true))
+        assertTrue(SingBoxProfileRepository.isFailedLatency(120L, isMarkedFailed = true))
+        assertTrue(SingBoxProfileRepository.isFailedLatency(0L))
+        assertTrue(SingBoxProfileRepository.isFailedLatency(SingBoxProfileRepository.FAILED_PING_MS))
+    }
+
+    @Test
+    fun sortProfilesBySpeedOrdersHealthyUntestedThenFailed() {
+        val dsConfig = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "example.com")
+        val pFailedSentinel = SingBoxProfile("f1", "FailedSentinel", "VLESS", "vless://f1", lastPingMs = SingBoxProfileRepository.FAILED_PING_MS)
+        val pZeroPing = SingBoxProfile("f2", "ZeroPing", "VLESS", "vless://f2", lastPingMs = 0L)
+        val pStaleMarkedFailed = SingBoxProfile("f3", "StaleMarkedFailed", "VLESS", "vless://f3", lastPingMs = 45L)
+        val pUntested1 = SingBoxProfile("u1", "Untested1", "VLESS", "vless://u1", lastPingMs = null)
+        val pUntested2 = SingBoxProfile("u2", "Untested2", "VLESS", "vless://u2", lastPingMs = null)
+        val pSlow = SingBoxProfile("h3", "Slow", "VLESS", "vless://h3", lastPingMs = 380L)
+        val pFast = SingBoxProfile("h1", "Fast", "VLESS", "vless://h1", lastPingMs = 55L, dialDesync = dsConfig)
+        val pMid = SingBoxProfile("h2", "Mid", "VLESS", "vless://h2", lastPingMs = 190L)
+
+        val sorted = SingBoxProfileRepository.sortProfilesBySpeed(
+            profiles = listOf(pFailedSentinel, pUntested1, pSlow, pZeroPing, pMid, pUntested2, pFast, pStaleMarkedFailed),
+            failedIds = setOf("f3")
+        )
+
+        assertEquals(
+            listOf("h1", "h2", "h3", "u1", "u2", "f1", "f2", "f3"),
+            sorted.map { it.id }
+        )
+        // Dial Desync badge config and identity remain attached to the exact profile after sorting
+        assertEquals(dsConfig, sorted.first().dialDesync)
+    }
+
+    @Test
+    fun sortProfilesBySpeedInTabPreservesOtherCardsAndPersistsFailedSentinel() {
+        val dir = createTempDir(prefix = "singbox_sort_test_")
+        try {
+            SingBoxProfileRepository.clearCache()
+            val profiles = listOf(
+                SingBoxProfile("a1", "CardA-Untested", "VLESS", "vless://a1", lastPingMs = null, subscriptionId = "subA"),
+                SingBoxProfile("b1", "CardB-Slow", "VLESS", "vless://b1", lastPingMs = 500L, subscriptionId = "subB"),
+                SingBoxProfile("a2", "CardA-Failed", "VLESS", "vless://a2", lastPingMs = SingBoxProfileRepository.FAILED_PING_MS, subscriptionId = "subA"),
+                SingBoxProfile("b2", "CardB-Fast", "VLESS", "vless://b2", lastPingMs = 40L, subscriptionId = "subB"),
+                SingBoxProfile("a3", "CardA-Fast", "VLESS", "vless://a3", lastPingMs = 80L, subscriptionId = "subA")
+            )
+            val initial = SingBoxProfileStoreState(
+                activeProfileId = "a1",
+                profiles = profiles,
+                subscriptions = listOf(
+                    SingBoxSubscription("subA", "Card A"),
+                    SingBoxSubscription("subB", "Card B")
+                ),
+                selectedTabId = "subA"
+            )
+            SingBoxProfileRepository.save(dir, initial)
+
+            val sortedState = SingBoxProfileRepository.sortProfilesByPing(dir, tabId = "subA")
+            val cardA = SingBoxProfileRepository.filterProfilesByTab(sortedState.profiles, "subA")
+            val cardB = SingBoxProfileRepository.filterProfilesByTab(sortedState.profiles, "subB")
+
+            assertEquals(listOf("a3", "a1", "a2"), cardA.map { it.id })
+            assertEquals(listOf("b1", "b2"), cardB.map { it.id })
+            assertEquals("a1", sortedState.activeProfileId)
+
+            // Reload from disk to verify FAILED_PING_MS sentinel round-trips cleanly
+            SingBoxProfileRepository.clearCache()
+            val reloaded = SingBoxProfileRepository.load(dir)
+            val reloadedFailed = reloaded.profiles.first { it.id == "a2" }
+            assertEquals(SingBoxProfileRepository.FAILED_PING_MS, reloadedFailed.lastPingMs)
+            assertTrue(SingBoxProfileRepository.isFailedLatency(reloadedFailed.lastPingMs))
+            assertFalse(SingBoxProfileRepository.isHealthyLatency(reloadedFailed.lastPingMs))
+        } finally {
+            SingBoxProfileRepository.clearCache()
+            dir.deleteRecursively()
+        }
+    }
 }
