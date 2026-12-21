@@ -107,8 +107,26 @@
         android:textColor="@color/text_secondary"
         android:textSize="11sp"
         app:layout_constraintBottom_toBottomOf="@id/tvProtocolBadge"
-        app:layout_constraintEnd_toStartOf="@id/tvSpeedResult"
+        app:layout_constraintEnd_toStartOf="@id/tvDialDesyncBadge"
         app:layout_constraintStart_toEndOf="@id/tvProtocolBadge"
+        app:layout_constraintTop_toTopOf="@id/tvProtocolBadge" />
+
+    <TextView
+        android:id="@+id/tvDialDesyncBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="4dp"
+        android:background="@drawable/bg_pill_chain"
+        android:maxLines="1"
+        android:paddingHorizontal="5dp"
+        android:paddingVertical="1dp"
+        android:text="DS"
+        android:textColor="@color/accent_primary"
+        android:textSize="9.5sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="@id/tvProtocolBadge"
+        app:layout_constraintEnd_toStartOf="@id/tvSpeedResult"
         app:layout_constraintTop_toTopOf="@id/tvProtocolBadge" />
 
     <TextView

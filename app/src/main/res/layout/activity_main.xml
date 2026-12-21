@@ -986,44 +986,6 @@
                             android:text="@string/quick_mode_psiphon" />
                     </com.google.android.material.chip.ChipGroup>
                 </HorizontalScrollView>
-
-                <!-- Relocated Compact Glowing Version / Update Pill -->
-                <LinearLayout
-                    android:id="@+id/pillHomeVersion"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center_horizontal"
-                    android:layout_marginTop="12dp"
-                    android:background="@drawable/bg_version_pill_normal"
-                    android:clickable="true"
-                    android:contentDescription="@string/title_software_update"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="12dp"
-                    android:paddingVertical="4dp">
-
-                    <ImageView
-                        android:id="@+id/ivHomeVersionRocket"
-                        android:layout_width="13dp"
-                        android:layout_height="13dp"
-                        android:layout_marginEnd="5dp"
-                        android:contentDescription="@null"
-                        android:src="@drawable/ic_rocket_24"
-                        android:visibility="gone"
-                        app:tint="#FFB300" />
-
-                    <TextView
-                        android:id="@+id/tvHomeVersionText"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:maxLines="1"
-                        android:text="v1.1.0"
-                        android:textColor="#00F0B5"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
 

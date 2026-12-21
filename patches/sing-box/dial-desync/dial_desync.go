@@ -61,11 +61,123 @@ type dialDesyncStep struct {
 }
 
 type dialDesyncConfig struct {
-	mode   dialDesyncMode
-	sni    string
-	ttl    int
-	steps  []dialDesyncStep
-	strict bool
+	mode             dialDesyncMode
+	sni              string
+	ttl              int
+	method           string
+	drop             string
+	legacyDnsIgnored bool
+	steps            []dialDesyncStep
+	strict           bool
+}
+
+type parsedUpstreamDecoy struct {
+	sni              string
+	ttl              int
+	drop             string
+	method           string
+	strict           bool
+	legacyDnsIgnored bool
+}
+
+// parseUpstreamDecoySpec parses the upstream dot-separated decoy token syntax:
+//   [strict.][dns.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1..255.]<domain>
+// Legacy "dns." is accepted and stripped without redirecting outbound destination IPs.
+func parseUpstreamDecoySpec(spec string, fallbackTtl int) (parsedUpstreamDecoy, error) {
+	trimmed := strings.TrimSpace(spec)
+	out := parsedUpstreamDecoy{
+		ttl:    fallbackTtl,
+		drop:   "auto",
+		method: "swap",
+	}
+	if trimmed == "" || strings.EqualFold(trimmed, "auto") {
+		out.sni = dialDesyncDefaultSni
+		return out, nil
+	}
+	if out.ttl < 1 || out.ttl > 255 {
+		out.ttl = dialDesyncDefaultTtl
+	}
+	word, rest, _ := strings.Cut(trimmed, ".")
+	lowerWord := strings.ToLower(word)
+	if lowerWord == "strict" && rest != "" {
+		out.strict = true
+		word, rest, _ = strings.Cut(rest, ".")
+		lowerWord = strings.ToLower(word)
+	}
+	if lowerWord == "dns" && rest != "" {
+		out.legacyDnsIgnored = true
+		word, rest, _ = strings.Cut(rest, ".")
+		lowerWord = strings.ToLower(word)
+	}
+	if isDecoyMethodWord(lowerWord) && rest != "" {
+		out.method = normalizeDecoyMethod(lowerWord)
+		word, rest, _ = strings.Cut(rest, ".")
+		lowerWord = strings.ToLower(word)
+	}
+	name := word
+	if rest != "" {
+		name = word + "." + rest
+		switch lowerWord {
+		case "auto":
+			out.drop = "auto"
+			name = rest
+		case "ipopt":
+			out.drop = "ipopt"
+			name = rest
+		case "md5":
+			out.drop = "md5"
+			name = rest
+		default:
+			if n, err := strconv.Atoi(word); err == nil && n >= 1 && n <= 255 && strconv.Itoa(n) == word {
+				out.drop = "ttl"
+				out.ttl = n
+				name = rest
+			}
+		}
+	}
+	if !isValidDecoyDomain(name) {
+		return parsedUpstreamDecoy{}, fmt.Errorf("invalid decoy domain %q", name)
+	}
+	out.sni = strings.ToLower(name)
+	return out, nil
+}
+
+func isDecoyMethodWord(w string) bool {
+	switch w {
+	case "hello", "clienthello", "swap", "fullhello", "hex", "get", "post", "embed":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeDecoyMethod(w string) string {
+	switch w {
+	case "clienthello":
+		return "hello"
+	case "fullhello":
+		return "swap"
+	default:
+		return w
+	}
+}
+
+func isValidDecoyDomain(name string) bool {
+	if name == "" || len(name) > 253 || net.ParseIP(name) != nil {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if label == "" || len(label) > 63 {
+			return false
+		}
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 var (
@@ -91,14 +203,46 @@ func loadDialDesyncConfig() *dialDesyncConfig {
 	return dialDesyncGlobal
 }
 
-// parseDialDesyncSpec parses semicolon-separated key=value pairs:
+// parseDialDesyncSpec parses semicolon-separated key=value pairs or upstream dot-syntax:
 //   - "mode=decoy_sni;sni=chatgpt.com;ttl=10"
+//   - "mode=decoy_sni;sni=dns.auto.chatgpt.com;ttl=10"
 //   - "mode=oob;spec=0,0"
 //   - "mode=ttl;spec=10"
+//   - "dns.auto.chatgpt.com" / "swap.17.chatgpt.com" / "oob.0,0" / "ttl.1,10"
 func parseDialDesyncSpec(raw string) (*dialDesyncConfig, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.EqualFold(trimmed, "off") {
 		return nil, nil
+	}
+	if !strings.Contains(trimmed, "=") {
+		lower := strings.ToLower(trimmed)
+		if strings.HasPrefix(lower, "oob.") {
+			steps, err := parseDialDesyncSteps(trimmed[4:], 0)
+			if err != nil {
+				return nil, fmt.Errorf("invalid oob spec %q: %w", trimmed, err)
+			}
+			return &dialDesyncConfig{mode: dialDesyncTcpOob, steps: steps}, nil
+		}
+		if strings.HasPrefix(lower, "ttl.") {
+			steps, err := parseDialDesyncSteps(trimmed[4:], 1)
+			if err != nil {
+				return nil, fmt.Errorf("invalid ttl spec %q: %w", trimmed, err)
+			}
+			return &dialDesyncConfig{mode: dialDesyncTtl, steps: steps}, nil
+		}
+		parsed, err := parseUpstreamDecoySpec(trimmed, dialDesyncDefaultTtl)
+		if err != nil {
+			return nil, err
+		}
+		return &dialDesyncConfig{
+			mode:             dialDesyncDecoySni,
+			sni:              parsed.sni,
+			ttl:              parsed.ttl,
+			method:           parsed.method,
+			drop:             parsed.drop,
+			legacyDnsIgnored: parsed.legacyDnsIgnored,
+			strict:           parsed.strict,
+		}, nil
 	}
 	kv := make(map[string]string)
 	for _, part := range strings.Split(trimmed, ";") {
@@ -121,23 +265,40 @@ func parseDialDesyncSpec(raw string) (*dialDesyncConfig, error) {
 
 	switch modeStr {
 	case "decoy_sni", "decoy":
-		sni := kv["sni"]
-		if sni == "" || strings.EqualFold(sni, "auto") {
-			sni = dialDesyncDefaultSni
-		}
 		ttl := dialDesyncDefaultTtl
+		explicitTtl := false
 		if rawTtl := kv["ttl"]; rawTtl != "" && !strings.EqualFold(rawTtl, "auto") {
-			parsed, err := strconv.Atoi(rawTtl)
-			if err != nil || parsed < 1 || parsed > 255 {
+			parsedTtl, err := strconv.Atoi(rawTtl)
+			if err != nil || parsedTtl < 1 || parsedTtl > 255 {
 				return nil, fmt.Errorf("invalid ttl value %q (want 1..255)", rawTtl)
 			}
-			ttl = parsed
+			ttl = parsedTtl
+			explicitTtl = true
+		}
+		parsed, err := parseUpstreamDecoySpec(kv["sni"], ttl)
+		if err != nil {
+			return nil, err
+		}
+		finalTtl := parsed.ttl
+		if explicitTtl && parsed.drop != "ttl" {
+			finalTtl = ttl
+		}
+		method := parsed.method
+		if m := strings.ToLower(kv["method"]); isDecoyMethodWord(m) {
+			method = normalizeDecoyMethod(m)
+		}
+		drop := parsed.drop
+		if d := strings.ToLower(kv["drop"]); d == "auto" || d == "ttl" || d == "ipopt" || d == "md5" {
+			drop = d
 		}
 		return &dialDesyncConfig{
-			mode:   dialDesyncDecoySni,
-			sni:    sni,
-			ttl:    ttl,
-			strict: strict,
+			mode:             dialDesyncDecoySni,
+			sni:              parsed.sni,
+			ttl:              finalTtl,
+			method:           method,
+			drop:             drop,
+			legacyDnsIgnored: parsed.legacyDnsIgnored,
+			strict:           strict || parsed.strict,
 		}, nil
 
 	case "oob", "tcp_oob":

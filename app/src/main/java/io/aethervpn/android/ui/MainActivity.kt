@@ -1439,11 +1439,6 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getColor(this, R.color.network_activity_upload)
         )
 
-        binding.tvHomeVersionText.text = "v${BuildConfig.VERSION_NAME}"
-        binding.pillHomeVersion.setOnClickListener {
-            startActivity(Intent(this, UpdateActivity::class.java))
-        }
-
         binding.btnToggleVpn.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 outline.setOval(0, 0, view.width, view.height)
@@ -2110,18 +2105,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun showHomeUpdateBadge(release: ReleaseInfo) {
         pendingUpdateRelease = release
-        binding.pillHomeVersion.animate()
-            .alpha(0.65f)
-            .setDuration(120L)
-            .withEndAction {
-                if (isFinishing || isDestroyed) return@withEndAction
-                binding.pillHomeVersion.setBackgroundResource(R.drawable.bg_version_pill_update)
-                binding.ivHomeVersionRocket.visibility = View.VISIBLE
-                binding.tvHomeVersionText.text = "v${release.versionName}"
-                binding.tvHomeVersionText.setTextColor(Color.parseColor("#FFB300"))
-                binding.pillHomeVersion.animate().alpha(1f).setDuration(180L).start()
-            }
-            .start()
         settingsBinding?.let { applySettingsUpdateBadge(it, release) }
     }
 

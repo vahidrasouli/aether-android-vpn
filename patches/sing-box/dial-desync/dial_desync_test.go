@@ -20,12 +20,35 @@ func TestParseDialDesyncSpec(t *testing.T) {
 	if err != nil || cfg == nil || cfg.sni != dialDesyncDefaultSni || cfg.ttl != dialDesyncDefaultTtl {
 		t.Fatalf("unexpected auto decoy_sni config: %+v err=%v", cfg, err)
 	}
+	cfg, err = parseDialDesyncSpec("mode=decoy_sni;sni=dns.auto.chatgpt.com;ttl=10")
+	if err != nil || cfg == nil || cfg.sni != "chatgpt.com" || cfg.ttl != 10 || !cfg.legacyDnsIgnored || cfg.drop != "auto" {
+		t.Fatalf("unexpected dns.auto.chatgpt.com config: %+v err=%v", cfg, err)
+	}
+	cfg, err = parseDialDesyncSpec("dns.auto.chatgpt.com")
+	if err != nil || cfg == nil || cfg.mode != dialDesyncDecoySni || cfg.sni != "chatgpt.com" || cfg.ttl != dialDesyncDefaultTtl || !cfg.legacyDnsIgnored {
+		t.Fatalf("unexpected direct dns.auto.chatgpt.com config: %+v err=%v", cfg, err)
+	}
+	cfg, err = parseDialDesyncSpec("strict.swap.17.example.com")
+	if err != nil || cfg == nil || !cfg.strict || cfg.method != "swap" || cfg.ttl != 17 || cfg.sni != "example.com" {
+		t.Fatalf("unexpected strict.swap.17 config: %+v err=%v", cfg, err)
+	}
+	cfg, err = parseDialDesyncSpec("oob.0,_,0")
+	if err != nil || cfg == nil || cfg.mode != dialDesyncTcpOob || len(cfg.steps) != 3 || !cfg.steps[1].passthrough {
+		t.Fatalf("unexpected shorthand oob config: %+v err=%v", cfg, err)
+	}
+	cfg, err = parseDialDesyncSpec("ttl.1,10")
+	if err != nil || cfg == nil || cfg.mode != dialDesyncTtl || len(cfg.steps) != 2 || cfg.steps[0].value != 1 || cfg.steps[1].value != 10 {
+		t.Fatalf("unexpected shorthand ttl config: %+v err=%v", cfg, err)
+	}
 	cfg, err = parseDialDesyncSpec("mode=oob;spec=0,_,0")
 	if err != nil || cfg == nil || cfg.mode != dialDesyncTcpOob || len(cfg.steps) != 3 || !cfg.steps[1].passthrough {
 		t.Fatalf("unexpected oob config: %+v err=%v", cfg, err)
 	}
 	if _, err := parseDialDesyncSpec("mode=ttl;spec=0"); err == nil {
 		t.Fatalf("expected error for ttl=0")
+	}
+	if _, err := parseDialDesyncSpec("mode=decoy_sni;sni=192.168.1.1"); err == nil {
+		t.Fatalf("expected error for raw IP decoy domain")
 	}
 }
 

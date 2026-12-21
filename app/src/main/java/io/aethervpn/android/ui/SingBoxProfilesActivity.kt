@@ -413,15 +413,17 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         val manualTitle = storeState.manualTabName?.takeIf { it.isNotBlank() }
             ?: getString(R.string.tab_manual_profiles)
         if (subs.isNotEmpty() || manualCount > 0) {
+            val manualDsTag = if (storeState.manualDialDesync?.isActive == true) " · DS" else ""
             descriptors += Triple(
                 SingBoxProfileRepository.TAB_MANUAL_ID,
-                "$manualTitle ($manualCount)",
+                "$manualTitle ($manualCount)$manualDsTag",
                 manualTitle
             )
         }
         for (sub in subs) {
             val count = storeState.profiles.count { it.subscriptionId == sub.id }
-            descriptors += Triple(sub.id, "${sub.name} ($count)", sub.name)
+            val subDsTag = if (sub.dialDesync?.isActive == true) " · DS" else ""
+            descriptors += Triple(sub.id, "${sub.name} ($count)$subDsTag", sub.name)
         }
 
         if (descriptors.none { it.first == selectedTabId }) {
@@ -521,6 +523,16 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     pingColor = colorTextSecondary
                 }
             }
+            val cardOverride = if (p.subscriptionId.isNullOrBlank()) {
+                storeState.manualDialDesync
+            } else {
+                storeState.subscriptions.firstOrNull { it.id == p.subscriptionId }?.dialDesync
+            }
+            val directOverride = p.dialDesync?.takeIf { it.mode != DialDesyncMode.INHERIT }
+            val effectiveDesync = DialDesyncConfig.resolveEffective(p.dialDesync, cardOverride)
+            val dsInherited = directOverride == null && effectiveDesync.isActive
+            val dsBadge = if (effectiveDesync.isActive) effectiveDesync.badgeLabel(inherited = dsInherited) else null
+
             out.add(
                 SingBoxProfileUiItem(
                     id = p.id,
@@ -532,7 +544,9 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     isSelected = p.id == activeId,
                     speedText = testSpeeds[p.id],
                     isMultiSelected = isSelectionMode && multiSelectedIds.contains(p.id),
-                    inSelectionMode = isSelectionMode
+                    inSelectionMode = isSelectionMode,
+                    dialDesyncBadge = dsBadge,
+                    dialDesyncInherited = dsInherited
                 )
             )
         }
@@ -1037,6 +1051,8 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 }
                 if (res.isSuccess) {
                     storeState = res.getOrThrow()
+                    renderTabs()
+                    submitProfilesList()
                     showSnack("Card Dial Desync set to ${nextConfig.summaryLabel()}")
                 } else {
                     showSnack(res.exceptionOrNull()?.message ?: "Failed to update card Dial Desync")
@@ -1066,6 +1082,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     val updated = withContext(Dispatchers.IO) { SingBoxProfileRepository.load(filesDir) }
                     storeState = updated
                     profileById = updated.profiles.associateBy { it.id }
+                    submitProfilesList()
                     showSnack("Dial Desync set to ${nextConfig.summaryLabel()}")
                 } else {
                     showSnack(res.exceptionOrNull()?.message ?: "Failed to update Dial Desync")
@@ -1096,19 +1113,22 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
         container.addView(tvSubtitle)
 
+        val tvModeLabel = android.widget.TextView(this).apply {
+            text = "Mode"
+            setTextColor(colorTextSecondary)
+            textSize = 11f
+            setPadding(0, gap, 0, 0)
+        }
+        container.addView(tvModeLabel)
+
         val modeGroup = ChipGroup(this).apply {
             isSingleSelection = true
             isSelectionRequired = true
             chipSpacingHorizontal = (6 * density).toInt()
-            setPadding(0, gap, 0, 0)
+            setPadding(0, (4 * density).toInt(), 0, 0)
         }
 
         var selectedMode = initial.mode
-        val presetGroup = ChipGroup(this).apply {
-            isSingleSelection = false
-            chipSpacingHorizontal = (6 * density).toInt()
-            setPadding(0, (4 * density).toInt(), 0, 0)
-        }
 
         val tilParam = TextInputLayout(this).apply {
             setPadding(0, gap, 0, 0)
@@ -1120,7 +1140,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         tilParam.addView(etParam)
 
         val tilTtl = TextInputLayout(this).apply {
-            hint = "Decoy TTL (1..255, default 10)"
+            hint = "Fallback TTL (1–255, default 10)"
             setPadding(0, gap, 0, 0)
         }
         val etTtl = TextInputEditText(this).apply {
@@ -1130,67 +1150,77 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
         tilTtl.addView(etTtl)
 
+        val tvPreview = android.widget.TextView(this).apply {
+            setTextColor(colorTextSecondary)
+            textSize = 11f
+            setPadding(0, (6 * density).toInt(), 0, 0)
+        }
+
+        fun buildCurrentConfig(): DialDesyncConfig {
+            val rawParam = etParam.text?.toString()?.trim().orEmpty()
+            val rawTtl = etTtl.text?.toString()?.trim().orEmpty()
+                .ifBlank { DialDesyncConfig.DEFAULT_TTL_VALUE }
+            return when (selectedMode) {
+                DialDesyncMode.INHERIT -> DialDesyncConfig.INHERIT
+                DialDesyncMode.OFF -> DialDesyncConfig.DEFAULT_OFF
+                DialDesyncMode.DECOY_SNI -> DialDesyncConfig(
+                    mode = DialDesyncMode.DECOY_SNI,
+                    param = rawParam.ifBlank { DialDesyncConfig.DEFAULT_DECOY_SNI },
+                    decoyTtl = rawTtl
+                )
+                DialDesyncMode.TCP_OOB -> DialDesyncConfig(
+                    mode = DialDesyncMode.TCP_OOB,
+                    param = rawParam.ifBlank { DialDesyncConfig.DEFAULT_OOB_SPEC }
+                )
+                DialDesyncMode.TTL_DESYNC -> DialDesyncConfig(
+                    mode = DialDesyncMode.TTL_DESYNC,
+                    param = rawParam.ifBlank { DialDesyncConfig.DEFAULT_TTL_VALUE }
+                )
+            }
+        }
+
+        fun refreshPreview() {
+            tvPreview.text = buildCurrentConfig().effectiveHelperText()
+        }
+
         fun refreshParamUi(mode: DialDesyncMode) {
-            presetGroup.removeAllViews()
             when (mode) {
                 DialDesyncMode.INHERIT, DialDesyncMode.OFF -> {
-                    presetGroup.visibility = View.GONE
                     tilParam.visibility = View.GONE
                     tilTtl.visibility = View.GONE
                 }
                 DialDesyncMode.DECOY_SNI -> {
-                    presetGroup.visibility = View.VISIBLE
                     tilParam.visibility = View.VISIBLE
                     tilTtl.visibility = View.VISIBLE
-                    tilParam.hint = "Decoy SNI (auto or domain)"
-                    if (etParam.text.isNullOrBlank()) etParam.setText("auto")
-                    for (preset in DialDesyncConfig.DECOY_SNI_PRESETS) {
-                        presetGroup.addView(Chip(this).apply {
-                            text = preset
-                            isCheckable = false
-                            setOnClickListener {
-                                etParam.setText(preset)
-                                etParam.setSelection(preset.length)
-                            }
-                        })
-                    }
+                    tilParam.hint = "Decoy spec or domain (e.g. dns.auto.chatgpt.com)"
+                    tilParam.helperText = "Format: [strict.][dns.][swap|hello|get|post|embed.][auto|1..255.]<domain>"
+                    if (etParam.text.isNullOrBlank()) etParam.setText(DialDesyncConfig.DEFAULT_DECOY_SPEC)
                 }
                 DialDesyncMode.TCP_OOB -> {
-                    presetGroup.visibility = View.VISIBLE
                     tilParam.visibility = View.VISIBLE
                     tilTtl.visibility = View.GONE
-                    tilParam.hint = "Urgent byte list (e.g. 0 or 0,0)"
-                    if (etParam.text.isNullOrBlank()) etParam.setText("0")
-                    for (preset in DialDesyncConfig.OOB_PRESETS) {
-                        presetGroup.addView(Chip(this).apply {
-                            text = preset
-                            isCheckable = false
-                            setOnClickListener {
-                                etParam.setText(preset)
-                                etParam.setSelection(preset.length)
-                            }
-                        })
-                    }
+                    tilParam.hint = "OOB urgent byte offsets (e.g. 0 or 0,_,0)"
+                    tilParam.helperText = "Comma-separated bytes (0–255) or _ to skip a write."
+                    if (etParam.text.isNullOrBlank()) etParam.setText(DialDesyncConfig.DEFAULT_OOB_SPEC)
                 }
                 DialDesyncMode.TTL_DESYNC -> {
-                    presetGroup.visibility = View.VISIBLE
                     tilParam.visibility = View.VISIBLE
                     tilTtl.visibility = View.GONE
-                    tilParam.hint = "TTL value (1..255, e.g. 10)"
-                    if (etParam.text.isNullOrBlank()) etParam.setText("10")
-                    for (preset in DialDesyncConfig.TTL_PRESETS) {
-                        presetGroup.addView(Chip(this).apply {
-                            text = preset
-                            isCheckable = false
-                            setOnClickListener {
-                                etParam.setText(preset)
-                                etParam.setSelection(preset.length)
-                            }
-                        })
-                    }
+                    tilParam.hint = "TTL sequence (e.g. 10 or 1,10)"
+                    tilParam.helperText = "Comma-separated hop limits (1–255) or _ to skip a write."
+                    if (etParam.text.isNullOrBlank()) etParam.setText(DialDesyncConfig.DEFAULT_TTL_VALUE)
                 }
             }
+            refreshPreview()
         }
+
+        val previewWatcher = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = refreshPreview()
+        }
+        etParam.addTextChangedListener(previewWatcher)
+        etTtl.addTextChangedListener(previewWatcher)
 
         for (mode in DialDesyncMode.entries) {
             modeGroup.addView(Chip(this).apply {
@@ -1206,45 +1236,17 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
 
         container.addView(modeGroup)
-        container.addView(presetGroup)
         container.addView(tilParam)
         container.addView(tilTtl)
+        container.addView(tvPreview)
         refreshParamUi(selectedMode)
-
-        val tvNote = android.widget.TextView(this).apply {
-            text = "Unprivileged Android compatible (IP_TTL / MSG_OOB / memfd+sendfile; no root required)."
-            setTextColor(colorTextSecondary)
-            textSize = 11f
-            setPadding(0, gap, 0, 0)
-        }
-        container.addView(tvNote)
 
         MaterialAlertDialogBuilder(this)
             .setTitle(title)
             .setView(container)
             .setNegativeButton(R.string.action_cancel, null)
             .setPositiveButton(R.string.action_save) { _, _ ->
-                val rawParam = etParam.text?.toString()?.trim().orEmpty()
-                val rawTtl = etTtl.text?.toString()?.trim().orEmpty()
-                    .ifBlank { DialDesyncConfig.DEFAULT_TTL_VALUE }
-                val next = when (selectedMode) {
-                    DialDesyncMode.INHERIT -> DialDesyncConfig.INHERIT
-                    DialDesyncMode.OFF -> DialDesyncConfig.DEFAULT_OFF
-                    DialDesyncMode.DECOY_SNI -> DialDesyncConfig(
-                        mode = DialDesyncMode.DECOY_SNI,
-                        param = rawParam.ifBlank { DialDesyncConfig.DEFAULT_DECOY_SNI },
-                        decoyTtl = rawTtl
-                    )
-                    DialDesyncMode.TCP_OOB -> DialDesyncConfig(
-                        mode = DialDesyncMode.TCP_OOB,
-                        param = rawParam.ifBlank { DialDesyncConfig.DEFAULT_OOB_SPEC }
-                    )
-                    DialDesyncMode.TTL_DESYNC -> DialDesyncConfig(
-                        mode = DialDesyncMode.TTL_DESYNC,
-                        param = rawParam.ifBlank { DialDesyncConfig.DEFAULT_TTL_VALUE }
-                    )
-                }
-                onSave(next)
+                onSave(buildCurrentConfig())
             }
             .show()
     }
@@ -2003,7 +2005,9 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         val isSelected: Boolean,
         val speedText: String? = null,
         val isMultiSelected: Boolean = false,
-        val inSelectionMode: Boolean = false
+        val inSelectionMode: Boolean = false,
+        val dialDesyncBadge: String? = null,
+        val dialDesyncInherited: Boolean = false
     )
 
     private object ProfileDiffCallback : DiffUtil.ItemCallback<SingBoxProfileUiItem>() {
@@ -2048,6 +2052,16 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             b.tvServerPreview.text = item.hostPort
             b.tvProfilePingBadge.text = item.pingText
             b.tvProfilePingBadge.setTextColor(item.pingColor)
+
+            if (item.dialDesyncBadge != null) {
+                b.tvDialDesyncBadge.visibility = View.VISIBLE
+                b.tvDialDesyncBadge.text = item.dialDesyncBadge
+                b.tvDialDesyncBadge.setTextColor(
+                    if (item.dialDesyncInherited) colorTextSecondary else colorAccentSecondary
+                )
+            } else {
+                b.tvDialDesyncBadge.visibility = View.GONE
+            }
 
             if (item.speedText != null) {
                 b.tvSpeedResult.visibility = View.VISIBLE

@@ -18,6 +18,23 @@ enum class DialDesyncMode(val wireValue: String, val label: String) {
 }
 
 /**
+ * Parsed representation of an upstream dot-separated decoy specification:
+ * `[strict.][dns.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1..255.]<domain>`
+ *
+ * Legacy `dns.` is accepted for compatibility and stripped (outbound destination IP is not
+ * redirected in the unprivileged Android dialer).
+ */
+data class ParsedDecoySpec(
+    val rawSpec: String,
+    val sni: String,
+    val ttl: String,
+    val method: String = "swap",
+    val drop: String = "auto",
+    val strict: Boolean = false,
+    val legacyDnsIgnored: Boolean = false
+)
+
+/**
  * Modular configuration for DPI Dial Desync applied by the patched `sing-box` dialer hook.
  *
  * Precedence: Config Override > Card Override > Global Default (Off).
@@ -40,17 +57,38 @@ data class DialDesyncConfig(
     fun normalizedDecoyTtl(): String =
         decoyTtl.trim().ifBlank { DEFAULT_TTL_VALUE }
 
+    fun parsedDecoySpec(): ParsedDecoySpec =
+        parseDecoySpec(normalizedParam(), normalizedDecoyTtl())
+
     /**
      * Formats the runtime environment variable spec consumed by `patches/sing-box/dial-desync/dial_desync.go`.
      * Returns null when mode is Off or Inherit.
      */
     fun toEnvSpec(): String? = when (mode) {
-        DialDesyncMode.DECOY_SNI ->
-            "mode=decoy_sni;sni=${normalizedParam()};ttl=${normalizedDecoyTtl()}"
+        DialDesyncMode.DECOY_SNI -> {
+            val parsed = parsedDecoySpec()
+            buildString {
+                append("mode=decoy_sni;sni=")
+                append(parsed.sni)
+                append(";ttl=")
+                append(parsed.ttl)
+                if (parsed.method != "swap") {
+                    append(";method=")
+                    append(parsed.method)
+                }
+                if (parsed.drop != "auto") {
+                    append(";drop=")
+                    append(parsed.drop)
+                }
+                if (parsed.strict) {
+                    append(";strict=1")
+                }
+            }
+        }
         DialDesyncMode.TCP_OOB ->
-            "mode=oob;spec=${normalizedParam()}"
+            "mode=oob;spec=${normalizedParam().removePrefix("oob.")}"
         DialDesyncMode.TTL_DESYNC ->
-            "mode=ttl;spec=${normalizedParam()}"
+            "mode=ttl;spec=${normalizedParam().removePrefix("ttl.")}"
         DialDesyncMode.OFF, DialDesyncMode.INHERIT -> null
     }
 
@@ -59,18 +97,36 @@ data class DialDesyncConfig(
      * for export, inspection, and test verification. Returns null when Off or Inherit.
      */
     fun toJsonObject(): JSONObject? = when (mode) {
-        DialDesyncMode.DECOY_SNI -> JSONObject().apply {
-            put("mode", mode.wireValue)
-            put("sni", normalizedParam())
-            put("ttl", normalizedDecoyTtl())
+        DialDesyncMode.DECOY_SNI -> {
+            val parsed = parsedDecoySpec()
+            JSONObject().apply {
+                put("mode", mode.wireValue)
+                put("sni", parsed.sni)
+                put("ttl", parsed.ttl)
+                if (parsed.rawSpec != parsed.sni) {
+                    put("spec", parsed.rawSpec)
+                }
+                if (parsed.method != "swap") {
+                    put("method", parsed.method)
+                }
+                if (parsed.drop != "auto") {
+                    put("drop", parsed.drop)
+                }
+                if (parsed.strict) {
+                    put("strict", true)
+                }
+                if (parsed.legacyDnsIgnored) {
+                    put("legacy_dns_ignored", true)
+                }
+            }
         }
         DialDesyncMode.TCP_OOB -> JSONObject().apply {
             put("mode", mode.wireValue)
-            put("spec", normalizedParam())
+            put("spec", normalizedParam().removePrefix("oob."))
         }
         DialDesyncMode.TTL_DESYNC -> JSONObject().apply {
             put("mode", mode.wireValue)
-            put("spec", normalizedParam())
+            put("spec", normalizedParam().removePrefix("ttl."))
         }
         DialDesyncMode.OFF, DialDesyncMode.INHERIT -> null
     }
@@ -86,28 +142,151 @@ data class DialDesyncConfig(
         }
     }
 
+    fun badgeLabel(inherited: Boolean = false): String {
+        val base = when (mode) {
+            DialDesyncMode.DECOY_SNI -> "DS·SNI"
+            DialDesyncMode.TCP_OOB -> "DS·OOB"
+            DialDesyncMode.TTL_DESYNC -> "DS·TTL"
+            DialDesyncMode.OFF, DialDesyncMode.INHERIT -> ""
+        }
+        return if (base.isNotEmpty() && inherited) "$base · Card" else base
+    }
+
+    fun effectiveHelperText(): String = when (mode) {
+        DialDesyncMode.INHERIT ->
+            "Uses the card override, or Off if the card is not set."
+        DialDesyncMode.OFF ->
+            "Disabled. Outbound TCP connections are sent without desync."
+        DialDesyncMode.DECOY_SNI -> {
+            val parsed = parsedDecoySpec()
+            val notes = mutableListOf<String>()
+            if (parsed.legacyDnsIgnored) notes += "legacy dns. ignored"
+            if (parsed.drop == "md5") notes += "md5 needs root"
+            if (parsed.drop == "ipopt") notes += "ipopt IPv4 only"
+            if (parsed.strict) notes += "strict"
+            val suffix = if (notes.isEmpty()) "" else " (${notes.joinToString(", ")})"
+            "Sends decoy SNI \"${parsed.sni}\" with TTL ${parsed.ttl}$suffix."
+        }
+        DialDesyncMode.TCP_OOB ->
+            "Appends urgent byte(s) [${normalizedParam().removePrefix("oob.")}] using TCP MSG_OOB."
+        DialDesyncMode.TTL_DESYNC ->
+            "Sends initial write(s) with IP TTL [${normalizedParam().removePrefix("ttl.")}]."
+    }
+
     fun summaryLabel(): String = when (mode) {
         DialDesyncMode.INHERIT -> "Inherit"
         DialDesyncMode.OFF -> "Off"
-        DialDesyncMode.DECOY_SNI -> "Decoy SNI (${normalizedParam()})"
-        DialDesyncMode.TCP_OOB -> "TCP OOB (${normalizedParam()})"
-        DialDesyncMode.TTL_DESYNC -> "TTL Desync (${normalizedParam()})"
+        DialDesyncMode.DECOY_SNI -> {
+            val parsed = parsedDecoySpec()
+            "Decoy SNI (${parsed.sni}, TTL ${parsed.ttl})"
+        }
+        DialDesyncMode.TCP_OOB -> "TCP OOB (${normalizedParam().removePrefix("oob.")})"
+        DialDesyncMode.TTL_DESYNC -> "TTL Desync (${normalizedParam().removePrefix("ttl.")})"
     }
 
     companion object {
         const val ENV_VAR = "DISCOVERED_DIAL_DESYNC"
         const val JSON_KEY = "dial_desync"
-        const val DEFAULT_DECOY_SNI = "auto"
-        const val PRESET_DECOY_SNI = "chatgpt.com"
+        const val DEFAULT_DECOY_SNI = "chatgpt.com"
+        const val DEFAULT_DECOY_SPEC = "dns.auto.chatgpt.com"
         const val DEFAULT_OOB_SPEC = "0"
         const val DEFAULT_TTL_VALUE = "10"
 
         val DEFAULT_OFF = DialDesyncConfig(mode = DialDesyncMode.OFF)
         val INHERIT = DialDesyncConfig(mode = DialDesyncMode.INHERIT)
 
-        val DECOY_SNI_PRESETS = listOf("auto", "chatgpt.com")
-        val OOB_PRESETS = listOf("0", "0,0")
-        val TTL_PRESETS = listOf("10", "5", "3")
+        private val METHOD_WORDS = setOf(
+            "hello", "clienthello", "swap", "fullhello", "hex", "get", "post", "embed"
+        )
+
+        /**
+         * Parses upstream dot-syntax tokens into normalized runtime values.
+         * Example: `dns.auto.chatgpt.com` -> `sni="chatgpt.com"`, `ttl="10"`, `drop="auto"`, `legacyDnsIgnored=true`.
+         */
+        fun parseDecoySpec(raw: String, fallbackTtl: String = DEFAULT_TTL_VALUE): ParsedDecoySpec {
+            val trimmed = raw.trim()
+            val safeFallbackTtl = fallbackTtl.trim().toIntOrNull()
+                ?.takeIf { it in 1..255 }
+                ?.toString()
+                ?: DEFAULT_TTL_VALUE
+
+            if (trimmed.isBlank() || trimmed.equals("auto", ignoreCase = true)) {
+                return ParsedDecoySpec(
+                    rawSpec = trimmed.ifBlank { DEFAULT_DECOY_SNI },
+                    sni = DEFAULT_DECOY_SNI,
+                    ttl = safeFallbackTtl
+                )
+            }
+
+            var strict = false
+            var legacyDns = false
+            var method = "swap"
+            var drop = "auto"
+            var ttl = safeFallbackTtl
+
+            var remaining = trimmed
+            fun nextToken(): Pair<String, String> {
+                val dot = remaining.indexOf('.')
+                return if (dot < 0) remaining to "" else remaining.substring(0, dot) to remaining.substring(dot + 1)
+            }
+
+            var (word, rest) = nextToken()
+            if (word.equals("strict", ignoreCase = true) && rest.isNotEmpty()) {
+                strict = true
+                remaining = rest
+                nextToken().let { word = it.first; rest = it.second }
+            }
+            if (word.equals("dns", ignoreCase = true) && rest.isNotEmpty()) {
+                legacyDns = true
+                remaining = rest
+                nextToken().let { word = it.first; rest = it.second }
+            }
+            if (word.lowercase() in METHOD_WORDS && rest.isNotEmpty()) {
+                method = when (val w = word.lowercase()) {
+                    "clienthello" -> "hello"
+                    "fullhello" -> "swap"
+                    else -> w
+                }
+                remaining = rest
+                nextToken().let { word = it.first; rest = it.second }
+            }
+
+            var domain = if (rest.isEmpty()) word else "$word.$rest"
+            if (rest.isNotEmpty()) {
+                when (word.lowercase()) {
+                    "auto" -> {
+                        drop = "auto"
+                        domain = rest
+                    }
+                    "ipopt" -> {
+                        drop = "ipopt"
+                        domain = rest
+                    }
+                    "md5" -> {
+                        drop = "md5"
+                        domain = rest
+                    }
+                    else -> {
+                        val parsedTtl = word.toIntOrNull()
+                        if (parsedTtl != null && parsedTtl in 1..255 && parsedTtl.toString() == word) {
+                            drop = "ttl"
+                            ttl = word
+                            domain = rest
+                        }
+                    }
+                }
+            }
+
+            return ParsedDecoySpec(
+                rawSpec = trimmed,
+                sni = domain.lowercase().ifBlank { DEFAULT_DECOY_SNI },
+                ttl = ttl,
+                method = method,
+                drop = drop,
+                strict = strict,
+                legacyDnsIgnored = legacyDns
+            )
+        }
 
         /**
          * Resolves effective Dial Desync config with strict 3-level precedence:

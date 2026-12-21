@@ -769,4 +769,48 @@ class SingBoxTuningTest {
             speedCfg.getJSONArray("outbounds").getJSONObject(0).getJSONObject(DialDesyncConfig.JSON_KEY).getString("mode")
         )
     }
+
+    @Test
+    fun dialDesyncParsesUpstreamDotSyntaxIncludingDnsAuto() {
+        val dnsAuto = DialDesyncConfig(
+            mode = DialDesyncMode.DECOY_SNI,
+            param = "dns.auto.chatgpt.com",
+            decoyTtl = "10"
+        )
+        val parsedDnsAuto = dnsAuto.parsedDecoySpec()
+        assertEquals("chatgpt.com", parsedDnsAuto.sni)
+        assertEquals("10", parsedDnsAuto.ttl)
+        assertEquals("auto", parsedDnsAuto.drop)
+        assertTrue(parsedDnsAuto.legacyDnsIgnored)
+        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=10", dnsAuto.toEnvSpec())
+
+        val jsonDnsAuto = dnsAuto.toJsonObject()!!
+        assertEquals("chatgpt.com", jsonDnsAuto.getString("sni"))
+        assertEquals("dns.auto.chatgpt.com", jsonDnsAuto.getString("spec"))
+        assertTrue(jsonDnsAuto.getBoolean("legacy_dns_ignored"))
+        assertTrue(dnsAuto.effectiveHelperText().contains("legacy dns. ignored"))
+        assertEquals("DS·SNI", dnsAuto.badgeLabel(inherited = false))
+        assertEquals("DS·SNI · Card", dnsAuto.badgeLabel(inherited = true))
+
+        val strictSwap = DialDesyncConfig(
+            mode = DialDesyncMode.DECOY_SNI,
+            param = "strict.swap.17.example.com",
+            decoyTtl = "10"
+        )
+        val parsedStrict = strictSwap.parsedDecoySpec()
+        assertEquals("example.com", parsedStrict.sni)
+        assertEquals("17", parsedStrict.ttl)
+        assertEquals("swap", parsedStrict.method)
+        assertEquals("ttl", parsedStrict.drop)
+        assertTrue(parsedStrict.strict)
+        assertEquals("mode=decoy_sni;sni=example.com;ttl=17;drop=ttl;strict=1", strictSwap.toEnvSpec())
+
+        val oobShorthand = DialDesyncConfig(mode = DialDesyncMode.TCP_OOB, param = "oob.0,_,0")
+        assertEquals("mode=oob;spec=0,_,0", oobShorthand.toEnvSpec())
+        assertEquals("DS·OOB", oobShorthand.badgeLabel())
+
+        val ttlShorthand = DialDesyncConfig(mode = DialDesyncMode.TTL_DESYNC, param = "ttl.1,10")
+        assertEquals("mode=ttl;spec=1,10", ttlShorthand.toEnvSpec())
+        assertEquals("DS·TTL", ttlShorthand.badgeLabel())
+    }
 }
