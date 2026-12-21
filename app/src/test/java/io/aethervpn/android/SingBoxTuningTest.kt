@@ -5,8 +5,11 @@ import io.aethervpn.android.core.DialDesyncMode
 import io.aethervpn.android.core.SingBoxBlockQuicMode
 import io.aethervpn.android.core.SingBoxConfigParser
 import io.aethervpn.android.core.SingBoxEngineManager
+import io.aethervpn.android.core.SingBoxProfile
 import io.aethervpn.android.core.SingBoxProfileRepository
+import io.aethervpn.android.core.SingBoxProfileStoreState
 import io.aethervpn.android.core.SingBoxRuleSetManager
+import io.aethervpn.android.core.SingBoxSubscription
 import io.aethervpn.android.core.SingBoxTuningPreset
 import io.aethervpn.android.core.VpnConfig
 import org.json.JSONObject
