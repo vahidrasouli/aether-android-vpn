@@ -273,7 +273,7 @@ func TestDpiEvasionResolveDpiEvasionTarget(t *testing.T) {
 		lookupCalled = true
 		return []netip.Addr{netip.MustParseAddr("172.64.155.209")}, nil
 	}
-	if _, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false); ok || lookupCalled {
+	if _, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false, ""); ok || lookupCalled {
 		t.Fatalf("expected no redirect and no DNS lookup when dnsRedirect=false")
 	}
 
@@ -289,10 +289,10 @@ func TestDpiEvasionResolveDpiEvasionTarget(t *testing.T) {
 			netip.MustParseAddr("172.64.155.209"),
 		}, nil
 	}
-	if ip, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false); !ok || ip.String() != "172.64.155.209" {
+	if ip, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false, ""); !ok || ip.String() != "172.64.155.209" {
 		t.Fatalf("expected IPv4 redirect 172.64.155.209, got ok=%v ip=%v", ok, ip)
 	}
-	if ip, ok := resolveDpiEvasionTarget(context.Background(), "[2001:db8::1]:443", true); !ok || ip.String() != "2606:4700::6812:202f" {
+	if ip, ok := resolveDpiEvasionTarget(context.Background(), "[2001:db8::1]:443", true, ""); !ok || ip.String() != "2606:4700::6812:202f" {
 		t.Fatalf("expected IPv6 redirect 2606:4700::6812:202f, got ok=%v ip=%v", ok, ip)
 	}
 
@@ -301,7 +301,7 @@ func TestDpiEvasionResolveDpiEvasionTarget(t *testing.T) {
 	dpiEvasionLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
 		return nil, errors.New("dns timeout")
 	}
-	if _, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false); ok {
+	if _, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false, ""); ok {
 		t.Fatalf("expected fallback (ok=false) when DNS lookup fails")
 	}
 }
