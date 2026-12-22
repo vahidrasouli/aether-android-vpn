@@ -109,9 +109,11 @@ func expvarInt(name string) *expvar.Int {
 	return v
 }
 
-// tcpMD5Sig mirrors Linux struct tcp_md5sig (uapi/linux/tcp.h) for ARM64/AMD64.
+// tcpMD5Sig mirrors Linux struct tcp_md5sig (uapi/linux/tcp.h) for ARM64/AMD64:
+// struct __kernel_sockaddr_storage (128 bytes, 8-byte aligned) + 8-byte header + 80-byte key = 216 bytes.
 type tcpMD5Sig struct {
-	addr      unix.RawSockaddrStorage
+	_         [0]uint64
+	addr      [128]byte
 	flags     uint8
 	prefixlen uint8
 	keylen    uint16
