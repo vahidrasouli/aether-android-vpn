@@ -88,64 +88,108 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             return Result.failure(IllegalStateException("Sing-box is disabled (master switch OFF)"))
         }
 
-        val binary = findSingBoxBinary(context)
-            ?: return Result.failure(
-                IllegalStateException("Sing-box binary (libsing-box.so) not found in nativeLibraryDir")
-            )
-
         val storeState = SingBoxProfileRepository.load(context.filesDir)
         val matchedProfile = storeState.profiles.firstOrNull { it.rawUriOrJson.trim() == rawUriOrJson.trim() }
             ?: storeState.activeProfile
         val effectiveDialDesync = dialDesync
             ?: SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, matchedProfile)
+
+        val xrayBinary = findXrayBinary(context)
+        val xrayCompatible = XrayConfigBuilder.isXrayCompatible(rawUriOrJson)
+        val useXray = shouldUseXray(rawUriOrJson, xrayBinary != null)
+
+        val binary = if (useXray) {
+            xrayBinary!!
+        } else {
+            if (xrayCompatible) {
+                DiagnosticsLog.record("SingBox", "libxray.so not found; falling back to libsing-box.so")
+            }
+            findSingBoxBinary(context)
+                ?: return Result.failure(
+                    IllegalStateException("Sing-box binary (libsing-box.so) not found in nativeLibraryDir")
+                )
+        }
+
         val ruleSetsDir = SingBoxRuleSetManager.getRuleSetsDir(context)
-        val effectiveReadinessTimeoutMs = readinessTimeoutMs ?: resolveReadinessTimeoutMs(
-            adBlockSrsEnabled = storeState.adBlockSrsEnabled,
-            bypassDomesticLanEnabled = storeState.bypassDomesticLanEnabled,
-            ruleSetsDir = ruleSetsDir
-        )
-        val runtimeJsonResult = SingBoxConfigParser.buildRuntimeConfig(
-            rawUriOrJson = rawUriOrJson,
-            listenPort = listenPort,
-            upstreamSocksPort = upstreamSocksPort,
-            config = config,
-            adBlockSrsEnabled = storeState.adBlockSrsEnabled,
-            bypassDomesticLanEnabled = storeState.bypassDomesticLanEnabled,
-            ruleSetsDir = ruleSetsDir,
-            cacheDbFile = SingBoxRuleSetManager.getCacheDbFile(context),
-            dialDesync = effectiveDialDesync
-        )
+        val effectiveReadinessTimeoutMs = readinessTimeoutMs ?: if (useXray) {
+            DEFAULT_READINESS_TIMEOUT_MS
+        } else {
+            resolveReadinessTimeoutMs(
+                adBlockSrsEnabled = storeState.adBlockSrsEnabled,
+                bypassDomesticLanEnabled = storeState.bypassDomesticLanEnabled,
+                ruleSetsDir = ruleSetsDir
+            )
+        }
+        val runtimeJsonResult = if (useXray) {
+            XrayConfigBuilder.buildRuntimeConfig(
+                rawUriOrJson = rawUriOrJson,
+                listenPort = listenPort,
+                logLevel = config.sbLogLevel,
+                dpiEvasion = effectiveDialDesync,
+                upstreamSocksPort = upstreamSocksPort
+            )
+        } else {
+            SingBoxConfigParser.buildRuntimeConfig(
+                rawUriOrJson = rawUriOrJson,
+                listenPort = listenPort,
+                upstreamSocksPort = upstreamSocksPort,
+                config = config,
+                adBlockSrsEnabled = storeState.adBlockSrsEnabled,
+                bypassDomesticLanEnabled = storeState.bypassDomesticLanEnabled,
+                ruleSetsDir = ruleSetsDir,
+                cacheDbFile = SingBoxRuleSetManager.getCacheDbFile(context),
+                dialDesync = effectiveDialDesync
+            )
+        }
         if (runtimeJsonResult.isFailure) {
             return Result.failure(
                 runtimeJsonResult.exceptionOrNull()
-                    ?: IllegalStateException("Failed to build sing-box runtime config")
+                    ?: IllegalStateException(
+                        if (useXray) "Failed to build xray-core runtime config"
+                        else "Failed to build sing-box runtime config"
+                    )
             )
         }
 
         stop()
 
         val stateDir = File(privateDataDir, "singbox").apply { mkdirs() }
-        val configFile = File(stateDir, "singbox-config.json")
+        val configFile = File(stateDir, if (useXray) "xray-config.json" else "singbox-config.json")
         val runtimeJson = runtimeJsonResult.getOrThrow()
-        val sanitizedJson = DialDesyncConfig.stripFromRuntimeJson(runtimeJson)
-        configFile.writeText(sanitizedJson, Charsets.UTF_8)
+        val finalJson = if (useXray) runtimeJson else DialDesyncConfig.stripFromRuntimeJson(runtimeJson)
+        configFile.writeText(finalJson, Charsets.UTF_8)
         activeConfigFile = configFile
 
-        val envMap = resolveGoEnvironment(config, effectiveDialDesync)
-        val versionInfo = queryBinaryVersion(binary)
-        if (!versionInfo.isNullOrBlank()) {
-            DiagnosticsLog.record("SingBox", "Binary version: $versionInfo")
+        val logTag = if (useXray) "Xray" else "SingBox"
+        val engineName = if (useXray) "xray-core" else "sing-box"
+        val envMap = if (useXray) {
+            resolveXrayEnvironment(effectiveDialDesync)
+        } else {
+            resolveGoEnvironment(config, effectiveDialDesync)
         }
-        DiagnosticsLog.record(
-            "SingBox",
-            "Starting sing-box on 127.0.0.1:$listenPort [Go: mem=${envMap["GOMEMLIMIT"] ?: "unset"}, procs=${envMap["GOMAXPROCS"] ?: "auto"}, gc=${envMap["GOGC"] ?: "100"}, log=${config.sbLogLevel.ifBlank { "warn" }}, dns=${config.sbRemoteDns}, tfo=${config.sbTcpFastOpen}, desync=${effectiveDialDesync.summaryLabel()}]"
-        )
-        DiagnosticsLog.record("SingBox", SingBoxConfigParser.summarizeRuntimeConfig(runtimeJson))
+        if (useXray) {
+            DiagnosticsLog.record(
+                "Xray",
+                "Starting xray-core on 127.0.0.1:$listenPort [dpiEvasion=${effectiveDialDesync.summaryLabel()}]"
+            )
+        } else {
+            val versionInfo = queryBinaryVersion(binary)
+            if (!versionInfo.isNullOrBlank()) {
+                DiagnosticsLog.record("SingBox", "Binary version: $versionInfo")
+            }
+            DiagnosticsLog.record(
+                "SingBox",
+                "Starting sing-box on 127.0.0.1:$listenPort [Go: mem=${envMap["GOMEMLIMIT"] ?: "unset"}, procs=${envMap["GOMAXPROCS"] ?: "auto"}, gc=${envMap["GOGC"] ?: "100"}, log=${config.sbLogLevel.ifBlank { "warn" }}, dns=${config.sbRemoteDns}, tfo=${config.sbTcpFastOpen}, desync=${effectiveDialDesync.summaryLabel()}]"
+            )
+            DiagnosticsLog.record("SingBox", SingBoxConfigParser.summarizeRuntimeConfig(runtimeJson))
+        }
 
         val pb = ProcessBuilder(binary.absolutePath, "run", "-c", configFile.absolutePath)
             .directory(stateDir)
             .redirectErrorStream(true)
         pb.environment().apply {
+            remove(DialDesyncConfig.ENV_VAR)
+            remove(XrayConfigBuilder.DPI_EVASION_ENV_VAR)
             envMap.forEach { (k, v) ->
                 if (v != null) put(k, v) else remove(k)
             }
@@ -153,10 +197,12 @@ class SingBoxEngineManager(private val privateDataDir: File) {
 
         val proc = runCatching { pb.start() }.getOrElse { err ->
             cleanupConfigFile()
-            return Result.failure(IllegalStateException("Failed to launch libsing-box.so: ${err.message}", err))
+            return Result.failure(
+                IllegalStateException("Failed to launch ${binary.name}: ${err.message}", err)
+            )
         }
         activeProcess = proc
-        startLogPump(proc, "SingBox")
+        startLogPump(proc, logTag, isXray = useXray)
 
         val deadline = System.currentTimeMillis() + effectiveReadinessTimeoutMs
         var backoffMs = 100L
@@ -164,10 +210,10 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             if (!proc.isAlive) {
                 val exitCode = runCatching { proc.exitValue() }.getOrDefault(-1)
                 stop()
-                return Result.failure(IllegalStateException("sing-box exited prematurely (code $exitCode)"))
+                return Result.failure(IllegalStateException("$engineName exited prematurely (code $exitCode)"))
             }
             if (isSocks5Ready(listenPort)) {
-                DiagnosticsLog.record("SingBox", "Ready on 127.0.0.1:$listenPort")
+                DiagnosticsLog.record(logTag, "Ready on 127.0.0.1:$listenPort")
                 return Result.success(Unit)
             }
             delay(backoffMs)
@@ -176,7 +222,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
 
         stop()
         return Result.failure(
-            IllegalStateException("Timed out waiting for sing-box listener on 127.0.0.1:$listenPort")
+            IllegalStateException("Timed out waiting for $engineName listener on 127.0.0.1:$listenPort")
         )
     }
 
@@ -206,14 +252,14 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         runCatching { f?.delete() }
     }
 
-    private fun startLogPump(proc: Process, tag: String) {
+    private fun startLogPump(proc: Process, tag: String, isXray: Boolean = false) {
         logReaderJob?.cancel()
         logReaderJob = logScope.launch {
             runCatching {
                 BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
                     var line: String? = reader.readLine()
                     while (isActive && line != null) {
-                        val cleaned = cleanSingBoxLogLine(line)
+                        val cleaned = if (isXray) cleanXrayLogLine(line) else cleanSingBoxLogLine(line)
                         if (cleaned.isNotEmpty()) {
                             DiagnosticsLog.record(tag, cleaned)
                         }
@@ -365,12 +411,32 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             return candidates.firstOrNull { it.exists() && it.canExecute() }
         }
 
+        internal fun cleanXrayLogLine(rawLine: String): String {
+            return stripAnsiCodes(rawLine).trim()
+        }
+
+        internal fun shouldUseXray(rawUriOrJson: String, hasXrayBinary: Boolean): Boolean {
+            return hasXrayBinary && XrayConfigBuilder.isXrayCompatible(rawUriOrJson)
+        }
+
         internal fun resolveXrayEnvironment(
             dpiEvasion: DialDesyncConfig? = null
         ): Map<String, String?> = linkedMapOf<String, String?>().apply {
             put("GOMEMLIMIT", null)
             put("GOGC", "100")
             put(XrayConfigBuilder.DPI_EVASION_ENV_VAR, dpiEvasion?.toDpiEvasionSpec())
+        }
+
+        internal fun resolveEphemeralXrayEnvironment(
+            dpiEvasion: DialDesyncConfig? = null
+        ): Map<String, String> = linkedMapOf<String, String>().apply {
+            put("GOMEMLIMIT", "24MiB")
+            put("GOMAXPROCS", "1")
+            put("GOGC", "25")
+            val spec = dpiEvasion?.toDpiEvasionSpec()
+            if (spec != null) {
+                put(XrayConfigBuilder.DPI_EVASION_ENV_VAR, spec)
+            }
         }
 
         fun isSocks5Ready(port: Int): Boolean {
@@ -622,23 +688,38 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             upstreamSocksPort: Int? = null,
             dialDesync: DialDesyncConfig? = null,
             block: suspend (ephemeralPort: Int, totalDeadline: Long) -> Result<T>
-        ): Result<T> = withEphemeralSingBoxJson(
-            context = context,
-            configJsonProvider = { ephemeralPort ->
-                DialDesyncConfig.stripFromRuntimeJson(
-                    SingBoxConfigParser.buildRuntimeConfig(
-                        rawUriOrJson = rawUriOrJson,
-                        listenPort = ephemeralPort,
-                        upstreamSocksPort = upstreamSocksPort,
-                        config = config,
-                        dialDesync = dialDesync
-                    ).getOrThrow()
-                )
-            },
-            timeoutMs = timeoutMs,
-            dialDesync = dialDesync
-        ) { ephemeralPort, totalDeadline, _ ->
-            block(ephemeralPort, totalDeadline)
+        ): Result<T> {
+            val xrayBinary = findXrayBinary(context)
+            val useXray = shouldUseXray(rawUriOrJson, xrayBinary != null)
+            return withEphemeralSingBoxJson(
+                context = context,
+                configJsonProvider = { ephemeralPort ->
+                    if (useXray) {
+                        XrayConfigBuilder.buildRuntimeConfig(
+                            rawUriOrJson = rawUriOrJson,
+                            listenPort = ephemeralPort,
+                            logLevel = config.sbLogLevel,
+                            dpiEvasion = dialDesync,
+                            upstreamSocksPort = upstreamSocksPort
+                        ).getOrThrow()
+                    } else {
+                        DialDesyncConfig.stripFromRuntimeJson(
+                            SingBoxConfigParser.buildRuntimeConfig(
+                                rawUriOrJson = rawUriOrJson,
+                                listenPort = ephemeralPort,
+                                upstreamSocksPort = upstreamSocksPort,
+                                config = config,
+                                dialDesync = dialDesync
+                            ).getOrThrow()
+                        )
+                    }
+                },
+                timeoutMs = timeoutMs,
+                dialDesync = dialDesync,
+                xrayBinary = if (useXray) xrayBinary else null
+            ) { ephemeralPort, totalDeadline, _ ->
+                block(ephemeralPort, totalDeadline)
+            }
         }
 
         private suspend fun <T> withEphemeralSingBoxJson(
@@ -647,9 +728,12 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             timeoutMs: Long,
             maxLogLines: Int = 20,
             dialDesync: DialDesyncConfig? = null,
+            xrayBinary: File? = null,
             block: suspend (ephemeralPort: Int, totalDeadline: Long, recentLogs: () -> List<String>) -> Result<T>
         ): Result<T> {
-            val binary = findSingBoxBinary(context)
+            val useXray = xrayBinary != null
+            val engineName = if (useXray) "xray-core" else "sing-box"
+            val binary = xrayBinary ?: findSingBoxBinary(context)
                 ?: return Result.failure(IllegalStateException("libsing-box.so not found in nativeLibraryDir"))
 
             val ephemeralPort = runCatching {
@@ -662,7 +746,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 return Result.failure(it)
             }
 
-            val testDir = File(context.cacheDir, "singbox-test").apply { mkdirs() }
+            val testDir = File(context.cacheDir, if (useXray) "xray-test" else "singbox-test").apply { mkdirs() }
             val testConfig = File(testDir, "test-$ephemeralPort.json")
             testConfig.writeText(runtimeJson, Charsets.UTF_8)
 
@@ -670,7 +754,11 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             var drainJob: Job? = null
             val outputTail = StringBuilder()
             val recentLines = ArrayDeque<String>()
-            val envMap = resolveEphemeralTestGoEnvironment(dialDesync)
+            val envMap = if (useXray) {
+                resolveEphemeralXrayEnvironment(dialDesync)
+            } else {
+                resolveEphemeralTestGoEnvironment(dialDesync)
+            }
             val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
                 runCatching { proc?.destroyForcibly() }
             }
@@ -680,18 +768,22 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                     .redirectErrorStream(true)
                 pb.environment().apply {
                     remove(DialDesyncConfig.ENV_VAR)
+                    remove(XrayConfigBuilder.DPI_EVASION_ENV_VAR)
                     putAll(envMap)
                 }
                 proc = pb.start()
 
-                // Continuously drain combined stdout/stderr so a full OS pipe buffer can never deadlock libsing-box.so
+                // Continuously drain combined stdout/stderr so a full OS pipe buffer can never deadlock the core
                 drainJob = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     runCatching {
                         BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
                             var line: String? = reader.readLine()
                             while (isActive && line != null) {
-                                val cleaned = cleanSingBoxLogLine(line)
+                                val cleaned = if (useXray) cleanXrayLogLine(line) else cleanSingBoxLogLine(line)
                                 if (cleaned.isNotEmpty()) {
+                                    if (useXray && cleaned.contains("dpievasion", ignoreCase = true)) {
+                                        DiagnosticsLog.record("Xray", cleaned)
+                                    }
                                     synchronized(outputTail) {
                                         if (outputTail.isNotEmpty()) outputTail.append('\n')
                                         outputTail.append(cleaned)
@@ -719,7 +811,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                         val output = synchronized(outputTail) { outputTail.toString().trim().takeLast(300) }
                         return Result.failure(
                             IllegalStateException(
-                                if (output.isNotBlank()) "sing-box exited: $output" else "sing-box exited during test startup"
+                                if (output.isNotBlank()) "$engineName exited: $output" else "$engineName exited during test startup"
                             )
                         )
                     }
@@ -731,7 +823,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 }
 
                 if (!ready) {
-                    return Result.failure(IllegalStateException("Timed out waiting for test sing-box listener"))
+                    return Result.failure(IllegalStateException("Timed out waiting for test $engineName listener"))
                 }
 
                 val recentLogsProvider: () -> List<String> = {

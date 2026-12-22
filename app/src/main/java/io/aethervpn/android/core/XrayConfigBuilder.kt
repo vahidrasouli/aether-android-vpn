@@ -24,6 +24,34 @@ object XrayConfigBuilder {
     const val DPI_EVASION_ENV_VAR = "DISCOVERED_DPI_EVASION"
     const val SOCKOPT_DPI_EVASION_KEY = "dpiEvasion"
 
+    private val XRAY_URI_PREFIXES = listOf("vless://", "vmess://", "trojan://", "ss://")
+    private val XRAY_JSON_PROTOCOLS = setOf("vless", "vmess", "trojan", "shadowsocks")
+
+    /**
+     * Returns true when [rawUriOrJson] is a standard proxy config supported by `Xray-core`
+     * (`vless`, `vmess`, `trojan`, `ss`, or raw Xray JSON using `outbounds[0].protocol`).
+     * Legacy/non-Xray protocols (e.g. `hysteria2`, `tuic`, `wireguard`, `ssh`) and raw
+     * sing-box JSON (`outbounds[0].type`) return false so they fall back to `libsing-box.so`.
+     */
+    fun isXrayCompatible(rawUriOrJson: String): Boolean {
+        val trimmed = rawUriOrJson.trim()
+        if (trimmed.isEmpty()) return false
+        val lower = trimmed.lowercase(Locale.US)
+        if (XRAY_URI_PREFIXES.any { lower.startsWith(it) }) {
+            return true
+        }
+        if (trimmed.startsWith("{")) {
+            return runCatching {
+                val root = JSONObject(trimmed)
+                val outbounds = root.optJSONArray("outbounds") ?: return false
+                val first = outbounds.optJSONObject(0) ?: return false
+                val protocol = first.optString("protocol").trim().lowercase(Locale.US)
+                protocol in XRAY_JSON_PROTOCOLS
+            }.getOrDefault(false)
+        }
+        return false
+    }
+
     fun buildRuntimeConfig(
         rawUriOrJson: String,
         listenPort: Int = VpnConfig.SING_BOX_SOCKS_PORT,

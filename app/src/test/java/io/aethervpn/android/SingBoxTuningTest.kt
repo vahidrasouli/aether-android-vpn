@@ -1039,4 +1039,68 @@ class SingBoxTuningTest {
             onStream.getJSONObject("sockopt").getString("dpiEvasion")
         )
     }
+
+    @Test
+    fun xrayRoutingSelectionAndLegacyFallback() {
+        val vlessXhttp = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=xhttp&security=tls"
+        val vmessUri = "vmess://eyJhZGQiOiJleGFtcGxlLmNvbSJ9"
+        val trojanUri = "trojan://pass@example.com:443?security=tls"
+        val ssUri = "ss://YWVzLTI1Ni1nY206cGFzcw@example.com:8388"
+        val xrayRawJson = """{"outbounds":[{"protocol":"vless","settings":{}}]}"""
+        val singBoxRawJson = """{"outbounds":[{"type":"vless","server":"example.com"}]}"""
+
+        // Supported standard configs route to Xray when libxray.so is present
+        assertTrue(XrayConfigBuilder.isXrayCompatible(vlessXhttp))
+        assertTrue(SingBoxEngineManager.shouldUseXray(vlessXhttp, hasXrayBinary = true))
+        assertTrue(SingBoxEngineManager.shouldUseXray(vmessUri, hasXrayBinary = true))
+        assertTrue(SingBoxEngineManager.shouldUseXray(trojanUri, hasXrayBinary = true))
+        assertTrue(SingBoxEngineManager.shouldUseXray(ssUri, hasXrayBinary = true))
+        assertTrue(SingBoxEngineManager.shouldUseXray(xrayRawJson, hasXrayBinary = true))
+
+        // Fallback to libsing-box.so when binary is missing
+        assertFalse(SingBoxEngineManager.shouldUseXray(vlessXhttp, hasXrayBinary = false))
+
+        // Legacy/non-Xray protocols and raw sing-box JSON stay on libsing-box.so
+        for (legacy in listOf(
+            "hysteria2://pass@example.com:443",
+            "hy2://pass@example.com:443",
+            "tuic://uuid:pass@example.com:443",
+            "wg://example.com:51820",
+            "wireguard://example.com:51820",
+            "ssh://user@example.com:22",
+            singBoxRawJson,
+            ""
+        )) {
+            assertFalse(XrayConfigBuilder.isXrayCompatible(legacy))
+            assertFalse(SingBoxEngineManager.shouldUseXray(legacy, hasXrayBinary = true))
+        }
+    }
+
+    @Test
+    fun xrayEnvironmentAndLogLineForwarding() {
+        val off = DialDesyncConfig(mode = DialDesyncMode.OFF)
+        val inherit = DialDesyncConfig(mode = DialDesyncMode.INHERIT)
+        val active = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "dns.auto.chatgpt.com")
+
+        // Runtime env: DISCOVERED_DPI_EVASION is null when Off/Inherit, set when active
+        assertNull(SingBoxEngineManager.resolveXrayEnvironment(null)[XrayConfigBuilder.DPI_EVASION_ENV_VAR])
+        assertNull(SingBoxEngineManager.resolveXrayEnvironment(off)[XrayConfigBuilder.DPI_EVASION_ENV_VAR])
+        assertNull(SingBoxEngineManager.resolveXrayEnvironment(inherit)[XrayConfigBuilder.DPI_EVASION_ENV_VAR])
+        assertEquals(
+            "dns.auto.chatgpt.com",
+            SingBoxEngineManager.resolveXrayEnvironment(active)[XrayConfigBuilder.DPI_EVASION_ENV_VAR]
+        )
+
+        // Ephemeral env: omits key completely when Off/Inherit, forwards when active
+        assertFalse(SingBoxEngineManager.resolveEphemeralXrayEnvironment(off).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertFalse(SingBoxEngineManager.resolveEphemeralXrayEnvironment(inherit).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertEquals(
+            "dns.auto.chatgpt.com",
+            SingBoxEngineManager.resolveEphemeralXrayEnvironment(active)[XrayConfigBuilder.DPI_EVASION_ENV_VAR]
+        )
+
+        // Log line cleanup strips ANSI codes while preserving [DpiEvasion] events
+        val raw = "\u001B[32m[DpiEvasion] dns-redirect chatgpt.com -> 104.18.32.47\u001B[0m  "
+        assertEquals("[DpiEvasion] dns-redirect chatgpt.com -> 104.18.32.47", SingBoxEngineManager.cleanXrayLogLine(raw))
+    }
 }

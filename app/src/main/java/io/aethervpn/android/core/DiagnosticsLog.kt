@@ -38,7 +38,7 @@ object DiagnosticsLog {
     private var networkOffline: Boolean = false
 
     private val SUPPRESSED_ENGINE_TAGS = setOf(
-        "Aether", "SingBox", "Psiphon", "Soar", "Tunnel", "HEV"
+        "Aether", "SingBox", "Xray", "Psiphon", "Soar", "Tunnel", "HEV"
     )
     private val NETWORK_ERROR_KEYWORDS = listOf(
         "timeout", "timed out", "i/o timeout", "connection refused", "connect refused",
