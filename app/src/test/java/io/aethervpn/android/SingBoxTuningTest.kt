@@ -991,6 +991,14 @@ class SingBoxTuningTest {
 
         val offProxy = offRoot.getJSONArray("outbounds").getJSONObject(0)
         assertEquals("vless", offProxy.getString("protocol"))
+        val offSettings = offProxy.getJSONObject("settings")
+        assertFalse(offSettings.has("vnext"))
+        assertFalse(offSettings.has("servers"))
+        assertEquals("example.com", offSettings.getString("address"))
+        assertEquals(443, offSettings.getInt("port"))
+        assertEquals("11111111-2222-3333-4444-555555555555", offSettings.getString("id"))
+        assertEquals("none", offSettings.getString("encryption"))
+        assertFalse(offSettings.has("flow"))
         val offStream = offProxy.getJSONObject("streamSettings")
         assertEquals("xhttp", offStream.getString("network"))
         assertEquals("tls", offStream.getString("security"))
@@ -1030,14 +1038,86 @@ class SingBoxTuningTest {
             listenPort = 1819,
             dpiEvasion = onConfig
         ).getOrThrow()
-        val onStream = JSONObject(onJsonStr)
-            .getJSONArray("outbounds").getJSONObject(0)
-            .getJSONObject("streamSettings")
+        val onProxy = JSONObject(onJsonStr).getJSONArray("outbounds").getJSONObject(0)
+        val onSettings = onProxy.getJSONObject("settings")
+        assertFalse(onSettings.has("vnext"))
+        assertFalse(onSettings.has("servers"))
+        assertEquals("example.com", onSettings.getString("address"))
+        assertEquals(443, onSettings.getInt("port"))
+        assertEquals("11111111-2222-3333-4444-555555555555", onSettings.getString("id"))
+        assertEquals("none", onSettings.getString("encryption"))
+        val onStream = onProxy.getJSONObject("streamSettings")
         assertTrue(onStream.has("sockopt"))
         assertEquals(
             "dns.auto.chatgpt.com",
             onStream.getJSONObject("sockopt").getString("dpiEvasion")
         )
+    }
+
+    @Test
+    fun xrayConfigBuilderFlatOutboundSettingsAllProtocols() {
+        // VLESS with flow + upstream SOCKS detour
+        val vlessUri = "vless://11111111-2222-3333-4444-555555555555@vless.example.com:443" +
+            "?encryption=none&flow=xtls-rprx-vision&security=tls"
+        val vlessRoot = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(vlessUri, listenPort = 1819, upstreamSocksPort = 10808).getOrThrow()
+        )
+        val vlessOutbounds = vlessRoot.getJSONArray("outbounds")
+        val vlessSettings = vlessOutbounds.getJSONObject(0).getJSONObject("settings")
+        assertFalse(vlessSettings.has("vnext"))
+        assertFalse(vlessSettings.has("servers"))
+        assertEquals("vless.example.com", vlessSettings.getString("address"))
+        assertEquals(443, vlessSettings.getInt("port"))
+        assertEquals("11111111-2222-3333-4444-555555555555", vlessSettings.getString("id"))
+        assertEquals("none", vlessSettings.getString("encryption"))
+        assertEquals("xtls-rprx-vision", vlessSettings.getString("flow"))
+
+        val socksOutbound = vlessOutbounds.getJSONObject(1)
+        assertEquals("socks", socksOutbound.getString("protocol"))
+        assertEquals("upstream-chain", socksOutbound.getString("tag"))
+        val socksSettings = socksOutbound.getJSONObject("settings")
+        assertFalse(socksSettings.has("servers"))
+        assertFalse(socksSettings.has("vnext"))
+        assertEquals("127.0.0.1", socksSettings.getString("address"))
+        assertEquals(10808, socksSettings.getInt("port"))
+
+        // VMess
+        val vmessPayload = """{"v":"2","add":"vmess.example.com","port":"8443","id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","aid":"2","scy":"auto","net":"ws","tls":"tls"}"""
+        val vmessB64 = java.util.Base64.getEncoder().encodeToString(vmessPayload.toByteArray(Charsets.UTF_8))
+        val vmessRoot = JSONObject(XrayConfigBuilder.buildRuntimeConfig("vmess://$vmessB64").getOrThrow())
+        val vmessSettings = vmessRoot.getJSONArray("outbounds").getJSONObject(0).getJSONObject("settings")
+        assertFalse(vmessSettings.has("vnext"))
+        assertFalse(vmessSettings.has("servers"))
+        assertEquals("vmess.example.com", vmessSettings.getString("address"))
+        assertEquals(8443, vmessSettings.getInt("port"))
+        assertEquals("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", vmessSettings.getString("id"))
+        assertEquals("auto", vmessSettings.getString("security"))
+        assertEquals(2, vmessSettings.getInt("alterId"))
+
+        // Trojan
+        val trojanRoot = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig("trojan://secret-pass@trojan.example.com:443?security=tls").getOrThrow()
+        )
+        val trojanSettings = trojanRoot.getJSONArray("outbounds").getJSONObject(0).getJSONObject("settings")
+        assertFalse(trojanSettings.has("servers"))
+        assertFalse(trojanSettings.has("vnext"))
+        assertEquals("trojan.example.com", trojanSettings.getString("address"))
+        assertEquals(443, trojanSettings.getInt("port"))
+        assertEquals("secret-pass", trojanSettings.getString("password"))
+
+        // Shadowsocks
+        val ssUser = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("aes-256-gcm:ss-pass".toByteArray(Charsets.UTF_8))
+        val ssRoot = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig("ss://$ssUser@ss.example.com:8388").getOrThrow()
+        )
+        val ssSettings = ssRoot.getJSONArray("outbounds").getJSONObject(0).getJSONObject("settings")
+        assertFalse(ssSettings.has("servers"))
+        assertFalse(ssSettings.has("vnext"))
+        assertEquals("ss.example.com", ssSettings.getString("address"))
+        assertEquals(8388, ssSettings.getInt("port"))
+        assertEquals("aes-256-gcm", ssSettings.getString("method"))
+        assertEquals("ss-pass", ssSettings.getString("password"))
     }
 
     @Test

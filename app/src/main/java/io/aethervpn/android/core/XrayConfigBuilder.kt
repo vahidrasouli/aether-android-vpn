@@ -93,15 +93,10 @@ object XrayConfigBuilder {
                         put("protocol", "socks")
                         put(
                             "settings",
-                            JSONObject().put(
-                                "servers",
-                                JSONArray().put(
-                                    JSONObject().apply {
-                                        put("address", "127.0.0.1")
-                                        put("port", upstreamSocksPort)
-                                    }
-                                )
-                            )
+                            JSONObject().apply {
+                                put("address", "127.0.0.1")
+                                put("port", upstreamSocksPort)
+                            }
                         )
                     }
                 )
@@ -185,17 +180,13 @@ object XrayConfigBuilder {
         val port = if (uri.port > 0) uri.port else 443
         val params = parseQueryParams(uri.rawQuery)
 
-        val user = JSONObject().apply {
+        val settings = JSONObject().apply {
+            put("address", host)
+            put("port", port)
             put("id", uuid)
             put("encryption", params["encryption"]?.ifBlank { "none" } ?: "none")
             val flow = params["flow"]?.trim().orEmpty()
             if (flow.isNotEmpty()) put("flow", flow)
-        }
-
-        val vnextEntry = JSONObject().apply {
-            put("address", host)
-            put("port", port)
-            put("users", JSONArray().put(user))
         }
 
         val streamSettings = buildStreamSettings(params, host, dpiSpec)
@@ -203,7 +194,7 @@ object XrayConfigBuilder {
         JSONObject().apply {
             put("tag", "proxy")
             put("protocol", "vless")
-            put("settings", JSONObject().put("vnext", JSONArray().put(vnextEntry)))
+            put("settings", settings)
             put("streamSettings", streamSettings)
         }
     }
@@ -218,7 +209,7 @@ object XrayConfigBuilder {
         val params = parseQueryParams(uri.rawQuery).toMutableMap()
         if (!params.containsKey("security")) params["security"] = "tls"
 
-        val serverEntry = JSONObject().apply {
+        val settings = JSONObject().apply {
             put("address", host)
             put("port", port)
             put("password", password)
@@ -227,7 +218,7 @@ object XrayConfigBuilder {
         JSONObject().apply {
             put("tag", "proxy")
             put("protocol", "trojan")
-            put("settings", JSONObject().put("servers", JSONArray().put(serverEntry)))
+            put("settings", settings)
             put("streamSettings", buildStreamSettings(params, host, dpiSpec))
         }
     }
@@ -256,21 +247,18 @@ object XrayConfigBuilder {
         obj.optString("alpn").trim().takeIf { it.isNotEmpty() }?.let { params["alpn"] = it }
         obj.optString("type").trim().takeIf { it.isNotEmpty() }?.let { params["mode"] = it }
 
-        val user = JSONObject().apply {
-            put("id", id)
-            put("alterId", alterId)
-            put("security", scy)
-        }
-        val vnext = JSONObject().apply {
+        val settings = JSONObject().apply {
             put("address", host)
             put("port", port)
-            put("users", JSONArray().put(user))
+            put("id", id)
+            put("security", scy)
+            if (alterId > 0) put("alterId", alterId)
         }
 
         JSONObject().apply {
             put("tag", "proxy")
             put("protocol", "vmess")
-            put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
+            put("settings", settings)
             put("streamSettings", buildStreamSettings(params, host, dpiSpec))
         }
     }
@@ -295,7 +283,7 @@ object XrayConfigBuilder {
             ?: throw IllegalArgumentException("Shadowsocks URI invalid port")
         require(method.isNotEmpty() && host.isNotEmpty()) { "Shadowsocks URI missing method or host" }
 
-        val serverEntry = JSONObject().apply {
+        val settings = JSONObject().apply {
             put("address", host)
             put("port", port)
             put("method", method)
@@ -305,7 +293,7 @@ object XrayConfigBuilder {
         JSONObject().apply {
             put("tag", "proxy")
             put("protocol", "shadowsocks")
-            put("settings", JSONObject().put("servers", JSONArray().put(serverEntry)))
+            put("settings", settings)
             put("streamSettings", buildStreamSettings(params, host, dpiSpec))
         }
     }
