@@ -1118,6 +1118,14 @@ class SingBoxTuningTest {
         assertEquals(8388, ssSettings.getInt("port"))
         assertEquals("aes-256-gcm", ssSettings.getString("method"))
         assertEquals("ss-pass", ssSettings.getString("password"))
+
+        // Deprecated blackhole outbound must be replaced with freedom + finalRules block action
+        val blockOutbound = vlessOutbounds.getJSONObject(vlessOutbounds.length() - 1)
+        assertEquals("block", blockOutbound.getString("tag"))
+        assertEquals("freedom", blockOutbound.getString("protocol"))
+        val finalRules = blockOutbound.getJSONObject("settings").getJSONArray("finalRules")
+        assertEquals(1, finalRules.length())
+        assertEquals("block", finalRules.getJSONObject(0).getString("action"))
     }
 
     @Test

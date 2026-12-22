@@ -110,7 +110,20 @@ object XrayConfigBuilder {
             put(
                 JSONObject().apply {
                     put("tag", "block")
-                    put("protocol", "blackhole")
+                    put("protocol", "freedom")
+                    put(
+                        "settings",
+                        JSONObject().apply {
+                            put(
+                                "finalRules",
+                                JSONArray().put(
+                                    JSONObject().apply {
+                                        put("action", "block")
+                                    }
+                                )
+                            )
+                        }
+                    )
                 }
             )
         }

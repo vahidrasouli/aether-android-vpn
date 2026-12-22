@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,7 +29,8 @@ import (
 )
 
 const (
-	dpiEvasionEnvVar         = "DISCOVERED_DPI_EVASION"
+	dpiEvasionEnvVar           = "DISCOVERED_DPI_EVASION"
+	dpiEvasionDnsServersEnvVar = "DISCOVERED_DNS_SERVERS"
 	dpiEvasionDefaultSni     = "chatgpt.com"
 	dpiEvasionDefaultTtl     = 10
 	dpiEvasionPassthrough    = "_"
@@ -378,8 +380,10 @@ var (
 	dpiEvasionNoMemfd     atomic.Bool
 	dpiEvasionNoOutqnsd   atomic.Bool
 	dpiEvasionMemfdNew    = unix.MemfdCreate
-	dpiEvasionLookupIP    = func(ctx context.Context, domain string) ([]netip.Addr, error) {
-		return net.DefaultResolver.LookupNetIP(ctx, "ip", domain)
+	dpiEvasionDefaultDNSServers = []string{"1.1.1.1:53", "8.8.8.8:53"}
+	dpiEvasionLookupIP          = lookupDpiEvasionIPs
+	dpiEvasionResolveWithServer = func(ctx context.Context, server, domain string) ([]netip.Addr, error) {
+		return newDpiEvasionResolver(server).LookupNetIP(ctx, "ip", domain)
 	}
 	dpiEvasionDnsCacheMu  sync.Mutex
 	dpiEvasionDnsCache    = make(map[string]dpiEvasionDnsCacheEntry)
@@ -723,6 +727,94 @@ func resolveDpiEvasionTarget(ctx context.Context, origAddr string, preferIPv6 bo
 	logDpiEvasionThrottled("dns-redirect", "dns-redirect target=%s resolved=%s sni=%s",
 		origAddr, net.JoinHostPort(chosen.String(), port), cfg.sni)
 	return chosen, true
+}
+
+func parseDpiEvasionDNSServers(raw string) []string {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	seen := make(map[string]struct{}, len(fields))
+	servers := make([]string, 0, len(fields))
+	for _, f := range fields {
+		addr := strings.TrimSpace(f)
+		if addr == "" {
+			continue
+		}
+		if _, _, err := net.SplitHostPort(addr); err != nil {
+			if ip, parseErr := netip.ParseAddr(strings.Trim(addr, "[]")); parseErr == nil {
+				addr = net.JoinHostPort(ip.String(), "53")
+			} else {
+				addr = net.JoinHostPort(addr, "53")
+			}
+		}
+		if _, dup := seen[addr]; !dup {
+			seen[addr] = struct{}{}
+			servers = append(servers, addr)
+		}
+	}
+	return servers
+}
+
+func dpiEvasionDNSServers(goos, envRaw string) []string {
+	servers := parseDpiEvasionDNSServers(envRaw)
+	if goos == "android" {
+		for _, def := range dpiEvasionDefaultDNSServers {
+			exists := false
+			for _, s := range servers {
+				if s == def {
+					exists = true
+					break
+				}
+			}
+			if !exists {
+				servers = append(servers, def)
+			}
+		}
+	}
+	return servers
+}
+
+func newDpiEvasionResolver(server string) *net.Resolver {
+	dialer := &net.Dialer{Timeout: dpiEvasionDnsTimeout}
+	return &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, server)
+		},
+	}
+}
+
+// lookupDpiEvasionIPs resolves domain using explicit pure-Go DNS servers on Android
+// (where CGO_ENABLED=0 has no /etc/resolv.conf and net.DefaultResolver targets [::1]:53)
+// or whenever DISCOVERED_DNS_SERVERS is configured. Falls back to net.DefaultResolver
+// on non-Android hosts.
+func lookupDpiEvasionIPs(ctx context.Context, domain string) ([]netip.Addr, error) {
+	servers := dpiEvasionDNSServers(runtime.GOOS, os.Getenv(dpiEvasionDnsServersEnvVar))
+	if len(servers) == 0 {
+		return net.DefaultResolver.LookupNetIP(ctx, "ip", domain)
+	}
+	var lastErr error
+	for _, server := range servers {
+		if err := ctx.Err(); err != nil {
+			if lastErr != nil {
+				return nil, lastErr
+			}
+			return nil, err
+		}
+		addrs, err := dpiEvasionResolveWithServer(ctx, server, domain)
+		if err == nil && len(addrs) > 0 {
+			return addrs, nil
+		}
+		lastErr = err
+	}
+	if runtime.GOOS != "android" {
+		if addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", domain); err == nil && len(addrs) > 0 {
+			return addrs, nil
+		} else if err != nil {
+			lastErr = err
+		}
+	}
+	return nil, lastErr
 }
 
 func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr, error) {

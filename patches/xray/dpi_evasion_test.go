@@ -612,3 +612,49 @@ func TestDpiEvasionDecoyVerdictFinRule(t *testing.T) {
 		t.Fatalf("expected established acked=110 received=60 -> reached=true answered=true terminal=false, got %t %t %t", reached, answered, terminal)
 	}
 }
+
+func TestDpiEvasionCustomDNSResolverFallback(t *testing.T) {
+	// Android always appends 1.1.1.1:53 and 8.8.8.8:53 after any DISCOVERED_DNS_SERVERS entries.
+	gotAndroidDefault := dpiEvasionDNSServers("android", "")
+	if len(gotAndroidDefault) != 2 || gotAndroidDefault[0] != "1.1.1.1:53" || gotAndroidDefault[1] != "8.8.8.8:53" {
+		t.Fatalf("unexpected android default DNS servers: %v", gotAndroidDefault)
+	}
+	gotAndroidEnv := dpiEvasionDNSServers("android", "9.9.9.9, 1.1.1.1:53; 2606:4700:4700::1111")
+	if len(gotAndroidEnv) != 4 || gotAndroidEnv[0] != "9.9.9.9:53" || gotAndroidEnv[1] != "1.1.1.1:53" || gotAndroidEnv[2] != "[2606:4700:4700::1111]:53" || gotAndroidEnv[3] != "8.8.8.8:53" {
+		t.Fatalf("unexpected android env DNS servers: %v", gotAndroidEnv)
+	}
+	// Non-Android with empty env leaves list empty so net.DefaultResolver is used.
+	if gotLinux := dpiEvasionDNSServers("linux", ""); len(gotLinux) != 0 {
+		t.Fatalf("expected empty server list on linux without env, got %v", gotLinux)
+	}
+
+	// Verify lookupDpiEvasionIPs tries configured servers in order and falls back cleanly.
+	origResolve := dpiEvasionResolveWithServer
+	t.Setenv(dpiEvasionDnsServersEnvVar, "198.51.100.53, 203.0.113.53:5353")
+	defer func() { dpiEvasionResolveWithServer = origResolve }()
+
+	var tried []string
+	dpiEvasionResolveWithServer = func(ctx context.Context, server, domain string) ([]netip.Addr, error) {
+		tried = append(tried, server)
+		if domain != "chatgpt.com" {
+			t.Fatalf("unexpected domain %q", domain)
+		}
+		if server == "198.51.100.53:53" {
+			return nil, errors.New("connection refused")
+		}
+		return []netip.Addr{netip.MustParseAddr("172.64.155.209")}, nil
+	}
+	addrs, err := lookupDpiEvasionIPs(context.Background(), "chatgpt.com")
+	if err != nil || len(addrs) != 1 || addrs[0].String() != "172.64.155.209" {
+		t.Fatalf("expected fallback resolution 172.64.155.209, got addrs=%v err=%v", addrs, err)
+	}
+	if len(tried) != 2 || tried[0] != "198.51.100.53:53" || tried[1] != "203.0.113.53:5353" {
+		t.Fatalf("unexpected resolver attempt order: %v", tried)
+	}
+
+	// Verify newDpiEvasionResolver sets PreferGo and overrides destination server address.
+	r := newDpiEvasionResolver("1.1.1.1:53")
+	if !r.PreferGo || r.Dial == nil {
+		t.Fatalf("expected PreferGo=true and non-nil Dial on custom resolver")
+	}
+}
