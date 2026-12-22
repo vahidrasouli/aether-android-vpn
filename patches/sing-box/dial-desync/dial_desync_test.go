@@ -12,6 +12,9 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func buildTestClientHello(sni string, sidLen int) []byte {
@@ -327,64 +330,96 @@ func buildTestServerHello(sid []byte) []byte {
 }
 
 func TestDesyncDropCacheAdaptiveLoop(t *testing.T) {
-	dc := newDesyncDropCache(2)
+	dc := newTTLCache(2)
 
 	// Unprivileged-safe auto defaults to ttl + configured TTL.
-	if drop, ttl := dc.pick("1.2.3.4", "auto", 10, false); drop != "ttl" || ttl != 10 {
+	if drop, ttl := dc.pickDrop("1.2.3.4", "auto", 10, false, true); drop != "ttl" || ttl != 10 {
 		t.Fatalf("expected auto default ttl=10, got drop=%s ttl=%d", drop, ttl)
 	}
 	// Explicit drop/ttl overrides bypass cache.
-	if drop, ttl := dc.pick("1.2.3.4", "ipopt", 15, false); drop != "ipopt" || ttl != 15 {
+	if drop, ttl := dc.pickDrop("1.2.3.4", "ipopt", 15, false, true); drop != "ipopt" || ttl != 15 {
 		t.Fatalf("expected explicit ipopt/15, got drop=%s ttl=%d", drop, ttl)
 	}
 
-	// reached lowers TTL margin by 1 down to floor 1.
+	// reached records gone++ and lowers TTL margin by 1 down to floor 1.
 	if next, adj := dc.reached("1.2.3.4", "ttl", 10); next != 9 || !adj {
 		t.Fatalf("expected ttl margin 10->9 adjusted=true, got next=%d adj=%t", next, adj)
 	}
-	if drop, ttl := dc.pick("1.2.3.4", "auto", 10, false); drop != "ttl" || ttl != 9 {
+	if drop, ttl := dc.pickDrop("1.2.3.4", "auto", 10, false, true); drop != "ttl" || ttl != 9 {
 		t.Fatalf("expected cached ttl=9, got drop=%s ttl=%d", drop, ttl)
 	}
 	if next, _ := dc.reached("1.2.3.4", "ttl", 1); next != 1 {
 		t.Fatalf("expected ttl floor 1, got %d", next)
 	}
+	// After hitting ttlFailLimit (2) reached/gone verdicts, ttl is struck -> ipopt.
+	if drop, _ := dc.pickDrop("1.2.3.4", "auto", 10, false, true); drop != "ipopt" {
+		t.Fatalf("expected ttl struck after gone>=2 and fallback to ipopt, got %s", drop)
+	}
+	dc.forgive("1.2.3.4")
 
 	// worked clears consecutive ttl failures.
-	if nextDrop, fellBack, forgiven := dc.failed("1.2.3.4", "ttl", true); nextDrop != "ttl" || fellBack || forgiven {
+	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "ttl", true, false, true); nextDrop != "ttl" || fellBack || forgiven {
 		t.Fatalf("expected first failure to stay on ttl, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
 	}
 	dc.worked("1.2.3.4", "ttl", 9)
-	if nextDrop, fellBack, forgiven := dc.failed("1.2.3.4", "ttl", true); nextDrop != "ttl" || fellBack || forgiven {
+	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "ttl", true, false, true); nextDrop != "ttl" || fellBack || forgiven {
 		t.Fatalf("expected failure counter reset after worked, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
 	}
 
-	// Second consecutive ttl failure falls back to ipopt (IPv4 auto).
-	if nextDrop, fellBack, forgiven := dc.failed("1.2.3.4", "ttl", true); nextDrop != "ipopt" || !fellBack || forgiven {
+	// Second consecutive ttl failure falls back: ttl -> ipopt (IPv4 auto).
+	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "ttl", true, false, true); nextDrop != "ipopt" || !fellBack || forgiven {
 		t.Fatalf("expected fallback to ipopt, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
 	}
-	if drop, _ := dc.pick("1.2.3.4", "auto", 10, false); drop != "ipopt" {
+	if drop, _ := dc.pickDrop("1.2.3.4", "auto", 10, false, true); drop != "ipopt" {
 		t.Fatalf("expected picked drop=ipopt after fallback, got %s", drop)
 	}
-	// IPv6 never picks ipopt even if cached.
-	if drop, _ := dc.pick("1.2.3.4", "auto", 10, true); drop != "ttl" {
-		t.Fatalf("expected IPv6 auto to stay on ttl, got %s", drop)
+	// IPv6 skips ipopt and advances to md5 when supported.
+	if drop, _ := dc.pickDrop("1.2.3.4", "auto", 10, true, true); drop != "md5" {
+		t.Fatalf("expected IPv6 auto to advance to md5 when supported, got %s", drop)
 	}
 
-	// Repeated ipopt failures when ttl also failed trigger forgive reset.
-	if nextDrop, fellBack, forgiven := dc.failed("1.2.3.4", "ipopt", true); nextDrop != "ipopt" || fellBack || forgiven {
+	// Repeated ipopt failures advance to md5 when md5OK=true.
+	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "ipopt", true, false, true); nextDrop != "ipopt" || fellBack || forgiven {
 		t.Fatalf("expected first ipopt failure to stay on ipopt, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
 	}
-	if nextDrop, fellBack, forgiven := dc.failed("1.2.3.4", "ipopt", true); nextDrop != "ttl" || fellBack || !forgiven {
-		t.Fatalf("expected forgive reset after both drops failed, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "ipopt", true, false, true); nextDrop != "md5" || !fellBack || forgiven {
+		t.Fatalf("expected fallback to md5, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
 	}
-	if drop, ttl := dc.pick("1.2.3.4", "auto", 10, false); drop != "ttl" || ttl != 10 {
+	// Repeated md5 failures when ttl and ipopt are struck trigger forgive() reset.
+	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "md5", true, false, true); nextDrop != "md5" || fellBack || forgiven {
+		t.Fatalf("expected first md5 failure to stay on md5, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "md5", true, false, true); nextDrop != "ttl" || fellBack || !forgiven {
+		t.Fatalf("expected forgive reset after ttl/ipopt/md5 all struck, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+	if drop, ttl := dc.pickDrop("1.2.3.4", "auto", 10, false, true); drop != "ttl" || ttl != 10 {
 		t.Fatalf("expected reset to default ttl=10 after forgive, got drop=%s ttl=%d", drop, ttl)
 	}
+
+	// Neighbor subnet seeding (/24 IPv4, /48 IPv6) marks entry as guessed.
+	dc.recordMeasured("198.51.100.1", 12)
+	_, neighborTtl := dc.pickDrop("198.51.100.42", "auto", 10, false, true)
+	if neighborTtl != 12-ttlMargin {
+		t.Fatalf("expected /24 neighbor TTL %d, got %d", 12-ttlMargin, neighborTtl)
+	}
+	dc.mu.Lock()
+	guessed := dc.entries["198.51.100.42"].guessed
+	dc.mu.Unlock()
+	if !guessed {
+		t.Fatalf("expected neighbor-seeded entry to be marked guessed=true")
+	}
+
+	// Singleflight busy channel prevents duplicate leaders.
+	leader, done := dc.acquireBusy("198.51.100.1")
+	if !leader {
+		t.Fatalf("expected first acquireBusy caller to become leader")
+	}
+	done()
 
 	// Explicit forgive clears state.
 	dc.reached("2.2.2.2", "ttl", 8)
 	dc.forgive("2.2.2.2")
-	if drop, ttl := dc.pick("2.2.2.2", "auto", 10, false); drop != "ttl" || ttl != 10 {
+	if drop, ttl := dc.pickDrop("2.2.2.2", "auto", 10, false, true); drop != "ttl" || ttl != 10 {
 		t.Fatalf("expected default after explicit forgive, got drop=%s ttl=%d", drop, ttl)
 	}
 
@@ -396,13 +431,13 @@ func TestDesyncDropCacheAdaptiveLoop(t *testing.T) {
 	nEntries := len(dc.entries)
 	dc.mu.Unlock()
 	if nEntries > 2 {
-		t.Fatalf("expected dropCache size <= 2, got %d", nEntries)
+		t.Fatalf("expected ttlCache size <= 2, got %d", nEntries)
 	}
 }
 
 func TestTlsSessionIdAndInspectServerHello(t *testing.T) {
 	origCache := dialDesyncDropCache
-	dialDesyncDropCache = newDesyncDropCache(8)
+	dialDesyncDropCache = newTTLCache(8)
 	defer func() { dialDesyncDropCache = origCache }()
 
 	decoySid := bytes.Repeat([]byte{0xAB}, 16)
@@ -449,5 +484,131 @@ func TestIsLikelySameNetwork(t *testing.T) {
 	}
 	if isLikelySameNetwork(netip.MustParseAddr("198.51.100.42"), resolved) {
 		t.Fatalf("expected unrelated IPv4 not to match")
+	}
+}
+
+func TestSearchHop(t *testing.T) {
+	// Target hop distance = 11 -> coarse {4,6,12}, then binary search between 6 and 12.
+	hops, ok := searchHop(func(ttl int) (bool, bool) {
+		return ttl >= 11, true
+	})
+	if !ok || hops != 11 {
+		t.Fatalf("expected hops=11 ok=true, got hops=%d ok=%t", hops, ok)
+	}
+	// Target beyond hopLast (30) must return ok=false.
+	if _, ok := searchHop(func(ttl int) (bool, bool) {
+		return ttl >= 35, true
+	}); ok {
+		t.Fatalf("expected ok=false when target exceeds hopLast=%d", hopLast)
+	}
+	// Probe failure must abort cleanly.
+	if _, ok := searchHop(func(ttl int) (bool, bool) {
+		return false, false
+	}); ok {
+		t.Fatalf("expected ok=false on probe error")
+	}
+}
+
+func TestFreshHelloSpansIncludesKeyShareExt51(t *testing.T) {
+	hello, err := smallDecoyHello("chatgpt.com")
+	if err != nil {
+		t.Fatalf("smallDecoyHello failed: %v", err)
+	}
+	spans := freshHelloSpans(hello)
+	// Must contain random (32B), session_id, AND at least one key_share (ext 51) entry.
+	if len(spans) < 3 {
+		t.Fatalf("expected >= 3 fresh spans (random, session_id, key_share ext 51), got %d", len(spans))
+	}
+	foundKeyShare := false
+	p, end := helloExtensionsOffsets(hello)
+	for q := p + 2; q+tlsExtensionHeaderSize <= end; q += tlsExtensionHeaderSize + int(binary.BigEndian.Uint16(hello[q+2:q+4])) {
+		if binary.BigEndian.Uint16(hello[q:q+2]) != 51 {
+			continue
+		}
+		extStart := q + tlsExtensionHeaderSize
+		extEnd := extStart + int(binary.BigEndian.Uint16(hello[q+2:q+4]))
+		for _, sp := range spans {
+			if sp[0] >= extStart && sp[1] <= extEnd {
+				foundKeyShare = true
+				break
+			}
+		}
+	}
+	if !foundKeyShare {
+		t.Fatalf("expected freshHelloSpans to include TLS extension 51 (key_share)")
+	}
+}
+
+func TestForeignAddressAndCache(t *testing.T) {
+	origLookup := dialDesyncLookupIP
+	defer func() {
+		dialDesyncLookupIP = origLookup
+		dialDesyncDnsCacheMu.Lock()
+		dialDesyncDnsCache = make(map[string]desyncDnsCacheEntry)
+		dialDesyncDnsCacheMu.Unlock()
+		foreignSeenMu.Lock()
+		foreignSeen = make(map[string]time.Time)
+		foreignSeenMu.Unlock()
+	}()
+
+	dialDesyncDnsCacheMu.Lock()
+	dialDesyncDnsCache = make(map[string]desyncDnsCacheEntry)
+	dialDesyncDnsCacheMu.Unlock()
+	foreignSeenMu.Lock()
+	foreignSeen = make(map[string]time.Time)
+	foreignSeenMu.Unlock()
+
+	dialDesyncLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("172.64.155.209")}, nil
+	}
+	if !foreignAddress(context.Background(), "chatgpt.com", netip.MustParseAddr("198.51.100.42")) {
+		t.Fatalf("expected unrelated target to be flagged foreign")
+	}
+	// Repeat check hits foreignSeen cache and returns false (already warned).
+	if foreignAddress(context.Background(), "chatgpt.com", netip.MustParseAddr("198.51.100.42")) {
+		t.Fatalf("expected cached target in foreignSeen not to trigger again")
+	}
+	// Same /24 is not foreign.
+	if foreignAddress(context.Background(), "chatgpt.com", netip.MustParseAddr("172.64.155.10")) {
+		t.Fatalf("expected same /24 target not to be flagged foreign")
+	}
+	// Verify foreignSeen obeys cap 1024.
+	for i := 0; i < foreignSeenMax+10; i++ {
+		foreignSeenMu.Lock()
+		foreignSeen["fill|"+string(rune(i))] = time.Now().Add(time.Minute)
+		foreignSeenMu.Unlock()
+	}
+	_ = foreignAddress(context.Background(), "chatgpt.com", netip.MustParseAddr("203.0.113.9"))
+	foreignSeenMu.Lock()
+	sz := len(foreignSeen)
+	foreignSeenMu.Unlock()
+	if sz > foreignSeenMax {
+		t.Fatalf("expected foreignSeen size <= %d, got %d", foreignSeenMax, sz)
+	}
+}
+
+func TestDecoyVerdictFinRule(t *testing.T) {
+	att := &decoyAttempt{
+		decoyLen:    100,
+		hasBaseline: true,
+		base: tcpBaseline{
+			bytesAcked:    10,
+			bytesRetrans:  0,
+			totalRetrans:  0,
+			bytesReceived: 50,
+		},
+	}
+	// During closing state (BPF_TCP_CLOSE), Bytes_acked == base + decoyLen is NOT enough (1-byte FIN rule).
+	infoNoFin := &unix.TCPInfo{State: bpfTcpClose, Bytes_acked: 110, Bytes_received: 50}
+	if reached, answered, terminal := decoyVerdict(infoNoFin, att, false, true); reached || answered || !terminal {
+		t.Fatalf("expected 1-byte FIN rule to reject acked=110 on close, got reached=%t answered=%t terminal=%t", reached, answered, terminal)
+	}
+	infoWithFin := &unix.TCPInfo{State: bpfTcpCloseWait, Bytes_acked: 111, Bytes_received: 50}
+	if reached, _, terminal := decoyVerdict(infoWithFin, att, false, true); !reached || !terminal {
+		t.Fatalf("expected 1-byte FIN rule to accept acked=111 on close_wait, got reached=%t terminal=%t", reached, terminal)
+	}
+	infoEst := &unix.TCPInfo{State: bpfTcpEstablished, Bytes_acked: 110, Bytes_received: 60}
+	if reached, answered, terminal := decoyVerdict(infoEst, att, false, false); !reached || !answered || terminal {
+		t.Fatalf("expected established acked=110 received=60 -> reached=true answered=true terminal=false, got %t %t %t", reached, answered, terminal)
 	}
 }
