@@ -291,6 +291,9 @@ func parseUpstreamDecoySpec(spec string, fallbackTtl int) (parsedUpstreamDecoy, 
 	name := word
 	if rest != "" {
 		name = word + "." + rest
+		if _, err := netip.ParseAddr(name); err == nil {
+			return parsedUpstreamDecoy{}, fmt.Errorf("invalid decoy domain %q", name)
+		}
 		switch lowerWord {
 		case "auto":
 			out.drop = "auto"
@@ -849,7 +852,7 @@ func foreignAddress(ctx context.Context, sni string, target netip.Addr) bool {
 				delete(foreignSeen, k)
 			}
 		}
-		if len(foreignSeen) >= foreignSeenMax {
+		for len(foreignSeen) >= foreignSeenMax {
 			var oldestKey string
 			var oldestExp time.Time
 			for k, exp := range foreignSeen {
@@ -858,9 +861,10 @@ func foreignAddress(ctx context.Context, sni string, target netip.Addr) bool {
 					oldestExp = exp
 				}
 			}
-			if oldestKey != "" {
-				delete(foreignSeen, oldestKey)
+			if oldestKey == "" {
+				break
 			}
+			delete(foreignSeen, oldestKey)
 		}
 	}
 	foreignSeen[key] = now.Add(ttlLifetime)
@@ -1405,7 +1409,7 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 				e.drop = "md5"
 				return "md5", true, false
 			}
-			delete(dc.entries, host)
+			dc.forgiveLocked(host)
 			return "ttl", false, true
 		}
 	case "ipopt":
@@ -1420,7 +1424,7 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 				e.drop = "ttl"
 				return "ttl", true, false
 			}
-			delete(dc.entries, host)
+			dc.forgiveLocked(host)
 			return "ttl", false, true
 		}
 	case "md5":
@@ -1435,11 +1439,18 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 				e.drop = "ipopt"
 				return "ipopt", true, false
 			}
-			delete(dc.entries, host)
+			dc.forgiveLocked(host)
 			return "ttl", false, true
 		}
 	}
 	return drop, false, false
+}
+
+func (dc *ttlCache) forgiveLocked(host string) {
+	delete(dc.entries, host)
+	if ip, err := netip.ParseAddr(host); err == nil {
+		delete(dc.neighbors, subnetPrefix(ip))
+	}
 }
 
 // forgive resets all adaptive state for a destination.
@@ -1448,7 +1459,7 @@ func (dc *ttlCache) forgive(host string) {
 		return
 	}
 	dc.mu.Lock()
-	delete(dc.entries, host)
+	dc.forgiveLocked(host)
 	dc.mu.Unlock()
 }
 
