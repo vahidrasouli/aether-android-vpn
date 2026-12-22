@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+JNILIBS_ARM64="${ROOT_DIR}/app/src/main/jniLibs/arm64-v8a"
+XRAY_REPO="${XRAY_REPO:-https://github.com/XTLS/Xray-core.git}"
+XRAY_VERSION="${XRAY_VERSION:-v26.12.22}"
+XRAY_SRC_DIR="${XRAY_SRC_DIR:-${ROOT_DIR}/native/xray-core}"
+
+echo "[*] Building official XTLS/Xray-core (${XRAY_VERSION}) for ARM64 (android/arm64)..."
+
+if ! command -v go >/dev/null 2>&1; then
+  echo "[!] FATAL: 'go' toolchain not found on PATH." >&2
+  exit 1
+fi
+
+mkdir -p "${JNILIBS_ARM64}"
+
+if [ -d "${XRAY_SRC_DIR}/.git" ]; then
+  CURRENT_REMOTE="$(git -C "${XRAY_SRC_DIR}" remote get-url origin 2>/dev/null || true)"
+  CURRENT_TAG="$(git -C "${XRAY_SRC_DIR}" describe --tags --exact-match 2>/dev/null || true)"
+  if [ "${CURRENT_REMOTE}" != "${XRAY_REPO}" ] || [ "${CURRENT_TAG}" != "${XRAY_VERSION}" ]; then
+    echo "[*] Stale or mismatched Xray-core clone detected (${CURRENT_REMOTE} @ ${CURRENT_TAG}). Re-cloning..."
+    rm -rf "${XRAY_SRC_DIR}"
+  fi
+fi
+
+if [ ! -d "${XRAY_SRC_DIR}/main" ]; then
+  echo "[*] Cloning ${XRAY_REPO} (tag: ${XRAY_VERSION}, depth 1)..."
+  mkdir -p "$(dirname "${XRAY_SRC_DIR}")"
+  git -c core.longpaths=true clone --depth 1 --branch "${XRAY_VERSION}" "${XRAY_REPO}" "${XRAY_SRC_DIR}"
+fi
+
+pushd "${XRAY_SRC_DIR}" >/dev/null
+
+# Apply modular DPI Evasion patch (pinned to Xray-core v26.12.22)
+DPI_PATCH_DIR="${ROOT_DIR}/patches/xray"
+EXPECTED_XRAY_VERSION="v26.12.22"
+if [ -d "${DPI_PATCH_DIR}" ]; then
+  if [ "${XRAY_VERSION}" != "${EXPECTED_XRAY_VERSION}" ]; then
+    echo "[!] ERROR: DPI Evasion patch expects Xray-core ${EXPECTED_XRAY_VERSION}, got ${XRAY_VERSION}. Re-verify patches/xray/apply-hook.patch before building." >&2
+    exit 1
+  fi
+  echo "[*] Applying modular DPI Evasion patch..."
+  cp -f "${DPI_PATCH_DIR}/dpi_evasion.go" "transport/internet/dpi_evasion.go"
+  cp -f "${DPI_PATCH_DIR}/dpi_evasion_test.go" "transport/internet/dpi_evasion_test.go"
+  if git apply --reverse --check "${DPI_PATCH_DIR}/apply-hook.patch" >/dev/null 2>&1; then
+    echo "[*] DPI Evasion hook already applied."
+  elif git apply --check "${DPI_PATCH_DIR}/apply-hook.patch" >/dev/null 2>&1; then
+    git apply "${DPI_PATCH_DIR}/apply-hook.patch"
+    echo "[+] Applied DPI Evasion hook cleanly."
+  else
+    echo "[!] ERROR: Failed to apply patches/xray/apply-hook.patch — upstream Xray-core context shifted!" >&2
+    exit 1
+  fi
+fi
+
+echo "[*] Running host unit tests for DPI Evasion..."
+GOTOOLCHAIN=local CGO_ENABLED=0 go test -count=1 ./transport/internet -run TestDpiEvasion
+echo "[+] Host TestDpiEvasion passed."
+
+LDFLAGS="-s -w -buildid= -X github.com/xtls/xray-core/core.build=${XRAY_VERSION#v}"
+if go version | grep -qE "go1\.(2[3-9]|[3-9][0-9])"; then
+  LDFLAGS="${LDFLAGS} -checklinkname=0"
+fi
+
+export GOOS=android
+export GOARCH=arm64
+export CGO_ENABLED=0
+export GOTOOLCHAIN=local
+
+OUTPUT_SO="${JNILIBS_ARM64}/libxray.so"
+
+echo "[*] Compiling ./main for android/arm64..."
+go build -trimpath -ldflags="${LDFLAGS}" -o "${OUTPUT_SO}" ./main
+
+chmod 755 "${OUTPUT_SO}"
+
+popd >/dev/null
+
+echo "[+] Successfully compiled ARM64 libxray.so:"
+ls -lh "${OUTPUT_SO}"
+file "${OUTPUT_SO}" || true
+
+if command -v readelf >/dev/null 2>&1; then
+  echo "[*] Verifying 16KB ELF PT_LOAD alignment for libxray.so..."
+  readelf -l "${OUTPUT_SO}" | grep LOAD || true
+  if readelf -l "${OUTPUT_SO}" | grep LOAD | grep -q "0x1000$"; then
+    echo "[!] ERROR: libxray.so has 4KB (0x1000) PT_LOAD alignment instead of >=16KB" >&2
+    exit 1
+  fi
+  echo "[+] Verified: libxray.so satisfies 16KB ELF alignment."
+
+  echo "[*] Checking DT_NEEDED entries for libxray.so..."
+  readelf -d "${OUTPUT_SO}" | grep "(NEEDED)" || echo "  (static / no DT_NEEDED entries)"
+fi

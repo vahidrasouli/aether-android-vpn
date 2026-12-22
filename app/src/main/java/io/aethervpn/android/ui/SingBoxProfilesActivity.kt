@@ -1053,7 +1053,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         val current = SingBoxProfileRepository.getCardDialDesync(storeState, tabId)
             ?: DialDesyncConfig.INHERIT
         showDialDesyncDialog(
-            title = "Dial Desync • $cardName",
+            title = "DPI Evasion • $cardName",
             subtitle = "Card override applies to all configs in this card set to Inherit. Precedence: Config > Card > Global (Off).",
             initial = current
         ) { nextConfig ->
@@ -1065,9 +1065,9 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     storeState = res.getOrThrow()
                     renderTabs()
                     submitProfilesList()
-                    showSnack("Card Dial Desync set to ${nextConfig.summaryLabel()}")
+                    showSnack("Card DPI Evasion set to ${nextConfig.summaryLabel()}")
                 } else {
-                    showSnack(res.exceptionOrNull()?.message ?: "Failed to update card Dial Desync")
+                    showSnack(res.exceptionOrNull()?.message ?: "Failed to update card DPI Evasion")
                 }
             }
         }
@@ -1082,7 +1082,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         val inheritedLabel = (cardOverride?.takeIf { it.mode != DialDesyncMode.INHERIT }
             ?: DialDesyncConfig.DEFAULT_OFF).summaryLabel()
         showDialDesyncDialog(
-            title = "Dial Desync • ${profile.name}",
+            title = "DPI Evasion • ${profile.name}",
             subtitle = "Config override takes priority over card override. Inherit currently resolves to: $inheritedLabel.",
             initial = profile.dialDesync ?: DialDesyncConfig.INHERIT
         ) { nextConfig ->
@@ -1095,9 +1095,9 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     storeState = updated
                     profileById = updated.profiles.associateBy { it.id }
                     submitProfilesList()
-                    showSnack("Dial Desync set to ${nextConfig.summaryLabel()}")
+                    showSnack("DPI Evasion set to ${nextConfig.summaryLabel()}")
                 } else {
-                    showSnack(res.exceptionOrNull()?.message ?: "Failed to update Dial Desync")
+                    showSnack(res.exceptionOrNull()?.message ?: "Failed to update DPI Evasion")
                 }
             }
         }

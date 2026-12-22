@@ -1,0 +1,253 @@
+diff --git a/transport/internet/config.proto b/transport/internet/config.proto
+index b459887..bef8501 100644
+--- a/transport/internet/config.proto
++++ b/transport/internet/config.proto
+@@ -149,6 +149,8 @@ message SocketConfig {
+   HappyEyeballsConfig happy_eyeballs = 22;
+ 
+   repeated string trusted_x_forwarded_for = 23;
++
++  string dpi_evasion = 24;
+ }
+ 
+ message HappyEyeballsConfig {
+diff --git a/transport/internet/config.pb.go b/transport/internet/config.pb.go
+index ec24ef9..99465b0 100644
+--- a/transport/internet/config.pb.go
++++ b/transport/internet/config.pb.go
+@@ -659,6 +659,7 @@ type SocketConfig struct {
+ 	AddressPortStrategy        AddressPortStrategy  `protobuf:"varint,21,opt,name=address_port_strategy,json=addressPortStrategy,proto3,enum=xray.transport.internet.AddressPortStrategy" json:"address_port_strategy,omitempty"`
+ 	HappyEyeballs              *HappyEyeballsConfig `protobuf:"bytes,22,opt,name=happy_eyeballs,json=happyEyeballs,proto3" json:"happy_eyeballs,omitempty"`
+ 	TrustedXForwardedFor       []string             `protobuf:"bytes,23,rep,name=trusted_x_forwarded_for,json=trustedXForwardedFor,proto3" json:"trusted_x_forwarded_for,omitempty"`
++	DpiEvasion                 string               `protobuf:"bytes,24,opt,name=dpi_evasion,json=dpiEvasion,proto3" json:"dpi_evasion,omitempty"`
+ 	unknownFields              protoimpl.UnknownFields
+ 	sizeCache                  protoimpl.SizeCache
+ }
+@@ -840,6 +841,13 @@ func (x *SocketConfig) GetTrustedXForwardedFor() []string {
+ 	return nil
+ }
+ 
++func (x *SocketConfig) GetDpiEvasion() string {
++	if x != nil {
++		return x.DpiEvasion
++	}
++	return ""
++}
++
+ type HappyEyeballsConfig struct {
+ 	state            protoimpl.MessageState `protogen:"open.v1"`
+ 	PrioritizeIpv6   bool                   `protobuf:"varint,1,opt,name=prioritize_ipv6,json=prioritizeIpv6,proto3" json:"prioritize_ipv6,omitempty"`
+@@ -911,118 +919,43 @@ func (x *HappyEyeballsConfig) GetMaxConcurrentTry() uint32 {
+ var File_transport_internet_config_proto protoreflect.FileDescriptor
+ 
+ const file_transport_internet_config_proto_rawDesc = "" +
+-	"\n" +
+-	"\x1ftransport/internet/config.proto\x12\x17xray.transport.internet\x1a!common/serial/typed_message.proto\x1a\x18common/net/address.proto\"t\n" +
+-	"\x0fTransportConfig\x12#\n" +
+-	"\rprotocol_name\x18\x03 \x01(\tR\fprotocolName\x12<\n" +
+-	"\bsettings\x18\x02 \x01(\v2 .xray.common.serial.TypedMessageR\bsettings\"\xdd\x04\n" +
+-	"\fStreamConfig\x125\n" +
+-	"\aaddress\x18\b \x01(\v2\x1b.xray.common.net.IPOrDomainR\aaddress\x12\x12\n" +
+-	"\x04port\x18\t \x01(\rR\x04port\x12#\n" +
+-	"\rprotocol_name\x18\x05 \x01(\tR\fprotocolName\x12W\n" +
+-	"\x12transport_settings\x18\x02 \x03(\v2(.xray.transport.internet.TransportConfigR\x11transportSettings\x12#\n" +
+-	"\rsecurity_type\x18\x03 \x01(\tR\fsecurityType\x12M\n" +
+-	"\x11security_settings\x18\x04 \x03(\v2 .xray.common.serial.TypedMessageR\x10securitySettings\x12<\n" +
+-	"\budpmasks\x18\n" +
+-	" \x03(\v2 .xray.common.serial.TypedMessageR\budpmasks\x12<\n" +
+-	"\btcpmasks\x18\v \x03(\v2 .xray.common.serial.TypedMessageR\btcpmasks\x12D\n" +
+-	"\vquic_params\x18\f \x01(\v2#.xray.transport.internet.QuicParamsR\n" +
+-	"quicParams\x12N\n" +
+-	"\x0fsocket_settings\x18\x06 \x01(\v2%.xray.transport.internet.SocketConfigR\x0esocketSettings\"\x8d\x06\n" +
+-	"\n" +
+-	"QuicParams\x12\x1e\n" +
+-	"\n" +
+-	"congestion\x18\x01 \x01(\tR\n" +
+-	"congestion\x12\x1f\n" +
+-	"\vbbr_profile\x18\x02 \x01(\tR\n" +
+-	"bbrProfile\x12\x1b\n" +
+-	"\tbrutal_up\x18\x03 \x01(\x04R\bbrutalUp\x12\x1f\n" +
+-	"\vbrutal_down\x18\x04 \x01(\x04R\n" +
+-	"brutalDown\x12G\n" +
+-	" brutal_disable_loss_compensation\x18\x05 \x01(\bR\x1dbrutalDisableLossCompensation\x12;\n" +
+-	"\x1ainit_stream_receive_window\x18\x06 \x01(\x04R\x17initStreamReceiveWindow\x129\n" +
+-	"\x19max_stream_receive_window\x18\a \x01(\x04R\x16maxStreamReceiveWindow\x127\n" +
+-	"\x18init_conn_receive_window\x18\b \x01(\x04R\x15initConnReceiveWindow\x125\n" +
+-	"\x17max_conn_receive_window\x18\t \x01(\x04R\x14maxConnReceiveWindow\x12(\n" +
+-	"\x10max_idle_timeout\x18\n" +
+-	" \x01(\x03R\x0emaxIdleTimeout\x12*\n" +
+-	"\x11keep_alive_period\x18\v \x01(\x03R\x0fkeepAlivePeriod\x12;\n" +
+-	"\x1adisable_path_mtu_discovery\x18\f \x01(\bR\x17disablePathMtuDiscovery\x122\n" +
+-	"\x15disable_chrome_parrot\x18\r \x01(\bR\x13disableChromeParrot\x12\x1e\n" +
+-	"\n" +
+-	"disableGSO\x18\x0e \x01(\bR\n" +
+-	"disableGSO\x120\n" +
+-	"\x14max_incoming_streams\x18\x0f \x01(\x03R\x12maxIncomingStreams\x126\n" +
+-	"\x17disable_stateless_reset\x18\x10 \x01(\bR\x15disableStatelessReset\"\x93\x01\n" +
+-	"\rCustomSockopt\x12\x16\n" +
+-	"\x06system\x18\x01 \x01(\tR\x06system\x12\x18\n" +
+-	"\anetwork\x18\x02 \x01(\tR\anetwork\x12\x14\n" +
+-	"\x05level\x18\x03 \x01(\tR\x05level\x12\x10\n" +
+-	"\x03opt\x18\x04 \x01(\tR\x03opt\x12\x14\n" +
+-	"\x05value\x18\x05 \x01(\tR\x05value\x12\x12\n" +
+-	"\x04type\x18\x06 \x01(\tR\x04type\"\xc9\b\n" +
+-	"\fSocketConfig\x12\x12\n" +
+-	"\x04mark\x18\x01 \x01(\x05R\x04mark\x12\x10\n" +
+-	"\x03tfo\x18\x02 \x01(\x05R\x03tfo\x12H\n" +
+-	"\x06tproxy\x18\x03 \x01(\x0e20.xray.transport.internet.SocketConfig.TProxyModeR\x06tproxy\x12A\n" +
+-	"\x1dreceive_original_dest_address\x18\x04 \x01(\bR\x1areceiveOriginalDestAddress\x122\n" +
+-	"\x15accept_proxy_protocol\x18\a \x01(\bR\x13acceptProxyProtocol\x12P\n" +
+-	"\x0fdomain_strategy\x18\b \x01(\x0e2'.xray.transport.internet.DomainStrategyR\x0edomainStrategy\x12!\n" +
+-	"\fdialer_proxy\x18\t \x01(\tR\vdialerProxy\x125\n" +
+-	"\x17tcp_keep_alive_interval\x18\n" +
+-	" \x01(\x05R\x14tcpKeepAliveInterval\x12-\n" +
+-	"\x13tcp_keep_alive_idle\x18\v \x01(\x05R\x10tcpKeepAliveIdle\x12%\n" +
+-	"\x0etcp_congestion\x18\f \x01(\tR\rtcpCongestion\x12\x1c\n" +
+-	"\tinterface\x18\r \x01(\tR\tinterface\x12\x16\n" +
+-	"\x06v6only\x18\x0e \x01(\bR\x06v6only\x12(\n" +
+-	"\x10tcp_window_clamp\x18\x0f \x01(\x05R\x0etcpWindowClamp\x12(\n" +
+-	"\x10tcp_user_timeout\x18\x10 \x01(\x05R\x0etcpUserTimeout\x12\x1e\n" +
+-	"\vtcp_max_seg\x18\x11 \x01(\x05R\ttcpMaxSeg\x12\x1c\n" +
+-	"\tpenetrate\x18\x12 \x01(\bR\tpenetrate\x12\x1b\n" +
+-	"\ttcp_mptcp\x18\x13 \x01(\bR\btcpMptcp\x12L\n" +
+-	"\rcustomSockopt\x18\x14 \x03(\v2&.xray.transport.internet.CustomSockoptR\rcustomSockopt\x12`\n" +
+-	"\x15address_port_strategy\x18\x15 \x01(\x0e2,.xray.transport.internet.AddressPortStrategyR\x13addressPortStrategy\x12S\n" +
+-	"\x0ehappy_eyeballs\x18\x16 \x01(\v2,.xray.transport.internet.HappyEyeballsConfigR\rhappyEyeballs\x125\n" +
+-	"\x17trusted_x_forwarded_for\x18\x17 \x03(\tR\x14trustedXForwardedFor\"/\n" +
+-	"\n" +
+-	"TProxyMode\x12\a\n" +
+-	"\x03Off\x10\x00\x12\n" +
+-	"\n" +
+-	"\x06TProxy\x10\x01\x12\f\n" +
+-	"\bRedirect\x10\x02\"\xad\x01\n" +
+-	"\x13HappyEyeballsConfig\x12'\n" +
+-	"\x0fprioritize_ipv6\x18\x01 \x01(\bR\x0eprioritizeIpv6\x12\x1e\n" +
+-	"\n" +
+-	"interleave\x18\x02 \x01(\rR\n" +
+-	"interleave\x12\x1f\n" +
+-	"\vtry_delayMs\x18\x03 \x01(\x04R\n" +
+-	"tryDelayMs\x12,\n" +
+-	"\x12max_concurrent_try\x18\x04 \x01(\rR\x10maxConcurrentTry*\xa9\x01\n" +
+-	"\x0eDomainStrategy\x12\t\n" +
+-	"\x05AS_IS\x10\x00\x12\n" +
+-	"\n" +
+-	"\x06USE_IP\x10\x01\x12\v\n" +
+-	"\aUSE_IP4\x10\x02\x12\v\n" +
+-	"\aUSE_IP6\x10\x03\x12\f\n" +
+-	"\bUSE_IP46\x10\x04\x12\f\n" +
+-	"\bUSE_IP64\x10\x05\x12\f\n" +
+-	"\bFORCE_IP\x10\x06\x12\r\n" +
+-	"\tFORCE_IP4\x10\a\x12\r\n" +
+-	"\tFORCE_IP6\x10\b\x12\x0e\n" +
+-	"\n" +
+-	"FORCE_IP46\x10\t\x12\x0e\n" +
+-	"\n" +
+-	"FORCE_IP64\x10\n" +
+-	"*\x97\x01\n" +
+-	"\x13AddressPortStrategy\x12\b\n" +
+-	"\x04None\x10\x00\x12\x0f\n" +
+-	"\vSrvPortOnly\x10\x01\x12\x12\n" +
+-	"\x0eSrvAddressOnly\x10\x02\x12\x15\n" +
+-	"\x11SrvPortAndAddress\x10\x03\x12\x0f\n" +
+-	"\vTxtPortOnly\x10\x04\x12\x12\n" +
+-	"\x0eTxtAddressOnly\x10\x05\x12\x15\n" +
+-	"\x11TxtPortAndAddress\x10\x06Bg\n" +
+-	"\x1bcom.xray.transport.internetP\x01Z,github.com/xtls/xray-core/transport/internet\xaa\x02\x17Xray.Transport.Internetb\x06proto3"
++	"\n\x1ftransport/internet/config.proto\x12\x17xray.transport.internet\x1a!common/serial/typed_message.proto\x1a\x18c" +
++	"ommon/net/address.proto\"t\n\x0fTransportConfig\x12#\n\rprotocol_name\x18\x03 \x01(\tR\fprotocolName\x12<\n\bsettings\x18\x02 \x01(" +
++	"\v2 .xray.common.serial.TypedMessageR\bsettings\"\xdd\x04\n\fStreamConfig\x125\n\aaddress\x18\b \x01(\v2\x1b.xray.common.ne" +
++	"t.IPOrDomainR\aaddress\x12\x12\n\x04port\x18\t \x01(\rR\x04port\x12#\n\rprotocol_name\x18\x05 \x01(\tR\fprotocolName\x12W\n\x12transport_sett" +
++	"ings\x18\x02 \x03(\v2(.xray.transport.internet.TransportConfigR\x11transportSettings\x12#\n\rsecurity_type\x18\x03 \x01(\tR\f" +
++	"securityType\x12M\n\x11security_settings\x18\x04 \x03(\v2 .xray.common.serial.TypedMessageR\x10securitySettings\x12<\n\bu" +
++	"dpmasks\x18\n \x03(\v2 .xray.common.serial.TypedMessageR\budpmasks\x12<\n\btcpmasks\x18\v \x03(\v2 .xray.common.serial" +
++	".TypedMessageR\btcpmasks\x12D\n\vquic_params\x18\f \x01(\v2#.xray.transport.internet.QuicParamsR\nquicParams\x12N\n" +
++	"\x0fsocket_settings\x18\x06 \x01(\v2%.xray.transport.internet.SocketConfigR\x0esocketSettings\"\x8d\x06\n\nQuicParams\x12\x1e\n\n" +
++	"congestion\x18\x01 \x01(\tR\ncongestion\x12\x1f\n\vbbr_profile\x18\x02 \x01(\tR\nbbrProfile\x12\x1b\n\tbrutal_up\x18\x03 \x01(\x04R\bbrutalUp\x12\x1f\n\vbr" +
++	"utal_down\x18\x04 \x01(\x04R\nbrutalDown\x12G\n brutal_disable_loss_compensation\x18\x05 \x01(\bR\x1dbrutalDisableLossCompensa" +
++	"tion\x12;\n\x1ainit_stream_receive_window\x18\x06 \x01(\x04R\x17initStreamReceiveWindow\x129\n\x19max_stream_receive_window\x18\a" +
++	" \x01(\x04R\x16maxStreamReceiveWindow\x127\n\x18init_conn_receive_window\x18\b \x01(\x04R\x15initConnReceiveWindow\x125\n\x17max_con" +
++	"n_receive_window\x18\t \x01(\x04R\x14maxConnReceiveWindow\x12(\n\x10max_idle_timeout\x18\n \x01(\x03R\x0emaxIdleTimeout\x12*\n\x11keep_a" +
++	"live_period\x18\v \x01(\x03R\x0fkeepAlivePeriod\x12;\n\x1adisable_path_mtu_discovery\x18\f \x01(\bR\x17disablePathMtuDiscovery\x12" +
++	"2\n\x15disable_chrome_parrot\x18\r \x01(\bR\x13disableChromeParrot\x12\x1e\n\ndisableGSO\x18\x0e \x01(\bR\ndisableGSO\x120\n\x14max_incom" +
++	"ing_streams\x18\x0f \x01(\x03R\x12maxIncomingStreams\x126\n\x17disable_stateless_reset\x18\x10 \x01(\bR\x15disableStatelessReset\"\x93\x01" +
++	"\n\rCustomSockopt\x12\x16\n\x06system\x18\x01 \x01(\tR\x06system\x12\x18\n\anetwork\x18\x02 \x01(\tR\anetwork\x12\x14\n\x05level\x18\x03 \x01(\tR\x05level\x12\x10\n\x03opt\x18\x04" +
++	" \x01(\tR\x03opt\x12\x14\n\x05value\x18\x05 \x01(\tR\x05value\x12\x12\n\x04type\x18\x06 \x01(\tR\x04type\"\xea\b\n\fSocketConfig\x12\x12\n\x04mark\x18\x01 \x01(\x05R\x04mark\x12\x10\n\x03tfo\x18" +
++	"\x02 \x01(\x05R\x03tfo\x12H\n\x06tproxy\x18\x03 \x01(\x0e20.xray.transport.internet.SocketConfig.TProxyModeR\x06tproxy\x12A\n\x1dreceive_" +
++	"original_dest_address\x18\x04 \x01(\bR\x1areceiveOriginalDestAddress\x122\n\x15accept_proxy_protocol\x18\a \x01(\bR\x13acceptPr" +
++	"oxyProtocol\x12P\n\x0fdomain_strategy\x18\b \x01(\x0e2'.xray.transport.internet.DomainStrategyR\x0edomainStrategy\x12!\n" +
++	"\fdialer_proxy\x18\t \x01(\tR\vdialerProxy\x125\n\x17tcp_keep_alive_interval\x18\n \x01(\x05R\x14tcpKeepAliveInterval\x12-\n\x13tcp_k" +
++	"eep_alive_idle\x18\v \x01(\x05R\x10tcpKeepAliveIdle\x12%\n\x0etcp_congestion\x18\f \x01(\tR\rtcpCongestion\x12\x1c\n\tinterface\x18\r \x01(\t" +
++	"R\tinterface\x12\x16\n\x06v6only\x18\x0e \x01(\bR\x06v6only\x12(\n\x10tcp_window_clamp\x18\x0f \x01(\x05R\x0etcpWindowClamp\x12(\n\x10tcp_user_timeou" +
++	"t\x18\x10 \x01(\x05R\x0etcpUserTimeout\x12\x1e\n\vtcp_max_seg\x18\x11 \x01(\x05R\ttcpMaxSeg\x12\x1c\n\tpenetrate\x18\x12 \x01(\bR\tpenetrate\x12\x1b\n\ttcp_mpt" +
++	"cp\x18\x13 \x01(\bR\btcpMptcp\x12L\n\rcustomSockopt\x18\x14 \x03(\v2&.xray.transport.internet.CustomSockoptR\rcustomSockopt" +
++	"\x12`\n\x15address_port_strategy\x18\x15 \x01(\x0e2,.xray.transport.internet.AddressPortStrategyR\x13addressPortStrate" +
++	"gy\x12S\n\x0ehappy_eyeballs\x18\x16 \x01(\v2,.xray.transport.internet.HappyEyeballsConfigR\rhappyEyeballs\x125\n\x17trust" +
++	"ed_x_forwarded_for\x18\x17 \x03(\tR\x14trustedXForwardedFor\x12\x1f\n\vdpi_evasion\x18\x18 \x01(\tR\ndpiEvasion\"/\n\nTProxyMode\x12\a\n" +
++	"\x03Off\x10\x00\x12\n\n\x06TProxy\x10\x01\x12\f\n\bRedirect\x10\x02\"\xad\x01\n\x13HappyEyeballsConfig\x12'\n\x0fprioritize_ipv6\x18\x01 \x01(\bR\x0eprioritizeIpv" +
++	"6\x12\x1e\n\ninterleave\x18\x02 \x01(\rR\ninterleave\x12\x1f\n\vtry_delayMs\x18\x03 \x01(\x04R\ntryDelayMs\x12,\n\x12max_concurrent_try\x18\x04 \x01(\rR\x10" +
++	"maxConcurrentTry*\xa9\x01\n\x0eDomainStrategy\x12\t\n\x05AS_IS\x10\x00\x12\n\n\x06USE_IP\x10\x01\x12\v\n\aUSE_IP4\x10\x02\x12\v\n\aUSE_IP6\x10\x03\x12\f\n\bUSE_IP46" +
++	"\x10\x04\x12\f\n\bUSE_IP64\x10\x05\x12\f\n\bFORCE_IP\x10\x06\x12\r\n\tFORCE_IP4\x10\a\x12\r\n\tFORCE_IP6\x10\b\x12\x0e\n\nFORCE_IP46\x10\t\x12\x0e\n\nFORCE_IP64\x10\n*\x97\x01\n" +
++	"\x13AddressPortStrategy\x12\b\n\x04None\x10\x00\x12\x0f\n\vSrvPortOnly\x10\x01\x12\x12\n\x0eSrvAddressOnly\x10\x02\x12\x15\n\x11SrvPortAndAddress\x10\x03\x12\x0f\n\vTx" +
++	"tPortOnly\x10\x04\x12\x12\n\x0eTxtAddressOnly\x10\x05\x12\x15\n\x11TxtPortAndAddress\x10\x06Bg\n\x1bcom.xray.transport.internetP\x01Z,github." +
++	"com/xtls/xray-core/transport/internet\xaa\x02\x17Xray.Transport.Internetb\x06proto3"
+ 
+ var (
+ 	file_transport_internet_config_proto_rawDescOnce sync.Once
+diff --git a/infra/conf/transport_sockopt.go b/infra/conf/transport_sockopt.go
+index 454128c..415523c 100644
+--- a/infra/conf/transport_sockopt.go
++++ b/infra/conf/transport_sockopt.go
+@@ -63,6 +63,7 @@ type SocketConfig struct {
+ 	AddressPortStrategy   string                 `json:"addressPortStrategy"`
+ 	HappyEyeballsSettings *HappyEyeballsConfig   `json:"happyEyeballs"`
+ 	TrustedXForwardedFor  []string               `json:"trustedXForwardedFor"`
++	DpiEvasion            string                 `json:"dpiEvasion"`
+ }
+ 
+ // Build implements Buildable.
+@@ -183,5 +184,6 @@ func (c *SocketConfig) Build() (*internet.SocketConfig, error) {
+ 		AddressPortStrategy:  addressPortStrategy,
+ 		HappyEyeballs:        happyEyeballs,
+ 		TrustedXForwardedFor: c.TrustedXForwardedFor,
++		DpiEvasion:           c.DpiEvasion,
+ 	}, nil
+ }
+diff --git a/transport/internet/system_dialer.go b/transport/internet/system_dialer.go
+index 6089803..bfc4347 100644
+--- a/transport/internet/system_dialer.go
++++ b/transport/internet/system_dialer.go
+@@ -174,7 +174,33 @@ func (d *DefaultSystemDialer) Dial(ctx context.Context, src net.Address, dest ne
+ 		}
+ 	}
+ 
+-	return dialer.DialContext(ctx, dest.Network.SystemString(), dest.NetAddr())
++	dpiSpec := ""
++	if sockopt != nil {
++		dpiSpec = sockopt.GetDpiEvasion()
++	}
++	dialAddr := dest.NetAddr()
++	if dest.Network == net.Network_TCP {
++		preferIPv6 := false
++		if host, _, splitErr := net.SplitHostPort(dialAddr); splitErr == nil {
++			if parsedIP := net.ParseIP(host); parsedIP != nil && parsedIP.To4() == nil {
++				preferIPv6 = true
++			}
++		}
++		if redirected, ok := resolveDpiEvasionTarget(ctx, dialAddr, preferIPv6, dpiSpec); ok {
++			if _, port, splitErr := net.SplitHostPort(dialAddr); splitErr == nil && port != "" {
++				dialAddr = net.JoinHostPort(redirected.String(), port)
++			}
++		}
++	}
++
++	conn, err := dialer.DialContext(ctx, dest.Network.SystemString(), dialAddr)
++	if err != nil {
++		return nil, err
++	}
++	if dest.Network == net.Network_TCP {
++		conn = wrapDpiEvasion(conn, dpiSpec)
++	}
++	return conn, nil
+ }
+ 
+ func (d *DefaultSystemDialer) DestIpAddress() net.IP {

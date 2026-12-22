@@ -25,6 +25,7 @@ jobs:
       GRADLE_VERSION: "8.9"
       HEV_VERSION: "2.20.0"
       SINGBOX_VERSION: "v1.12.25"
+      XRAY_VERSION: "v26.12.22"
       BUILD_JOBS: "2"
 
     steps:
@@ -169,6 +170,26 @@ jobs:
           fi
           echo "sing-box core built successfully."
 
+      - name: Cache compiled ARM64 libxray.so
+        id: cache-xray
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs/arm64-v8a/libxray.so
+          key: xray-${{ env.XRAY_VERSION }}-go-1.26.3-dpievasion-${{ hashFiles('patches/xray/**', 'scripts/build-xray.sh') }}-arm64-v1
+
+      - name: Build ARM64 Xray-core (Go layer)
+        if: steps.cache-xray.outputs.cache-hit != 'true'
+        env:
+          XRAY_VERSION: "${{ env.XRAY_VERSION }}"
+        run: |
+          LOG=$(mktemp)
+          if ! bash scripts/build-xray.sh >"$LOG" 2>&1; then
+            echo "::error::scripts/build-xray.sh failed (showing last 80 lines):"
+            tail -n 80 "$LOG"
+            exit 1
+          fi
+          echo "Xray-core built successfully."
+
       - name: Build ARM64 soar-rs DNS tunnel wrapper (Rust layer)
         if: steps.cache-soar.outputs.cache-hit != 'true'
         env:
@@ -213,12 +234,14 @@ jobs:
           test -s app/src/main/jniLibs/arm64-v8a/libc++_shared.so
           test -s app/src/main/jniLibs/arm64-v8a/libpsiphon-tunnel-core.so
           test -s app/src/main/jniLibs/arm64-v8a/libsing-box.so
+          test -s app/src/main/jniLibs/arm64-v8a/libxray.so
           test -s app/src/main/jniLibs/arm64-v8a/libsoar.so
           file app/src/main/jniLibs/arm64-v8a/libaether_jni.so | grep -E -i -q "aarch64"
           file app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so | grep -E -i -q "aarch64"
           file app/src/main/jniLibs/arm64-v8a/libc++_shared.so | grep -E -i -q "aarch64"
           file app/src/main/jniLibs/arm64-v8a/libpsiphon-tunnel-core.so | grep -E -i -q "aarch64"
           file app/src/main/jniLibs/arm64-v8a/libsing-box.so | grep -E -i -q "aarch64"
+          file app/src/main/jniLibs/arm64-v8a/libxray.so | grep -E -i -q "aarch64"
           file app/src/main/jniLibs/arm64-v8a/libsoar.so | grep -E -i -q "aarch64"
           echo "ARM64 shared libraries verified successfully."
 
@@ -235,6 +258,11 @@ jobs:
             echo "ERROR: libsing-box.so has 4KB (0x1000) PT_LOAD alignment instead of 16KB" >&2
             exit 1
           fi
+          readelf -l app/src/main/jniLibs/arm64-v8a/libxray.so | grep LOAD
+          if readelf -l app/src/main/jniLibs/arm64-v8a/libxray.so | grep LOAD | grep -q "0x1000$"; then
+            echo "ERROR: libxray.so has 4KB (0x1000) PT_LOAD alignment instead of 16KB" >&2
+            exit 1
+          fi
           readelf -l app/src/main/jniLibs/arm64-v8a/libsoar.so | grep LOAD
           if readelf -l app/src/main/jniLibs/arm64-v8a/libsoar.so | grep LOAD | grep -q "0x1000$"; then
             echo "ERROR: libsoar.so has 4KB (0x1000) PT_LOAD alignment instead of >=16KB" >&2
@@ -244,7 +272,7 @@ jobs:
 
           echo "=== 2. Verifying DT_NEEDED dependencies for all packaged shared libraries ==="
           ALLOWED_SYSTEM_LIBS="libc.so libm.so libdl.so liblog.so libz.so libandroid.so libjnigraphics.so libEGL.so libGLESv2.so libOpenSLES.so libmediandk.so"
-          BUNDLED_LIBS="libaether_jni.so libhev-socks5-tunnel.so libc++_shared.so libpsiphon-tunnel-core.so libsing-box.so libsoar.so"
+          BUNDLED_LIBS="libaether_jni.so libhev-socks5-tunnel.so libc++_shared.so libpsiphon-tunnel-core.so libsing-box.so libxray.so libsoar.so"
           for so in app/src/main/jniLibs/arm64-v8a/*.so; do
             echo "Checking dependencies of $(basename "$so")..."
             NEEDED=$(readelf -d "$so" 2>/dev/null | grep "(NEEDED)" | sed -E 's/.*\[(.*)\]/\1/' || true)

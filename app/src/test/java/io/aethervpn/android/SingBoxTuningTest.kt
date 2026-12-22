@@ -12,6 +12,7 @@ import io.aethervpn.android.core.SingBoxRuleSetManager
 import io.aethervpn.android.core.SingBoxSubscription
 import io.aethervpn.android.core.SingBoxTuningPreset
 import io.aethervpn.android.core.VpnConfig
+import io.aethervpn.android.core.XrayConfigBuilder
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -969,5 +970,73 @@ class SingBoxTuningTest {
             SingBoxProfileRepository.clearCache()
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun xrayConfigBuilderVlessXhttpWithDpiEvasionOffAndOn() {
+        val refUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443" +
+            "?encryption=none&security=tls&sni=edge.example.com&fp=chrome&alpn=h2,http/1.1" +
+            "&type=xhttp&mode=packet-up&host=cdn.example.com&path=/api/v1/stream#XHTTP-Ref"
+
+        // 1. DPI Evasion OFF -> sockopt.dpiEvasion MUST be omitted
+        val offJsonStr = XrayConfigBuilder.buildRuntimeConfig(
+            rawUriOrJson = refUri,
+            listenPort = 1819,
+            dpiEvasion = DialDesyncConfig(mode = DialDesyncMode.OFF)
+        ).getOrThrow()
+        val offRoot = JSONObject(offJsonStr)
+        val offInbound = offRoot.getJSONArray("inbounds").getJSONObject(0)
+        assertEquals("socks", offInbound.getString("protocol"))
+        assertEquals(1819, offInbound.getInt("port"))
+
+        val offProxy = offRoot.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("vless", offProxy.getString("protocol"))
+        val offStream = offProxy.getJSONObject("streamSettings")
+        assertEquals("xhttp", offStream.getString("network"))
+        assertEquals("tls", offStream.getString("security"))
+        assertFalse(offStream.has("sockopt"))
+
+        val offXhttp = offStream.getJSONObject("xhttpSettings")
+        assertEquals("packet-up", offXhttp.getString("mode"))
+        assertEquals("cdn.example.com", offXhttp.getString("host"))
+        assertEquals("/api/v1/stream", offXhttp.getString("path"))
+
+        val offTls = offStream.getJSONObject("tlsSettings")
+        assertEquals("edge.example.com", offTls.getString("serverName"))
+        assertEquals("chrome", offTls.getString("fingerprint"))
+        val offAlpn = offTls.getJSONArray("alpn")
+        assertEquals(2, offAlpn.length())
+        assertEquals("h2", offAlpn.getString(0))
+        assertEquals("http/1.1", offAlpn.getString(1))
+
+        // 2. DPI Evasion INHERIT -> sockopt.dpiEvasion MUST also be omitted
+        val inheritJsonStr = XrayConfigBuilder.buildRuntimeConfig(
+            rawUriOrJson = refUri,
+            listenPort = 1819,
+            dpiEvasion = DialDesyncConfig(mode = DialDesyncMode.INHERIT)
+        ).getOrThrow()
+        val inheritStream = JSONObject(inheritJsonStr)
+            .getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings")
+        assertFalse(inheritStream.has("sockopt"))
+
+        // 3. DPI Evasion ON (dns.auto.chatgpt.com) -> emit streamSettings.sockopt.dpiEvasion
+        val onConfig = DialDesyncConfig(
+            mode = DialDesyncMode.DECOY_SNI,
+            param = "dns.auto.chatgpt.com"
+        )
+        val onJsonStr = XrayConfigBuilder.buildRuntimeConfig(
+            rawUriOrJson = refUri,
+            listenPort = 1819,
+            dpiEvasion = onConfig
+        ).getOrThrow()
+        val onStream = JSONObject(onJsonStr)
+            .getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings")
+        assertTrue(onStream.has("sockopt"))
+        assertEquals(
+            "dns.auto.chatgpt.com",
+            onStream.getJSONObject("sockopt").getString("dpiEvasion")
+        )
     }
 }

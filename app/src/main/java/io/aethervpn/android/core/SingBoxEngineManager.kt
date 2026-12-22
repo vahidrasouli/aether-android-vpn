@@ -309,6 +309,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 config.sbGoMaxProcs
             }
             env[DialDesyncConfig.ENV_VAR] = dialDesync?.toEnvSpec()
+            env[DialDesyncConfig.DPI_EVASION_ENV_VAR] = dialDesync?.toDpiEvasionSpec()
             return env
         }
 
@@ -352,6 +353,24 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 File(context.filesDir, "sing-box")
             )
             return candidates.firstOrNull { it.exists() && it.canExecute() }
+        }
+
+        fun findXrayBinary(context: Context): File? {
+            val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
+            val candidates = listOf(
+                File(nativeLibDir, XrayConfigBuilder.BINARY_NAME),
+                File(nativeLibDir, "xray"),
+                File(context.filesDir, "xray")
+            )
+            return candidates.firstOrNull { it.exists() && it.canExecute() }
+        }
+
+        internal fun resolveXrayEnvironment(
+            dpiEvasion: DialDesyncConfig? = null
+        ): Map<String, String?> = linkedMapOf<String, String?>().apply {
+            put("GOMEMLIMIT", null)
+            put("GOGC", "100")
+            put(XrayConfigBuilder.DPI_EVASION_ENV_VAR, dpiEvasion?.toDpiEvasionSpec())
         }
 
         fun isSocks5Ready(port: Int): Boolean {

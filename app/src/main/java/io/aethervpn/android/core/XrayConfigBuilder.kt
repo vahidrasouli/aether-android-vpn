@@ -1,0 +1,453 @@
+package io.aethervpn.android.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+import java.net.URLDecoder
+import java.util.Base64
+import java.util.Locale
+
+/**
+ * Translates standard proxy share URIs (VLESS, VMess, Trojan, Shadowsocks) or raw Xray JSON
+ * into valid `XTLS/Xray-core` v26.x runtime JSON configuration.
+ *
+ * Supports:
+ * - Standard URI import with zero special params.
+ * - Full `type=xhttp` (`mode`, `host`, `path`, `extra`) + `tls`/`reality` + `fp` + `alpn` + `sni`.
+ * - `ws`, `grpc`, `httpupgrade`, and `tcp`/`raw` transports.
+ * - `streamSettings.sockopt.dpiEvasion` emitted **only** when DPI Evasion is enabled
+ *   (omitted completely when Off or Inherit).
+ */
+object XrayConfigBuilder {
+
+    const val BINARY_NAME = "libxray.so"
+    const val DPI_EVASION_ENV_VAR = "DISCOVERED_DPI_EVASION"
+    const val SOCKOPT_DPI_EVASION_KEY = "dpiEvasion"
+
+    fun buildRuntimeConfig(
+        rawUriOrJson: String,
+        listenPort: Int = VpnConfig.SING_BOX_SOCKS_PORT,
+        logLevel: String = "warning",
+        dpiEvasion: DialDesyncConfig? = null,
+        upstreamSocksPort: Int? = null
+    ): Result<String> {
+        val trimmed = rawUriOrJson.trim()
+        if (trimmed.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Config is empty"))
+        }
+
+        val effectiveEvasion = dpiEvasion?.takeIf { it.isActive }
+        val dpiSpec = effectiveEvasion?.let { formatDpiEvasionSpec(it) }
+
+        if (trimmed.startsWith("{")) {
+            return injectDpiEvasionIntoRawJson(trimmed, listenPort, dpiSpec)
+        }
+
+        val proxyOutboundResult = parseUriToOutbound(trimmed, dpiSpec)
+        if (proxyOutboundResult.isFailure) {
+            return Result.failure(proxyOutboundResult.exceptionOrNull()!!)
+        }
+        val proxyOutbound = proxyOutboundResult.getOrThrow()
+
+        val outbounds = JSONArray().apply {
+            put(proxyOutbound)
+            if (upstreamSocksPort != null && upstreamSocksPort in 1..65535) {
+                val streamSettings = proxyOutbound.optJSONObject("streamSettings") ?: JSONObject().also {
+                    proxyOutbound.put("streamSettings", it)
+                }
+                val sockopt = streamSettings.optJSONObject("sockopt") ?: JSONObject().also {
+                    streamSettings.put("sockopt", it)
+                }
+                sockopt.put("dialerProxy", "upstream-chain")
+                put(
+                    JSONObject().apply {
+                        put("tag", "upstream-chain")
+                        put("protocol", "socks")
+                        put(
+                            "settings",
+                            JSONObject().put(
+                                "servers",
+                                JSONArray().put(
+                                    JSONObject().apply {
+                                        put("address", "127.0.0.1")
+                                        put("port", upstreamSocksPort)
+                                    }
+                                )
+                            )
+                        )
+                    }
+                )
+            }
+            put(
+                JSONObject().apply {
+                    put("tag", "direct")
+                    put("protocol", "freedom")
+                }
+            )
+            put(
+                JSONObject().apply {
+                    put("tag", "block")
+                    put("protocol", "blackhole")
+                }
+            )
+        }
+
+        val root = JSONObject().apply {
+            put(
+                "log",
+                JSONObject().apply {
+                    put("loglevel", normalizeLogLevel(logLevel))
+                }
+            )
+            put(
+                "inbounds",
+                JSONArray().put(
+                    JSONObject().apply {
+                        put("tag", "socks-in")
+                        put("listen", "127.0.0.1")
+                        put("port", listenPort)
+                        put("protocol", "socks")
+                        put(
+                            "settings",
+                            JSONObject().apply {
+                                put("auth", "noauth")
+                                put("udp", true)
+                            }
+                        )
+                        put(
+                            "sniffing",
+                            JSONObject().apply {
+                                put("enabled", true)
+                                put("destOverride", JSONArray().put("http").put("tls").put("quic"))
+                                put("routeOnly", true)
+                            }
+                        )
+                    }
+                )
+            )
+            put("outbounds", outbounds)
+        }
+        return Result.success(root.toString(2))
+    }
+
+    /**
+     * Converts [DialDesyncConfig] into the dot-syntax or key=value spec consumed by
+     * `patches/xray/dpi_evasion.go`. Returns null when Off or Inherit.
+     */
+    fun formatDpiEvasionSpec(config: DialDesyncConfig): String? {
+        if (!config.isActive) return null
+        return config.toDpiEvasionSpec()
+    }
+
+    private fun parseUriToOutbound(uriStr: String, dpiSpec: String?): Result<JSONObject> =
+        when {
+            uriStr.startsWith("vless://", ignoreCase = true) -> buildVlessOutbound(uriStr, dpiSpec)
+            uriStr.startsWith("trojan://", ignoreCase = true) -> buildTrojanOutbound(uriStr, dpiSpec)
+            uriStr.startsWith("vmess://", ignoreCase = true) -> buildVmessOutbound(uriStr, dpiSpec)
+            uriStr.startsWith("ss://", ignoreCase = true) -> buildShadowsocksOutbound(uriStr, dpiSpec)
+            else -> Result.failure(IllegalArgumentException("Unsupported Xray URI scheme"))
+        }
+
+    private fun buildVlessOutbound(rawUri: String, dpiSpec: String?): Result<JSONObject> = runCatching {
+        val uri = URI(rawUri.trim())
+        val uuid = uri.userInfo?.let { urlDecode(it) }?.trim().orEmpty()
+        require(uuid.isNotEmpty()) { "VLESS URI missing UUID" }
+        val host = uri.host?.trim().orEmpty()
+        require(host.isNotEmpty()) { "VLESS URI missing host" }
+        val port = if (uri.port > 0) uri.port else 443
+        val params = parseQueryParams(uri.rawQuery)
+
+        val user = JSONObject().apply {
+            put("id", uuid)
+            put("encryption", params["encryption"]?.ifBlank { "none" } ?: "none")
+            val flow = params["flow"]?.trim().orEmpty()
+            if (flow.isNotEmpty()) put("flow", flow)
+        }
+
+        val vnextEntry = JSONObject().apply {
+            put("address", host)
+            put("port", port)
+            put("users", JSONArray().put(user))
+        }
+
+        val streamSettings = buildStreamSettings(params, host, dpiSpec)
+
+        JSONObject().apply {
+            put("tag", "proxy")
+            put("protocol", "vless")
+            put("settings", JSONObject().put("vnext", JSONArray().put(vnextEntry)))
+            put("streamSettings", streamSettings)
+        }
+    }
+
+    private fun buildTrojanOutbound(rawUri: String, dpiSpec: String?): Result<JSONObject> = runCatching {
+        val uri = URI(rawUri.trim())
+        val password = uri.userInfo?.let { urlDecode(it) }?.trim().orEmpty()
+        require(password.isNotEmpty()) { "Trojan URI missing password" }
+        val host = uri.host?.trim().orEmpty()
+        require(host.isNotEmpty()) { "Trojan URI missing host" }
+        val port = if (uri.port > 0) uri.port else 443
+        val params = parseQueryParams(uri.rawQuery).toMutableMap()
+        if (!params.containsKey("security")) params["security"] = "tls"
+
+        val serverEntry = JSONObject().apply {
+            put("address", host)
+            put("port", port)
+            put("password", password)
+        }
+
+        JSONObject().apply {
+            put("tag", "proxy")
+            put("protocol", "trojan")
+            put("settings", JSONObject().put("servers", JSONArray().put(serverEntry)))
+            put("streamSettings", buildStreamSettings(params, host, dpiSpec))
+        }
+    }
+
+    private fun buildVmessOutbound(rawUri: String, dpiSpec: String?): Result<JSONObject> = runCatching {
+        val encoded = rawUri.substringAfter("://").substringBefore("#").trim()
+        val decoded = String(Base64.getMimeDecoder().decode(padBase64(encoded)), Charsets.UTF_8)
+        val obj = JSONObject(decoded)
+        val host = obj.optString("add").trim()
+        require(host.isNotEmpty()) { "VMess URI missing address" }
+        val port = obj.optString("port").toIntOrNull() ?: obj.optInt("port", 443)
+        val id = obj.optString("id").trim()
+        require(id.isNotEmpty()) { "VMess URI missing UUID" }
+        val alterId = obj.optString("aid").toIntOrNull() ?: obj.optInt("aid", 0)
+        val scy = obj.optString("scy").ifBlank { "auto" }
+
+        val params = mutableMapOf<String, String>()
+        val net = obj.optString("net").trim().lowercase(Locale.US)
+        if (net.isNotEmpty()) params["type"] = net
+        val tlsVal = obj.optString("tls").trim().lowercase(Locale.US)
+        if (tlsVal == "tls") params["security"] = "tls"
+        obj.optString("sni").trim().takeIf { it.isNotEmpty() }?.let { params["sni"] = it }
+        obj.optString("host").trim().takeIf { it.isNotEmpty() }?.let { params["host"] = it }
+        obj.optString("path").trim().takeIf { it.isNotEmpty() }?.let { params["path"] = it }
+        obj.optString("fp").trim().takeIf { it.isNotEmpty() }?.let { params["fp"] = it }
+        obj.optString("alpn").trim().takeIf { it.isNotEmpty() }?.let { params["alpn"] = it }
+        obj.optString("type").trim().takeIf { it.isNotEmpty() }?.let { params["mode"] = it }
+
+        val user = JSONObject().apply {
+            put("id", id)
+            put("alterId", alterId)
+            put("security", scy)
+        }
+        val vnext = JSONObject().apply {
+            put("address", host)
+            put("port", port)
+            put("users", JSONArray().put(user))
+        }
+
+        JSONObject().apply {
+            put("tag", "proxy")
+            put("protocol", "vmess")
+            put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
+            put("streamSettings", buildStreamSettings(params, host, dpiSpec))
+        }
+    }
+
+    private fun buildShadowsocksOutbound(rawUri: String, dpiSpec: String?): Result<JSONObject> = runCatching {
+        val withoutScheme = rawUri.substringAfter("://").substringBefore("#").trim()
+        val beforeQuery = withoutScheme.substringBefore("?")
+        val query = if ("?" in withoutScheme) withoutScheme.substringAfter("?") else null
+        val params = parseQueryParams(query)
+
+        val userInfoPart = beforeQuery.substringBeforeLast("@")
+        val hostPortPart = beforeQuery.substringAfterLast("@")
+        val decodedUser = if (":" in userInfoPart) {
+            userInfoPart
+        } else {
+            String(Base64.getUrlDecoder().decode(padBase64(userInfoPart)), Charsets.UTF_8)
+        }
+        val method = decodedUser.substringBefore(":").trim()
+        val password = decodedUser.substringAfter(":").trim()
+        val host = hostPortPart.substringBeforeLast(":").trim('[', ']').trim()
+        val port = hostPortPart.substringAfterLast(":").toIntOrNull()
+            ?: throw IllegalArgumentException("Shadowsocks URI invalid port")
+        require(method.isNotEmpty() && host.isNotEmpty()) { "Shadowsocks URI missing method or host" }
+
+        val serverEntry = JSONObject().apply {
+            put("address", host)
+            put("port", port)
+            put("method", method)
+            put("password", password)
+        }
+
+        JSONObject().apply {
+            put("tag", "proxy")
+            put("protocol", "shadowsocks")
+            put("settings", JSONObject().put("servers", JSONArray().put(serverEntry)))
+            put("streamSettings", buildStreamSettings(params, host, dpiSpec))
+        }
+    }
+
+    private fun buildStreamSettings(
+        params: Map<String, String>,
+        fallbackHost: String,
+        dpiSpec: String?
+    ): JSONObject {
+        val rawType = params["type"]?.trim()?.lowercase(Locale.US).orEmpty().ifBlank { "tcp" }
+        val network = when (rawType) {
+            "splithttp" -> "xhttp"
+            "raw" -> "tcp"
+            else -> rawType
+        }
+        val security = params["security"]?.trim()?.lowercase(Locale.US).orEmpty().ifBlank { "none" }
+        val sni = params["sni"]?.trim().orEmpty().ifBlank {
+            params["host"]?.trim().orEmpty().ifBlank { fallbackHost }
+        }
+        val fp = params["fp"]?.trim().orEmpty()
+        val alpnRaw = params["alpn"]?.trim().orEmpty()
+        val allowInsecure = params["allowInsecure"]?.trim()?.lowercase(Locale.US) in setOf("1", "true", "yes")
+
+        return JSONObject().apply {
+            put("network", network)
+            put("security", security)
+
+            when (security) {
+                "tls" -> {
+                    val tlsSettings = JSONObject().apply {
+                        if (sni.isNotEmpty()) put("serverName", sni)
+                        if (fp.isNotEmpty()) put("fingerprint", fp)
+                        if (alpnRaw.isNotEmpty()) {
+                            val alpnArray = JSONArray()
+                            alpnRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach {
+                                alpnArray.put(it)
+                            }
+                            if (alpnArray.length() > 0) put("alpn", alpnArray)
+                        }
+                        if (allowInsecure) put("allowInsecure", true)
+                    }
+                    put("tlsSettings", tlsSettings)
+                }
+                "reality" -> {
+                    val realitySettings = JSONObject().apply {
+                        if (sni.isNotEmpty()) put("serverName", sni)
+                        if (fp.isNotEmpty()) put("fingerprint", fp)
+                        params["pbk"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("publicKey", it) }
+                        params["sid"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("shortId", it) }
+                        params["spx"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("spiderX", it) }
+                    }
+                    put("realitySettings", realitySettings)
+                }
+            }
+
+            when (network) {
+                "xhttp" -> {
+                    val xhttpSettings = JSONObject().apply {
+                        params["host"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("host", it) }
+                        params["path"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("path", it) }
+                        params["mode"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("mode", it) }
+                        params["extra"]?.trim()?.takeIf { it.isNotEmpty() }?.let { rawExtra ->
+                            runCatching { JSONObject(rawExtra) }.getOrNull()?.let { put("extra", it) }
+                        }
+                    }
+                    put("xhttpSettings", xhttpSettings)
+                }
+                "ws" -> {
+                    val wsSettings = JSONObject().apply {
+                        params["path"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("path", it) }
+                        params["host"]?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                            put("headers", JSONObject().put("Host", it))
+                        }
+                    }
+                    put("wsSettings", wsSettings)
+                }
+                "httpupgrade" -> {
+                    val huSettings = JSONObject().apply {
+                        params["path"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("path", it) }
+                        params["host"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("host", it) }
+                    }
+                    put("httpupgradeSettings", huSettings)
+                }
+                "grpc" -> {
+                    val grpcSettings = JSONObject().apply {
+                        params["serviceName"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("serviceName", it) }
+                        if (params["mode"]?.trim().equals("multi", ignoreCase = true)) {
+                            put("multiMode", true)
+                        }
+                    }
+                    put("grpcSettings", grpcSettings)
+                }
+            }
+
+            // Emit streamSettings.sockopt.dpiEvasion ONLY when DPI Evasion is enabled.
+            if (!dpiSpec.isNullOrBlank()) {
+                put(
+                    "sockopt",
+                    JSONObject().put(SOCKOPT_DPI_EVASION_KEY, dpiSpec)
+                )
+            }
+        }
+    }
+
+    private fun injectDpiEvasionIntoRawJson(
+        rawJson: String,
+        listenPort: Int,
+        dpiSpec: String?
+    ): Result<String> = runCatching {
+        val root = JSONObject(rawJson)
+        val inbounds = root.optJSONArray("inbounds")
+        if (inbounds != null && inbounds.length() > 0) {
+            inbounds.optJSONObject(0)?.apply {
+                put("listen", "127.0.0.1")
+                put("port", listenPort)
+            }
+        }
+        val outbounds = root.optJSONArray("outbounds")
+        if (outbounds != null && outbounds.length() > 0) {
+            val primary = outbounds.optJSONObject(0)
+            if (primary != null) {
+                val streamSettings = primary.optJSONObject("streamSettings")
+                if (!dpiSpec.isNullOrBlank()) {
+                    val ss = streamSettings ?: JSONObject().also { primary.put("streamSettings", it) }
+                    val sockopt = ss.optJSONObject("sockopt") ?: JSONObject().also { ss.put("sockopt", it) }
+                    sockopt.put(SOCKOPT_DPI_EVASION_KEY, dpiSpec)
+                } else if (streamSettings != null) {
+                    val sockopt = streamSettings.optJSONObject("sockopt")
+                    if (sockopt != null) {
+                        sockopt.remove(SOCKOPT_DPI_EVASION_KEY)
+                        if (sockopt.length() == 0) {
+                            streamSettings.remove("sockopt")
+                        }
+                    }
+                }
+            }
+        }
+        root.toString(2)
+    }
+
+    private fun normalizeLogLevel(raw: String): String = when (raw.trim().lowercase(Locale.US)) {
+        "trace", "debug" -> "debug"
+        "info" -> "info"
+        "error", "fatal" -> "error"
+        "none", "off" -> "none"
+        else -> "warning"
+    }
+
+    private fun parseQueryParams(rawQuery: String?): Map<String, String> {
+        if (rawQuery.isNullOrBlank()) return emptyMap()
+        val map = linkedMapOf<String, String>()
+        for (pair in rawQuery.split("&")) {
+            if (pair.isEmpty()) continue
+            val idx = pair.indexOf('=')
+            if (idx < 0) {
+                map[urlDecode(pair)] = ""
+            } else {
+                val key = urlDecode(pair.substring(0, idx))
+                val value = urlDecode(pair.substring(idx + 1))
+                map[key] = value
+            }
+        }
+        return map
+    }
+
+    private fun urlDecode(value: String): String =
+        runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+
+    private fun padBase64(s: String): String {
+        val rem = s.length % 4
+        return if (rem == 0) s else s + "=".repeat(4 - rem)
+    }
+}

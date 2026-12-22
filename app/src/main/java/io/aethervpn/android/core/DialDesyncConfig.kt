@@ -63,6 +63,35 @@ data class DialDesyncConfig(
         parseDecoySpec(normalizedParam(), normalizedDecoyTtl())
 
     /**
+     * Formats the spec consumed by `patches/xray/dpi_evasion.go` (`streamSettings.sockopt.dpiEvasion`).
+     * Preserves dot-syntax modifiers (`[strict.][dns.][method.][drop|ttl.]<domain>`) and
+     * returns null when mode is Off or Inherit.
+     */
+    fun toDpiEvasionSpec(): String? = when (mode) {
+        DialDesyncMode.DECOY_SNI -> {
+            val raw = normalizedParam()
+            if (raw.contains(".")) raw else {
+                val parsed = parsedDecoySpec()
+                buildString {
+                    if (parsed.strict) append("strict.")
+                    if (parsed.dnsRedirect) append("dns.")
+                    if (parsed.method != "swap") append(parsed.method).append('.')
+                    when (parsed.drop) {
+                        "ttl" -> append(parsed.ttl).append('.')
+                        "ipopt" -> append("ipopt.")
+                        "md5" -> append("md5.")
+                        else -> append("auto.")
+                    }
+                    append(parsed.sni)
+                }
+            }
+        }
+        DialDesyncMode.TCP_OOB -> "oob.${normalizedParam().removePrefix("oob.")}"
+        DialDesyncMode.TTL_DESYNC -> "ttl.${normalizedParam().removePrefix("ttl.")}"
+        DialDesyncMode.OFF, DialDesyncMode.INHERIT -> null
+    }
+
+    /**
      * Formats the runtime environment variable spec consumed by `patches/sing-box/dial-desync/dial_desync.go`.
      * Returns null when mode is Off or Inherit.
      */
@@ -195,6 +224,7 @@ data class DialDesyncConfig(
 
     companion object {
         const val ENV_VAR = "DISCOVERED_DIAL_DESYNC"
+        const val DPI_EVASION_ENV_VAR = "DISCOVERED_DPI_EVASION"
         const val JSON_KEY = "dial_desync"
         const val DEFAULT_DECOY_SNI = "chatgpt.com"
         const val DEFAULT_DECOY_SPEC = "dns.auto.chatgpt.com"
