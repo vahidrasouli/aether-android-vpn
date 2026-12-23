@@ -989,6 +989,14 @@ class SingBoxTuningTest {
         assertEquals("socks", offInbound.getString("protocol"))
         assertEquals(1819, offInbound.getInt("port"))
 
+        val offRoutingRules = offRoot.getJSONObject("routing").getJSONArray("rules")
+        assertEquals(1, offRoutingRules.length())
+        val quicBlockRule = offRoutingRules.getJSONObject(0)
+        assertEquals("field", quicBlockRule.getString("type"))
+        assertEquals("udp", quicBlockRule.getString("network"))
+        assertEquals("443", quicBlockRule.getString("port"))
+        assertEquals("block", quicBlockRule.getString("outboundTag"))
+
         val offProxy = offRoot.getJSONArray("outbounds").getJSONObject(0)
         assertEquals("vless", offProxy.getString("protocol"))
         val offSettings = offProxy.getJSONObject("settings")

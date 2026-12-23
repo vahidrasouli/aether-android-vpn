@@ -162,6 +162,22 @@ object XrayConfigBuilder {
                 )
             )
             put("outbounds", outbounds)
+            put(
+                "routing",
+                JSONObject().apply {
+                    put(
+                        "rules",
+                        JSONArray().put(
+                            JSONObject().apply {
+                                put("type", "field")
+                                put("network", "udp")
+                                put("port", "443")
+                                put("outboundTag", "block")
+                            }
+                        )
+                    )
+                }
+            )
         }
         return Result.success(root.toString(2))
     }

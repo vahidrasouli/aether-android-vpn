@@ -47,13 +47,14 @@ const (
 	dpiEvasionSettleMin      = 5 * time.Millisecond
 	dpiEvasionSettleMax      = 500 * time.Millisecond
 	dpiEvasionRequestBytes   = 1200
-	dpiEvasionDnsTimeout     = 2 * time.Second
-	dpiEvasionDnsCacheTTL    = 90 * time.Second
-	dpiEvasionDnsNegCacheTTL = 15 * time.Second
-	dpiEvasionWatchInterval  = 50 * time.Millisecond
-	dpiEvasionVerdictWindow  = 3 * time.Second
-	dpiEvasionDropCacheMax   = 128
-	dpiEvasionNoAnswerLimit  = 2
+	dpiEvasionDnsTimeout        = 2 * time.Second
+	dpiEvasionDnsTotalTimeoutMax = 5 * time.Second
+	dpiEvasionDnsCacheTTL       = 90 * time.Second
+	dpiEvasionDnsNegCacheTTL    = 15 * time.Second
+	dpiEvasionWatchInterval     = 50 * time.Millisecond
+	dpiEvasionVerdictWindow     = 5 * time.Second
+	dpiEvasionDropCacheMax      = 128
+	dpiEvasionNoAnswerLimit     = 2
 	// Upstream hops.go constants.
 	hopLast         = 30
 	hopFineTries    = 2
@@ -67,7 +68,7 @@ const (
 	ttlMargin       = 2
 	ttlMaxMargin    = 8
 	ttlFailLimit    = 2
-	ttlStrikeLimit  = 2
+	ttlStrikeLimit  = 3
 	ttlWait         = 4 * time.Second
 	// Upstream own.go constants.
 	foreignLookupTimeout = 3 * time.Second
@@ -951,20 +952,39 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 		close(flight.done)
 	}()
 
-	lookupCtx, cancel := context.WithTimeout(ctx, dpiEvasionDnsTimeout)
+	servers := dpiEvasionDNSServers(runtime.GOOS, os.Getenv(dpiEvasionDnsServersEnvVar))
+	totalTimeout := dpiEvasionDnsTimeout
+	if n := len(servers); n > 1 {
+		totalTimeout = dpiEvasionDnsTimeout * time.Duration(n)
+		if totalTimeout > dpiEvasionDnsTotalTimeoutMax {
+			totalTimeout = dpiEvasionDnsTotalTimeoutMax
+		}
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, totalTimeout)
 	defer cancel()
 
 	addrs, err := dpiEvasionLookupIP(lookupCtx, domain)
 	if err != nil || len(addrs) == 0 {
-		flight.err = err
+		dpiEvasionDnsCacheMu.Lock()
+		prev, hasPrev := dpiEvasionDnsCache[domain]
+		if hasPrev && len(prev.addrs) > 0 {
+			stale := prev.addrs
+			dpiEvasionDnsCache[domain] = dpiEvasionDnsCacheEntry{
+				addrs:     stale,
+				expiresAt: time.Now().Add(dpiEvasionDnsNegCacheTTL),
+			}
+			dpiEvasionDnsCacheMu.Unlock()
+			flight.addrs = stale
+			return stale, nil
+		}
 		if ctx.Err() == nil && err != nil {
-			dpiEvasionDnsCacheMu.Lock()
 			dpiEvasionDnsCache[domain] = dpiEvasionDnsCacheEntry{
 				err:       err,
 				expiresAt: time.Now().Add(dpiEvasionDnsNegCacheTTL),
 			}
-			dpiEvasionDnsCacheMu.Unlock()
 		}
+		dpiEvasionDnsCacheMu.Unlock()
+		flight.err = err
 		return nil, err
 	}
 	normalized := make([]netip.Addr, 0, len(addrs))
@@ -1361,6 +1381,7 @@ type ttlCache struct {
 	max       int
 	entries   map[string]*dropCacheEntry
 	neighbors map[netip.Prefix]*dropCacheEntry
+	sniHints  map[string]*dropCacheEntry
 }
 
 func newTTLCache(maxEntries int) *ttlCache {
@@ -1371,6 +1392,7 @@ func newTTLCache(maxEntries int) *ttlCache {
 		max:       maxEntries,
 		entries:   make(map[string]*dropCacheEntry),
 		neighbors: make(map[netip.Prefix]*dropCacheEntry),
+		sniHints:  make(map[string]*dropCacheEntry),
 	}
 }
 
@@ -1491,9 +1513,16 @@ func (dc *ttlCache) acquireBusy(host string) (leader bool, done func()) {
 }
 
 // recordMeasured stores measured hop distance and computes TTL with ttlMargin.
+func (dc *ttlCache) recordMeasured(host string, hops int) int {
+	return dc.recordMeasuredForSNI(host, "", hops)
+}
+
+// recordMeasuredForSNI stores measured hop distance, updates the /24|/48 neighbor cache,
+// and optionally records a session-scoped SNI TTL hint so rotated IPs across different /24s
+// inherit the measured eff_ttl.
 // When initial hops arrive or eff_ttl changes from the previous value, any active
 // fallback strike on "ttl" is cleared so drop=ttl is re-tested once with the new TTL.
-func (dc *ttlCache) recordMeasured(host string, hops int) int {
+func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
 	if host == "" || hops < 1 || hops > hopLast {
 		return 0
 	}
@@ -1521,8 +1550,21 @@ func (dc *ttlCache) recordMeasured(host string, hops int) int {
 			e.drop = "ttl"
 		}
 	}
-	e.expiresAt = time.Now().Add(ttlLifetime)
+	now := time.Now()
+	e.expiresAt = now.Add(ttlLifetime)
 	dc.recordNeighborLocked(host, e)
+	if sni != "" {
+		if dc.sniHints == nil {
+			dc.sniHints = make(map[string]*dropCacheEntry)
+		}
+		dc.sniHints[sni] = &dropCacheEntry{
+			hops:      e.hops,
+			margin:    e.margin,
+			ttl:       e.ttl,
+			expiresAt: now.Add(ttlLifetime),
+			lastUsed:  now,
+		}
+	}
 	return eff
 }
 
@@ -1560,12 +1602,27 @@ func (dc *ttlCache) shouldMeasure(host string) bool {
 // pickDrop resolves the effective drop mode and TTL following upstream order:
 // ttl -> ipopt (IPv4) -> md5 (when supported) -> forgive() -> ttl.
 func (dc *ttlCache) pickDrop(host, cfgDrop string, cfgTtl int, ipv6, md5OK bool) (drop string, ttl int) {
+	return dc.pickDropForSNI(host, "", cfgDrop, cfgTtl, ipv6, md5OK)
+}
+
+// pickDropForSNI behaves like pickDrop and additionally seeds unmeasured hosts from
+// the session/network-scoped sniHints map (cleared on network switch).
+func (dc *ttlCache) pickDropForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6, md5OK bool) (drop string, ttl int) {
 	if cfgDrop != "auto" {
 		return cfgDrop, cfgTtl
 	}
+	now := time.Now()
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	e := dc.getOrCreateLocked(host)
+	if sni != "" && e.ttl == 0 && e.hops == 0 {
+		if h, ok := dc.sniHints[sni]; ok && now.Before(h.expiresAt) {
+			e.hops = h.hops
+			e.margin = h.margin
+			e.ttl = h.ttl
+			e.guessed = true
+		}
+	}
 	effTtl := cfgTtl
 	if e.ttl >= 1 && e.ttl <= 255 {
 		effTtl = e.ttl
@@ -1588,19 +1645,18 @@ func (dc *ttlCache) pickDrop(host, cfgDrop string, cfgTtl int, ipv6, md5OK bool)
 		return "md5", effTtl
 	}
 	// All eligible methods struck: forgive() and restart at ttl.
-	e.bad = 0
-	e.gone = 0
-	e.ttlFails = 0
-	e.ipoptFails = 0
-	e.md5Fails = 0
-	e.drop = "ttl"
-	clear(e.struck)
+	dc.forgiveLocked(host)
 	return "ttl", effTtl
 }
 
 // pick preserves the 4-argument helper using live md5Supported probe.
 func (dc *ttlCache) pick(host, cfgDrop string, cfgTtl int, ipv6 bool) (drop string, ttl int) {
-	return dc.pickDrop(host, cfgDrop, cfgTtl, ipv6, dpiEvasionMD5Supported())
+	return dc.pickDropForSNI(host, "", cfgDrop, cfgTtl, ipv6, dpiEvasionMD5Supported())
+}
+
+// pickForSNI resolves the effective drop mode and TTL using optional SNI-scoped hints.
+func (dc *ttlCache) pickForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6 bool) (drop string, ttl int) {
+	return dc.pickDropForSNI(host, sni, cfgDrop, cfgTtl, ipv6, dpiEvasionMD5Supported())
 }
 
 // reached records that a decoy reached the server (gone++) and lowers TTL margin/value.
@@ -1723,13 +1779,21 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 }
 
 func (dc *ttlCache) forgiveLocked(host string) {
-	delete(dc.entries, host)
-	if ip, err := netip.ParseAddr(host); err == nil {
-		delete(dc.neighbors, subnetPrefix(ip))
+	e, ok := dc.entries[host]
+	if !ok {
+		return
 	}
+	clear(e.struck)
+	e.bad = 0
+	e.gone = 0
+	e.ttlFails = 0
+	e.ipoptFails = 0
+	e.md5Fails = 0
+	e.drop = "ttl"
 }
 
-// forgive resets all adaptive state for a destination.
+// forgive resets adaptive strike/failure counters for a destination while preserving
+// its learned hops/margin/ttl so retries do not cold-reset back to default ttl.
 func (dc *ttlCache) forgive(host string) {
 	if host == "" {
 		return
@@ -1739,11 +1803,12 @@ func (dc *ttlCache) forgive(host string) {
 	dc.mu.Unlock()
 }
 
-// reset clears all cached hop distances, neighbor hints, and fallback strikes.
+// reset clears all cached hop distances, neighbor hints, SNI hints, and fallback strikes.
 func (dc *ttlCache) reset() {
 	dc.mu.Lock()
 	clear(dc.entries)
 	clear(dc.neighbors)
+	clear(dc.sniHints)
 	dc.mu.Unlock()
 }
 
@@ -1848,7 +1913,7 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 		if !cfg.dnsRedirect {
 			warnIfUnrelatedDecoyTarget(cfg.sni, targetIP)
 		}
-		effDrop, effTtl := dpiEvasionDropCache.pick(host, cfg.drop, cfg.ttl, ipv6)
+		effDrop, effTtl := dpiEvasionDropCache.pickForSNI(host, cfg.sni, cfg.drop, cfg.ttl, ipv6)
 		logDpiEvasionThrottled("wrap-decoy", "wrapped tcp=%v mode=decoy_sni method=%s sni=%s ttl=%d drop=%s cfg_drop=%s",
 			conn.RemoteAddr(), cfg.method, cfg.sni, effTtl, effDrop, cfg.drop)
 		return &decoySniConn{
@@ -2413,6 +2478,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 			if done, leader := dpiEvasionDropCache.tryAcquireBusy(c.host); leader {
 				mark, iface := readConnMarkAndIface(raw)
 				host := c.host
+				sni := c.sni
 				go func() {
 					defer done()
 					hops, ok := searchHop(func(ttl int) (bool, bool) {
@@ -2420,7 +2486,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 					})
 					if ok {
 						statHopsMeasured.Add(1)
-						eff := dpiEvasionDropCache.recordMeasured(host, hops)
+						eff := dpiEvasionDropCache.recordMeasuredForSNI(host, sni, hops)
 						logDpiEvasionThrottled("hops-measured", "hops host=%s measured=%d eff_ttl=%d mark=%d iface=%s", host, hops, eff, mark, iface)
 					} else {
 						statHopsFailed.Add(1)

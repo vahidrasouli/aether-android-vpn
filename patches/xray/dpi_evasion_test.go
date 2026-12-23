@@ -363,11 +363,13 @@ func TestDpiEvasionDropCacheAdaptiveLoop(t *testing.T) {
 		t.Fatalf("expected first failure to stay on ttl, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
 	}
 	dc.worked("1.2.3.4", "ttl", 9)
-	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "ttl", true, false, true); nextDrop != "ttl" || fellBack || forgiven {
-		t.Fatalf("expected failure counter reset after worked, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	for i := 0; i < ttlStrikeLimit-1; i++ {
+		if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "ttl", true, false, true); nextDrop != "ttl" || fellBack || forgiven {
+			t.Fatalf("expected failure %d/%d after worked to stay on ttl, got next=%s fellBack=%t forgiven=%t", i+1, ttlStrikeLimit, nextDrop, fellBack, forgiven)
+		}
 	}
 
-	// Second consecutive ttl failure falls back: ttl -> ipopt (IPv4 auto).
+	// ttlStrikeLimit-th consecutive ttl failure falls back: ttl -> ipopt (IPv4 auto).
 	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "ttl", true, false, true); nextDrop != "ipopt" || !fellBack || forgiven {
 		t.Fatalf("expected fallback to ipopt, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
 	}
@@ -380,21 +382,25 @@ func TestDpiEvasionDropCacheAdaptiveLoop(t *testing.T) {
 	}
 
 	// Repeated ipopt failures advance to md5 when md5OK=true.
-	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "ipopt", true, false, true); nextDrop != "ipopt" || fellBack || forgiven {
-		t.Fatalf("expected first ipopt failure to stay on ipopt, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	for i := 0; i < ttlStrikeLimit-1; i++ {
+		if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "ipopt", true, false, true); nextDrop != "ipopt" || fellBack || forgiven {
+			t.Fatalf("expected ipopt failure %d/%d to stay on ipopt, got next=%s fellBack=%t forgiven=%t", i+1, ttlStrikeLimit, nextDrop, fellBack, forgiven)
+		}
 	}
 	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "ipopt", true, false, true); nextDrop != "md5" || !fellBack || forgiven {
 		t.Fatalf("expected fallback to md5, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
 	}
-	// Repeated md5 failures when ttl and ipopt are struck trigger forgive() reset.
-	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "md5", true, false, true); nextDrop != "md5" || fellBack || forgiven {
-		t.Fatalf("expected first md5 failure to stay on md5, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	// Repeated md5 failures when ttl and ipopt are struck trigger forgive() reset while preserving learned ttl.
+	for i := 0; i < ttlStrikeLimit-1; i++ {
+		if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "md5", true, false, true); nextDrop != "md5" || fellBack || forgiven {
+			t.Fatalf("expected md5 failure %d/%d to stay on md5, got next=%s fellBack=%t forgiven=%t", i+1, ttlStrikeLimit, nextDrop, fellBack, forgiven)
+		}
 	}
 	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "md5", true, false, true); nextDrop != "ttl" || fellBack || !forgiven {
 		t.Fatalf("expected forgive reset after ttl/ipopt/md5 all struck, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
 	}
-	if drop, ttl := dc.pickDrop("1.2.3.4", "auto", 10, false, true); drop != "ttl" || ttl != 10 {
-		t.Fatalf("expected reset to default ttl=10 after forgive, got drop=%s ttl=%d", drop, ttl)
+	if drop, ttl := dc.pickDrop("1.2.3.4", "auto", 10, false, true); drop != "ttl" || ttl != 1 {
+		t.Fatalf("expected drop=ttl with preserved learned ttl=1 after forgive, got drop=%s ttl=%d", drop, ttl)
 	}
 
 	// Neighbor subnet seeding (/24 IPv4, /48 IPv6) marks entry as guessed.
@@ -417,11 +423,11 @@ func TestDpiEvasionDropCacheAdaptiveLoop(t *testing.T) {
 	}
 	done()
 
-	// Explicit forgive clears state.
+	// Explicit forgive resets strikes/failures while preserving learned ttl.
 	dc.reached("2.2.2.2", "ttl", 8)
 	dc.forgive("2.2.2.2")
-	if drop, ttl := dc.pickDrop("2.2.2.2", "auto", 10, false, true); drop != "ttl" || ttl != 10 {
-		t.Fatalf("expected default after explicit forgive, got drop=%s ttl=%d", drop, ttl)
+	if drop, ttl := dc.pickDrop("2.2.2.2", "auto", 10, false, true); drop != "ttl" || ttl != 7 {
+		t.Fatalf("expected drop=ttl with preserved ttl=7 after explicit forgive, got drop=%s ttl=%d", drop, ttl)
 	}
 
 	// Bounded cache eviction (max = 2).
@@ -1280,5 +1286,130 @@ func TestDpiEvasionDnsRedirectCacheTimeoutAndNetReset(t *testing.T) {
 	}
 	if !dpiEvasionDropCache.shouldMeasure("203.0.113.5") {
 		t.Fatal("expected ttlCache cleared after network change")
+	}
+}
+
+func TestDpiEvasionDnsRedirectRetainsStaleGoodOnTransientFailure(t *testing.T) {
+	origLookup := dpiEvasionLookupIP
+	origEnv := os.Getenv(dpiEvasionDnsServersEnvVar)
+	defer func() {
+		dpiEvasionLookupIP = origLookup
+		_ = os.Setenv(dpiEvasionDnsServersEnvVar, origEnv)
+		resetDpiEvasionCaches()
+	}()
+	resetDpiEvasionCaches()
+	_ = os.Setenv(dpiEvasionDnsServersEnvVar, "1.1.1.1:53,8.8.8.8:53")
+
+	// 1. Seed valid DNS cache entry.
+	dpiEvasionLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
+		dl, ok := ctx.Deadline()
+		if !ok {
+			t.Error("expected lookupCtx deadline to be set")
+		} else if rem := time.Until(dl); rem < 3*time.Second || rem > dpiEvasionDnsTotalTimeoutMax+100*time.Millisecond {
+			t.Errorf("expected multi-server total deadline in [3s, %v], got %v", dpiEvasionDnsTotalTimeoutMax, rem)
+		}
+		return []netip.Addr{netip.MustParseAddr("172.64.155.209")}, nil
+	}
+	addrs, err := lookupDpiEvasionIPsCached(context.Background(), "stale.example")
+	if err != nil || len(addrs) != 1 || addrs[0].String() != "172.64.155.209" {
+		t.Fatalf("seed lookup failed: addrs=%v err=%v", addrs, err)
+	}
+
+	// 2. Force cache expiry and fail lookup transiently -> must retain stale-good addrs.
+	dpiEvasionDnsCacheMu.Lock()
+	entry := dpiEvasionDnsCache["stale.example"]
+	entry.expiresAt = time.Now().Add(-time.Second)
+	dpiEvasionDnsCache["stale.example"] = entry
+	dpiEvasionDnsCacheMu.Unlock()
+
+	dpiEvasionLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
+		return nil, errors.New("temporary dns timeout")
+	}
+	staleAddrs, staleErr := lookupDpiEvasionIPsCached(context.Background(), "stale.example")
+	if staleErr != nil || len(staleAddrs) != 1 || staleAddrs[0].String() != "172.64.155.209" {
+		t.Fatalf("expected stale-good addr retained on transient failure, got addrs=%v err=%v", staleAddrs, staleErr)
+	}
+
+	dpiEvasionDnsCacheMu.Lock()
+	after := dpiEvasionDnsCache["stale.example"]
+	dpiEvasionDnsCacheMu.Unlock()
+	if after.err != nil || len(after.addrs) != 1 || after.addrs[0].String() != "172.64.155.209" {
+		t.Fatalf("expected cached entry to keep valid addrs without negative error, got %+v", after)
+	}
+	if !time.Now().Before(after.expiresAt) || time.Until(after.expiresAt) > dpiEvasionDnsNegCacheTTL+time.Second {
+		t.Fatalf("expected short retry expiresAt <= %v, got %v", dpiEvasionDnsNegCacheTTL, time.Until(after.expiresAt))
+	}
+}
+
+func TestDpiEvasionForgivePreservesLearnedHopsAndTTL(t *testing.T) {
+	if dpiEvasionVerdictWindow != 5*time.Second {
+		t.Fatalf("expected dpiEvasionVerdictWindow=5s, got %v", dpiEvasionVerdictWindow)
+	}
+	if ttlStrikeLimit != 3 {
+		t.Fatalf("expected ttlStrikeLimit=3, got %d", ttlStrikeLimit)
+	}
+	dc := newTTLCache(16)
+	host := "104.18.32.47"
+	eff := dc.recordMeasuredForSNI(host, "chatgpt.com", 14)
+	if eff != 14-ttlMargin {
+		t.Fatalf("expected eff_ttl=%d, got %d", 14-ttlMargin, eff)
+	}
+
+	// Strike all drop modes until forgive triggers.
+	dc.mu.Lock()
+	e := dc.entries[host]
+	e.struck["ttl"] = true
+	e.struck["ipopt"] = true
+	e.struck["md5"] = true
+	e.bad = 4
+	e.gone = 2
+	e.ttlFails = 3
+	e.ipoptFails = 3
+	e.md5Fails = 3
+	e.drop = "md5"
+	dc.forgiveLocked(host)
+	gotHops := e.hops
+	gotTTL := e.ttl
+	gotMargin := e.margin
+	gotBad := e.bad
+	gotGone := e.gone
+	gotStruck := len(e.struck)
+	gotDrop := e.drop
+	dc.mu.Unlock()
+
+	if gotHops != 14 || gotTTL != 14-ttlMargin || gotMargin != ttlMargin {
+		t.Fatalf("expected learned hops/ttl/margin preserved, got hops=%d ttl=%d margin=%d", gotHops, gotTTL, gotMargin)
+	}
+	if gotBad != 0 || gotGone != 0 || gotStruck != 0 || gotDrop != "ttl" {
+		t.Fatalf("expected counters/strikes reset and drop=ttl, got bad=%d gone=%d struck=%d drop=%s", gotBad, gotGone, gotStruck, gotDrop)
+	}
+}
+
+func TestDpiEvasionSNITTLHintCrossSubnetAndReset(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+	}()
+
+	// Measure on one Cloudflare /24.
+	eff := dpiEvasionDropCache.recordMeasuredForSNI("104.18.32.47", "chatgpt.com", 13)
+	if eff != 13-ttlMargin {
+		t.Fatalf("expected eff_ttl=%d, got %d", 13-ttlMargin, eff)
+	}
+
+	// Rotated IPs in completely different /24s inherit the SNI-scoped eff_ttl.
+	for _, rotated := range []string{"172.64.155.209", "188.114.99.0"} {
+		drop, ttl := dpiEvasionDropCache.pickDropForSNI(rotated, "chatgpt.com", "auto", 10, false, false)
+		if drop != "ttl" || ttl != eff {
+			t.Fatalf("rotated IP %s: expected inherited (ttl, %d), got (%s, %d)", rotated, eff, drop, ttl)
+		}
+	}
+
+	// Network change reset clears sniHints so subsequent IPs start fresh at default ttl=10.
+	resetDpiEvasionCaches()
+	drop, ttl := dpiEvasionDropCache.pickDropForSNI("188.114.99.1", "chatgpt.com", "auto", 10, false, false)
+	if drop != "ttl" || ttl != 10 {
+		t.Fatalf("expected default (ttl, 10) after resetDpiEvasionCaches, got (%s, %d)", drop, ttl)
 	}
 }

@@ -455,4 +455,48 @@ class TunnelValidatorTest {
         assertTrue(failLine.contains("Direct SOCKS5 throughput failed (256KB):"))
         assertTrue(failLine.contains("stalled at 32KB"))
     }
+
+    @Test
+    fun retriesSslHandshakeExceptionDuringInitialConnectButNotSingleShotProbe() {
+        val traceBody = "ip=104.28.1.9\ncolo=FRA\nloc=DE\nwarp=on\n"
+        val (port, thread) = startMockTraceSocksServer(traceBody)
+        var tlsAttempts = 0
+        val result = TunnelValidator.verifyThroughSocksInternal(
+            socksPort = port,
+            timeoutMs = 2_000,
+            psiphonMode = PsiphonMode.OFF,
+            maxAttempts = 3,
+            retryDelayMs = 15L,
+            tlsUpgrade = { raw, _ ->
+                tlsAttempts++
+                if (tlsAttempts < 4) {
+                    throw javax.net.ssl.SSLHandshakeException("Connection closed by peer")
+                }
+                raw
+            }
+        )
+        thread.join(2_000)
+
+        assertTrue("Expected SSL handshake retry to recover on 4th attempt: ${result.exceptionOrNull()}", result.isSuccess)
+        assertEquals(4, tlsAttempts)
+
+        // Single-shot probe (maxAttempts = 1, matching probeHealth) must NOT retry SSLHandshakeException.
+        val (probePort, probeThread) = startMockTraceSocksServer(traceBody)
+        var probeTlsAttempts = 0
+        val probeResult = TunnelValidator.verifyThroughSocksInternal(
+            socksPort = probePort,
+            timeoutMs = 2_000,
+            psiphonMode = PsiphonMode.OFF,
+            maxAttempts = 1,
+            retryDelayMs = 15L,
+            tlsUpgrade = { _, _ ->
+                probeTlsAttempts++
+                throw javax.net.ssl.SSLHandshakeException("Connection closed by peer")
+            }
+        )
+        probeThread.join(2_000)
+
+        assertTrue(probeResult.isFailure)
+        assertEquals(1, probeTlsAttempts)
+    }
 }

@@ -34,6 +34,7 @@ object TunnelValidator {
     private const val TRANSIENT_SOCKS_MAX_ATTEMPTS = 5
     private const val DEFAULT_RETRY_BACKOFF_MS = 600L
     private const val TRANSIENT_SOCKS_BASE_BACKOFF_MS = 1_000L
+    private const val TRANSIENT_SSL_BASE_BACKOFF_MS = 1_200L
 
     internal class Socks5ReplyException(
         val repCode: Int,
@@ -42,6 +43,10 @@ object TunnelValidator {
 
     fun isTransientSocksFailure(error: Throwable?): Boolean {
         return error is Socks5ReplyException && error.repCode == 0x01
+    }
+
+    fun isTransientSslHandshakeFailure(error: Throwable?): Boolean {
+        return error is javax.net.ssl.SSLHandshakeException
     }
 
     fun requiresWarpEgress(
@@ -107,14 +112,22 @@ object TunnelValidator {
             // Preserve a descriptive SOCKS/TLS failure over a subsequent ConnectException if port closed
             val err = res.exceptionOrNull()
             val isTransientSocks01 = isTransientSocksFailure(err)
-            if (isTransientSocks01 && initialAttempts > 1) {
+            val isTransientSsl = isTransientSslHandshakeFailure(err) && initialAttempts > 1
+            if ((isTransientSocks01 || isTransientSsl) && initialAttempts > 1) {
                 effectiveMaxAttempts = maxOf(effectiveMaxAttempts, TRANSIENT_SOCKS_MAX_ATTEMPTS)
             }
             if (lastFailure == null || err !is java.net.ConnectException) {
                 lastFailure = res
             }
             if (attempt < effectiveMaxAttempts && retryDelayMs > 0L) {
-                val sleepMs = if (isTransientSocks01) {
+                val sleepMs = if (isTransientSsl) {
+                    val baseDelay = if (retryDelayMs == DEFAULT_RETRY_BACKOFF_MS) {
+                        TRANSIENT_SSL_BASE_BACKOFF_MS
+                    } else {
+                        retryDelayMs
+                    }
+                    baseDelay shl (attempt - 1)
+                } else if (isTransientSocks01) {
                     val baseDelay = if (retryDelayMs == DEFAULT_RETRY_BACKOFF_MS) {
                         TRANSIENT_SOCKS_BASE_BACKOFF_MS
                     } else {
