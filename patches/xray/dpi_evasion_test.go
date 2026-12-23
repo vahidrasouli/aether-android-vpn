@@ -969,7 +969,7 @@ func TestDpiEvasionWatchDecoyAfterFunc(t *testing.T) {
 	}
 
 	// Case 2: Read() stops pending verdictTimer immediately and resolves verdictDone.
-	c2 := &decoySniConn{Conn: &fakeFastPathConn{}}
+	c2 := &decoySniConn{Conn: &fakeFastPathConn{readBuf: []byte("ok")}}
 	att2 := &decoyAttempt{
 		host:        "203.0.113.11:443",
 		sni:         "example.com",
