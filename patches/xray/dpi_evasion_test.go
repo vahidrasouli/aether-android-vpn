@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -656,5 +657,250 @@ func TestDpiEvasionCustomDNSResolverFallback(t *testing.T) {
 	r := newDpiEvasionResolver("1.1.1.1:53")
 	if !r.PreferGo || r.Dial == nil {
 		t.Fatalf("expected PreferGo=true and non-nil Dial on custom resolver")
+	}
+}
+
+type fakeFastPathConn struct {
+	net.Conn
+	readCount  atomic.Int32
+	writeCount atomic.Int32
+	readBuf    []byte
+}
+
+func (f *fakeFastPathConn) Read(p []byte) (int, error) {
+	f.readCount.Add(1)
+	n := copy(p, f.readBuf)
+	return n, nil
+}
+
+func (f *fakeFastPathConn) Write(p []byte) (int, error) {
+	f.writeCount.Add(1)
+	return len(p), nil
+}
+
+func (f *fakeFastPathConn) Close() error { return nil }
+
+func (f *fakeFastPathConn) RemoteAddr() net.Addr {
+	return &net.TCPAddr{IP: net.ParseIP("172.64.155.209"), Port: 443}
+}
+
+func TestDpiEvasionPostHandshakeFastPath(t *testing.T) {
+	// Case 1: phase == 2 with active attempt flips fastPath once Read completes ServerHello/data check.
+	base := &fakeFastPathConn{readBuf: []byte{0x17, 0x03, 0x03, 0x00, 0x01}} // non-handshake record
+	c := &decoySniConn{
+		Conn: base,
+		done: make(chan struct{}),
+	}
+	c.phase.Store(1)
+	c.attempt.Store(&decoyAttempt{
+		host:     "172.64.155.209:443",
+		drop:     "ttl",
+		ttl:      10,
+		decoySid: []byte{1, 2, 3, 4},
+	})
+
+	if c.fastPath.Load() {
+		t.Fatalf("expected fastPath false before phase==2")
+	}
+	// First Read sets answered/verdictDone/respChecked, still phase==1 so fastPath remains false.
+	buf := make([]byte, 32)
+	if _, err := c.Read(buf); err != nil {
+		t.Fatalf("unexpected read error: %v", err)
+	}
+	if !c.respChecked.Load() || !c.verdictDone.Load() {
+		t.Fatalf("expected respChecked and verdictDone after non-handshake Read")
+	}
+	if c.fastPath.Load() {
+		t.Fatalf("expected fastPath false while phase==1")
+	}
+
+	// Non-CCS Write advances phase 1 -> 2 and activates fastPath.
+	if n, err := c.Write([]byte("app-data")); err != nil || n != len("app-data") {
+		t.Fatalf("unexpected write result: n=%d err=%v", n, err)
+	}
+	if c.phase.Load() != 2 || !c.fastPath.Load() {
+		t.Fatalf("expected phase==2 and fastPath==true, got phase=%d fastPath=%t", c.phase.Load(), c.fastPath.Load())
+	}
+
+	// Subsequent Read/Write bypass inspection and forward directly to underlying conn.
+	beforeR, beforeW := base.readCount.Load(), base.writeCount.Load()
+	if _, err := c.Read(buf); err != nil {
+		t.Fatalf("unexpected fast-path read error: %v", err)
+	}
+	if _, err := c.Write([]byte("more-data")); err != nil {
+		t.Fatalf("unexpected fast-path write error: %v", err)
+	}
+	if base.readCount.Load() != beforeR+1 || base.writeCount.Load() != beforeW+1 {
+		t.Fatalf("expected direct forwarding on fast path")
+	}
+
+	// Case 2: phase == 2 with no attempt (e.g. fallback) enables fastPath on Write.
+	base2 := &fakeFastPathConn{}
+	c2 := &decoySniConn{Conn: base2, done: make(chan struct{})}
+	c2.phase.Store(1)
+	if _, err := c2.Write([]byte("plain")); err != nil {
+		t.Fatalf("unexpected write error: %v", err)
+	}
+	if !c2.fastPath.Load() {
+		t.Fatalf("expected fastPath true after phase==2 with nil attempt")
+	}
+
+	// Case 3: Close sets fastPath and closes done channel.
+	base3 := &fakeFastPathConn{}
+	c3 := &decoySniConn{Conn: base3, done: make(chan struct{})}
+	if err := c3.Close(); err != nil {
+		t.Fatalf("unexpected close error: %v", err)
+	}
+	if !c3.fastPath.Load() {
+		t.Fatalf("expected fastPath true after Close")
+	}
+	select {
+	case <-c3.done:
+	default:
+		t.Fatalf("expected done channel closed after Close")
+	}
+}
+
+func TestDpiEvasionRTTTimerClamping(t *testing.T) {
+	// Unavailable RTT keeps exact defaults.
+	if got, ok := rttFromTCPInfo(nil); ok || got != 0 {
+		t.Fatalf("expected (0, false) for nil TCPInfo, got (%v, %t)", got, ok)
+	}
+	if got, ok := rttFromTCPInfo(&unix.TCPInfo{Rtt: 0}); ok || got != 0 {
+		t.Fatalf("expected (0, false) for zero Rtt, got (%v, %t)", got, ok)
+	}
+	if got, ok := rttFromTCPInfo(&unix.TCPInfo{Rtt: 20000, Rttvar: 5000}); !ok || got != 25*time.Millisecond {
+		t.Fatalf("expected (25ms, true), got (%v, %t)", got, ok)
+	}
+	if got := rttPollInterval(0, 5*time.Millisecond); got != 5*time.Millisecond {
+		t.Fatalf("expected fallback 5ms for unavailable RTT, got %v", got)
+	}
+	if got := rttHopWait(0); got != hopWait {
+		t.Fatalf("expected default hopWait %v for unavailable RTT, got %v", hopWait, got)
+	}
+	if got := rttSettleDuration(0); got != dpiEvasionSettleMin {
+		t.Fatalf("expected default settle %v for unavailable RTT, got %v", dpiEvasionSettleMin, got)
+	}
+
+	// Low RTT clamps to minimums.
+	if got := rttPollInterval(4*time.Millisecond, time.Millisecond); got != 20*time.Millisecond {
+		t.Fatalf("expected low-RTT poll clamped to 20ms, got %v", got)
+	}
+	if got := rttHopWait(4 * time.Millisecond); got != 400*time.Millisecond {
+		t.Fatalf("expected low-RTT hopWait clamped to 400ms, got %v", got)
+	}
+	if got := rttSettleDuration(2 * time.Millisecond); got != dpiEvasionSettleMin {
+		t.Fatalf("expected low-RTT settle clamped to %v, got %v", dpiEvasionSettleMin, got)
+	}
+
+	// Mid RTT scales linearly inside bounds.
+	if got := rttPollInterval(160*time.Millisecond, time.Millisecond); got != 40*time.Millisecond {
+		t.Fatalf("expected 160ms RTT poll 40ms, got %v", got)
+	}
+	if got := rttHopWait(160 * time.Millisecond); got != 580*time.Millisecond {
+		t.Fatalf("expected 160ms RTT hopWait 580ms, got %v", got)
+	}
+	if got := rttSettleDuration(160 * time.Millisecond); got != 160*time.Millisecond {
+		t.Fatalf("expected 160ms RTT settle 160ms, got %v", got)
+	}
+
+	// High RTT clamps to maximums.
+	if got := rttPollInterval(1200*time.Millisecond, time.Millisecond); got != 100*time.Millisecond {
+		t.Fatalf("expected high-RTT poll clamped to 100ms, got %v", got)
+	}
+	if got := rttHopWait(1200 * time.Millisecond); got != 2500*time.Millisecond {
+		t.Fatalf("expected high-RTT hopWait clamped to 2500ms, got %v", got)
+	}
+	if got := rttSettleDuration(1200 * time.Millisecond); got != dpiEvasionSettleMax {
+		t.Fatalf("expected high-RTT settle clamped to %v, got %v", dpiEvasionSettleMax, got)
+	}
+}
+
+func TestDpiEvasionDNSLookupSingleflight(t *testing.T) {
+	origLookup := dpiEvasionLookupIP
+	defer func() {
+		dpiEvasionLookupIP = origLookup
+		dpiEvasionDnsCacheMu.Lock()
+		dpiEvasionDnsCache = make(map[string]dpiEvasionDnsCacheEntry)
+		dpiEvasionDnsCacheMu.Unlock()
+		dpiEvasionDnsFlightMu.Lock()
+		dpiEvasionDnsFlights = make(map[string]*dpiEvasionDnsFlight)
+		dpiEvasionDnsFlightMu.Unlock()
+	}()
+
+	dpiEvasionDnsCacheMu.Lock()
+	dpiEvasionDnsCache = make(map[string]dpiEvasionDnsCacheEntry)
+	dpiEvasionDnsCacheMu.Unlock()
+	dpiEvasionDnsFlightMu.Lock()
+	dpiEvasionDnsFlights = make(map[string]*dpiEvasionDnsFlight)
+	dpiEvasionDnsFlightMu.Unlock()
+
+	var calls atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	dpiEvasionLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		return []netip.Addr{netip.MustParseAddr("172.64.155.209")}, nil
+	}
+
+	const workers = 10
+	var wg sync.WaitGroup
+	errs := make([]error, workers)
+	results := make([]string, workers)
+
+	// Start leader first so it definitely enters the stub.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		addrs, err := lookupDpiEvasionIPsCached(context.Background(), "singleflight.example")
+		errs[0] = err
+		if len(addrs) > 0 {
+			results[0] = addrs[0].String()
+		}
+	}()
+	<-started
+
+	// Launch waiting callers that must coalesce onto the single in-flight lookup.
+	for i := 1; i < workers; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			addrs, err := lookupDpiEvasionIPsCached(context.Background(), "singleflight.example")
+			errs[i] = err
+			if len(addrs) > 0 {
+				results[i] = addrs[0].String()
+			}
+		}()
+	}
+
+	// Verify a cancelled waiter returns context.Canceled cleanly without failing the leader.
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := lookupDpiEvasionIPsCached(cancelCtx, "singleflight.example"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled for cancelled waiter, got %v", err)
+	}
+
+	close(release)
+	wg.Wait()
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 upstream DNS lookup, got %d", got)
+	}
+	for i := 0; i < workers; i++ {
+		if errs[i] != nil || results[i] != "172.64.155.209" {
+			t.Fatalf("worker %d unexpected result=%q err=%v", i, results[i], errs[i])
+		}
+	}
+
+	// Subsequent call hits the 30s cache without another lookup.
+	if addrs, err := lookupDpiEvasionIPsCached(context.Background(), "singleflight.example"); err != nil || len(addrs) != 1 || addrs[0].String() != "172.64.155.209" {
+		t.Fatalf("unexpected cached lookup addrs=%v err=%v", addrs, err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected cache hit to keep call count at 1, got %d", got)
 	}
 }

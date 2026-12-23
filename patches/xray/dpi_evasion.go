@@ -36,6 +36,8 @@ const (
 	dpiEvasionPassthrough    = "_"
 	dpiEvasionQueueWait      = time.Second
 	dpiEvasionPollInterval   = time.Millisecond
+	dpiEvasionPollMin        = 20 * time.Millisecond
+	dpiEvasionPollMax        = 100 * time.Millisecond
 	dpiEvasionAckInterval    = 30 * time.Millisecond
 	dpiEvasionAckLimit       = 5 * time.Second
 	dpiEvasionSettleMin      = 5 * time.Millisecond
@@ -51,6 +53,8 @@ const (
 	hopLast         = 30
 	hopFineTries    = 2
 	hopWait         = 2500 * time.Millisecond
+	hopWaitMin      = 400 * time.Millisecond
+	hopWaitMax      = 2500 * time.Millisecond
 	hopGrace        = 20 * time.Millisecond
 	ttlLifetime     = 6 * time.Hour
 	ttlRetry        = 30 * time.Second
@@ -387,6 +391,8 @@ var (
 	}
 	dpiEvasionDnsCacheMu  sync.Mutex
 	dpiEvasionDnsCache    = make(map[string]dpiEvasionDnsCacheEntry)
+	dpiEvasionDnsFlightMu sync.Mutex
+	dpiEvasionDnsFlights  = make(map[string]*dpiEvasionDnsFlight)
 	dpiEvasionLogMu       sync.Mutex
 	dpiEvasionLogState    = make(map[string]*dpiEvasionLogBucket)
 	dpiEvasionHelloCache   sync.Map // map[string]*helloTemplate
@@ -401,6 +407,57 @@ var (
 type dpiEvasionDnsCacheEntry struct {
 	addrs     []netip.Addr
 	expiresAt time.Time
+}
+
+type dpiEvasionDnsFlight struct {
+	done  chan struct{}
+	addrs []netip.Addr
+	err   error
+}
+
+func clampDuration(d, minD, maxD time.Duration) time.Duration {
+	if d < minD {
+		return minD
+	}
+	if d > maxD {
+		return maxD
+	}
+	return d
+}
+
+// rttFromTCPInfo extracts RTT (+ variance) from TCP_INFO when a positive sample exists.
+func rttFromTCPInfo(info *unix.TCPInfo) (time.Duration, bool) {
+	if info == nil || info.Rtt == 0 {
+		return 0, false
+	}
+	return time.Duration(info.Rtt+info.Rttvar) * time.Microsecond, true
+}
+
+// rttPollInterval scales poll sleep from RTT, clamped to [20ms, 100ms].
+// Returns fallback when RTT is unavailable (<= 0).
+func rttPollInterval(rtt, fallback time.Duration) time.Duration {
+	if rtt <= 0 {
+		return fallback
+	}
+	return clampDuration(rtt/4, dpiEvasionPollMin, dpiEvasionPollMax)
+}
+
+// rttHopWait computes clamp(3*RTT + 100ms, 400ms, 2500ms).
+// Returns hopWait when RTT is unavailable (<= 0).
+func rttHopWait(rtt time.Duration) time.Duration {
+	if rtt <= 0 {
+		return hopWait
+	}
+	return clampDuration(3*rtt+100*time.Millisecond, hopWaitMin, hopWaitMax)
+}
+
+// rttSettleDuration clamps decoy settle time to [dpiEvasionSettleMin, dpiEvasionSettleMax].
+// Returns dpiEvasionSettleMin when RTT is unavailable (<= 0).
+func rttSettleDuration(rtt time.Duration) time.Duration {
+	if rtt <= 0 {
+		return dpiEvasionSettleMin
+	}
+	return clampDuration(rtt, dpiEvasionSettleMin, dpiEvasionSettleMax)
 }
 
 type dpiEvasionLogBucket struct {
@@ -830,11 +887,38 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 	if ctx == nil {
 		ctx = context.Background()
 	}
+
+	// Singleflight deduplication: concurrent callers for the same domain share one UDP :53 lookup.
+	dpiEvasionDnsFlightMu.Lock()
+	if flight, ok := dpiEvasionDnsFlights[domain]; ok {
+		dpiEvasionDnsFlightMu.Unlock()
+		select {
+		case <-flight.done:
+			if flight.err != nil || len(flight.addrs) == 0 {
+				return nil, flight.err
+			}
+			return flight.addrs, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	flight := &dpiEvasionDnsFlight{done: make(chan struct{})}
+	dpiEvasionDnsFlights[domain] = flight
+	dpiEvasionDnsFlightMu.Unlock()
+
+	defer func() {
+		dpiEvasionDnsFlightMu.Lock()
+		delete(dpiEvasionDnsFlights, domain)
+		dpiEvasionDnsFlightMu.Unlock()
+		close(flight.done)
+	}()
+
 	lookupCtx, cancel := context.WithTimeout(ctx, dpiEvasionDnsTimeout)
 	defer cancel()
 
 	addrs, err := dpiEvasionLookupIP(lookupCtx, domain)
 	if err != nil || len(addrs) == 0 {
+		flight.err = err
 		return nil, err
 	}
 	normalized := make([]netip.Addr, 0, len(addrs))
@@ -844,7 +928,8 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 		}
 	}
 	if len(normalized) == 0 {
-		return nil, errors.New("no valid IP addresses returned")
+		flight.err = errors.New("no valid IP addresses returned")
+		return nil, flight.err
 	}
 
 	dpiEvasionDnsCacheMu.Lock()
@@ -853,6 +938,7 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 		expiresAt: time.Now().Add(dpiEvasionDnsCacheTTL),
 	}
 	dpiEvasionDnsCacheMu.Unlock()
+	flight.addrs = normalized
 	return normalized, nil
 }
 
@@ -1016,12 +1102,14 @@ func subnetPrefix(ip netip.Addr) netip.Prefix {
 // appears to have reached the destination (or ICMP TTL-exceeded did not arrive).
 type hopProbeFunc func(ttl int) (reached bool, ok bool)
 
-// pollHop waits up to hopWait (+ hopGrace) checking TCP_INFO on probeFD for completion.
+// pollHop waits up to hopWait (+ hopGrace), tightening wait and poll interval from TCP_INFO RTT when available.
 func pollHop(fd int, wait time.Duration) (reached bool, ok bool) {
 	if wait <= 0 {
 		wait = hopWait
 	}
-	deadline := time.Now().Add(wait + hopGrace)
+	start := time.Now()
+	deadline := start.Add(wait + hopGrace)
+	deadlineTightened := false
 	for {
 		info, err := unix.GetsockoptTCPInfo(fd, unix.IPPROTO_TCP, unix.TCP_INFO)
 		if err != nil {
@@ -1033,10 +1121,18 @@ func pollHop(fd int, wait time.Duration) (reached bool, ok bool) {
 		if info.State == bpfTcpClose || info.State == bpfTcpCloseWait {
 			return false, true
 		}
+		rtt, hasRtt := rttFromTCPInfo(info)
+		if hasRtt && !deadlineTightened {
+			adjusted := start.Add(rttHopWait(rtt) + hopGrace)
+			if adjusted.Before(deadline) {
+				deadline = adjusted
+			}
+			deadlineTightened = true
+		}
 		if !time.Now().Before(deadline) {
 			return false, true
 		}
-		time.Sleep(dpiEvasionPollInterval * 5)
+		time.Sleep(rttPollInterval(rtt, dpiEvasionPollInterval*5))
 	}
 }
 
@@ -1781,7 +1877,8 @@ func (c *stepDesyncConn) waitAcked(raw syscall.RawConn) error {
 			return nil
 		}
 		now := time.Now()
-		sleep := min(dpiEvasionAckInterval, deadline.Sub(now))
+		rtt, _ := rttFromTCPInfo(info)
+		sleep := min(rttPollInterval(rtt, dpiEvasionAckInterval), deadline.Sub(now))
 		if d := c.writeDeadline.Load(); d != 0 {
 			if now.UnixNano() >= d {
 				return os.ErrDeadlineExceeded
@@ -1829,6 +1926,7 @@ type decoySniConn struct {
 	fresh         [][2]int
 	strict        bool
 	phase         atomic.Int32
+	fastPath      atomic.Bool
 	attempt       atomic.Pointer[decoyAttempt]
 	closing       atomic.Pointer[unix.TCPInfo]
 	presetHello   atomic.Pointer[[]byte]
@@ -1864,17 +1962,30 @@ func (c *decoySniConn) closeDone() {
 	})
 }
 
+func (c *decoySniConn) maybeEnableFastPath() {
+	if c.phase.Load() != 2 {
+		return
+	}
+	if c.attempt.Load() == nil || c.respChecked.Load() || c.verdictDone.Load() {
+		c.fastPath.Store(true)
+	}
+}
+
 func (c *decoySniConn) Close() error {
 	if c.raw != nil && c.closing.Load() == nil {
 		if info := readTcpInfo(c.raw); info != nil {
 			c.closing.Store(info)
 		}
 	}
+	c.fastPath.Store(true)
 	c.closeDone()
 	return c.Conn.Close()
 }
 
 func (c *decoySniConn) Read(p []byte) (int, error) {
+	if c.fastPath.Load() {
+		return c.Conn.Read(p)
+	}
 	n, err := c.Conn.Read(p)
 	if n > 0 {
 		if att := c.attempt.Load(); att != nil {
@@ -1882,9 +1993,14 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 			if c.verdictDone.CompareAndSwap(false, true) {
 				dpiEvasionDropCache.worked(att.host, att.drop, att.ttl)
 			}
-			if !c.respChecked.Load() && len(att.decoySid) > 0 {
-				c.inspectServerHello(p[:n], att)
+			if !c.respChecked.Load() {
+				if len(att.decoySid) > 0 {
+					c.inspectServerHello(p[:n], att)
+				} else {
+					c.respChecked.Store(true)
+				}
 			}
+			c.maybeEnableFastPath()
 		}
 	}
 	return n, err
@@ -1996,6 +2112,7 @@ func decoyVerdict(info *unix.TCPInfo, att *decoyAttempt, alreadyAnswered bool, c
 }
 
 func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, reason string) {
+	defer c.maybeEnableFastPath()
 	if reached {
 		c.onDecoyReached(att, reason)
 	}
@@ -2020,10 +2137,16 @@ func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, 
 }
 
 func (c *decoySniConn) watchDecoy(raw syscall.RawConn, att *decoyAttempt) {
-	if raw == nil || att == nil || !att.hasBaseline {
+	if raw == nil || att == nil || !att.hasBaseline || c.verdictDone.Load() {
 		return
 	}
-	ticker := time.NewTicker(dpiEvasionWatchInterval)
+	watchInterval := dpiEvasionWatchInterval
+	if info := readTcpInfo(raw); info != nil {
+		if rtt, ok := rttFromTCPInfo(info); ok {
+			watchInterval = rttPollInterval(rtt, dpiEvasionWatchInterval)
+		}
+	}
+	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
 	timer := time.NewTimer(dpiEvasionVerdictWindow)
 	defer timer.Stop()
@@ -2031,6 +2154,10 @@ func (c *decoySniConn) watchDecoy(raw syscall.RawConn, att *decoyAttempt) {
 	for {
 		select {
 		case <-c.done:
+			if c.verdictDone.Load() {
+				c.maybeEnableFastPath()
+				return
+			}
 			info := c.closing.Load()
 			if info == nil {
 				info = readTcpInfo(raw)
@@ -2039,11 +2166,19 @@ func (c *decoySniConn) watchDecoy(raw syscall.RawConn, att *decoyAttempt) {
 			c.finishVerdict(att, reached, answered, "tcp_info_close_fin")
 			return
 		case <-timer.C:
+			if c.verdictDone.Load() {
+				c.maybeEnableFastPath()
+				return
+			}
 			info := readTcpInfo(raw)
 			reached, answered, _ := decoyVerdict(info, att, c.answered.Load(), false)
 			c.finishVerdict(att, reached, answered, "tcp_info_ack")
 			return
 		case <-ticker.C:
+			if c.verdictDone.Load() {
+				c.maybeEnableFastPath()
+				return
+			}
 			info := readTcpInfo(raw)
 			if info == nil {
 				return
@@ -2058,6 +2193,7 @@ func (c *decoySniConn) watchDecoy(raw syscall.RawConn, att *decoyAttempt) {
 					statAnswered.Add(1)
 					dpiEvasionDropCache.worked(att.host, att.drop, att.ttl)
 				}
+				c.maybeEnableFastPath()
 				return
 			}
 			if terminal {
@@ -2082,6 +2218,9 @@ func (c *decoySniConn) SyscallConn() (syscall.RawConn, error) {
 }
 
 func (c *decoySniConn) Write(p []byte) (int, error) {
+	if c.fastPath.Load() {
+		return c.Conn.Write(p)
+	}
 	if c.phase.CompareAndSwap(0, 1) {
 		return c.spoof(p, 0)
 	}
@@ -2091,6 +2230,9 @@ func (c *decoySniConn) Write(p []byte) (int, error) {
 		if at := secondHelloAt(p); at >= 0 {
 			return c.spoof(p, at)
 		}
+		c.maybeEnableFastPath()
+	} else {
+		c.maybeEnableFastPath()
 	}
 	return c.Conn.Write(p)
 }
@@ -2260,15 +2402,16 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 		}()
 	}
 
-	settle := dpiEvasionSettleMin
+	var rtt time.Duration
 	if info := readTcpInfo(raw); info != nil {
-		rtt := time.Duration(info.Rtt+info.Rttvar) * time.Microsecond
-		if rtt > settle {
-			settle = min(rtt, dpiEvasionSettleMax)
+		if sample, ok := rttFromTCPInfo(info); ok {
+			rtt = sample
 		}
 	}
+	settle := rttSettleDuration(rtt)
+	pollInterval := rttPollInterval(rtt, dpiEvasionPollInterval)
 
-	_ = waitNotSentEmpty(raw, dpiEvasionQueueWait)
+	_ = waitNotSentEmptyWithPoll(raw, dpiEvasionQueueWait, pollInterval)
 	if info := readTcpInfo(raw); info != nil {
 		base = tcpBaseline{
 			bytesAcked:    info.Bytes_acked,
@@ -2330,7 +2473,7 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 	}
 
 	err = buf.send(raw)
-	if err == nil && !waitDecoyFlushed(raw, settle) {
+	if err == nil && !waitDecoyFlushedWithPoll(raw, settle, pollInterval) {
 		err = fmt.Errorf("decoy buffer did not drain within %v", dpiEvasionQueueWait)
 	}
 	if err == nil {
@@ -2488,6 +2631,13 @@ func readTcpInfo(raw syscall.RawConn) *unix.TCPInfo {
 }
 
 func waitNotSentEmpty(raw syscall.RawConn, maxWait time.Duration) bool {
+	return waitNotSentEmptyWithPoll(raw, maxWait, dpiEvasionPollInterval)
+}
+
+func waitNotSentEmptyWithPoll(raw syscall.RawConn, maxWait, pollInterval time.Duration) bool {
+	if pollInterval <= 0 {
+		pollInterval = dpiEvasionPollInterval
+	}
 	deadline := time.Now().Add(maxWait)
 	for {
 		if !dpiEvasionNoOutqnsd.Load() {
@@ -2502,7 +2652,7 @@ func waitNotSentEmpty(raw syscall.RawConn, maxWait time.Duration) bool {
 				if !time.Now().Before(deadline) {
 					return false
 				}
-				time.Sleep(dpiEvasionPollInterval)
+				time.Sleep(pollInterval)
 				continue
 			} else if ierr != nil {
 				// Android SELinux often blocks SIOCOUTQNSD; fall back cleanly to TCP_INFO.
@@ -2516,12 +2666,19 @@ func waitNotSentEmpty(raw syscall.RawConn, maxWait time.Duration) bool {
 		if !time.Now().Before(deadline) {
 			return false
 		}
-		time.Sleep(dpiEvasionPollInterval)
+		time.Sleep(pollInterval)
 	}
 }
 
 func waitDecoyFlushed(raw syscall.RawConn, settle time.Duration) bool {
-	sent := waitNotSentEmpty(raw, dpiEvasionQueueWait)
+	return waitDecoyFlushedWithPoll(raw, settle, dpiEvasionPollInterval)
+}
+
+func waitDecoyFlushedWithPoll(raw syscall.RawConn, settle, pollInterval time.Duration) bool {
+	if pollInterval <= 0 {
+		pollInterval = dpiEvasionPollInterval
+	}
+	sent := waitNotSentEmptyWithPoll(raw, dpiEvasionQueueWait, pollInterval)
 	deadline := time.Now().Add(dpiEvasionQueueWait)
 	for {
 		mem := readWmemAlloc(raw)
@@ -2531,7 +2688,7 @@ func waitDecoyFlushed(raw syscall.RawConn, settle time.Duration) bool {
 		if !time.Now().Before(deadline) {
 			return false
 		}
-		time.Sleep(dpiEvasionPollInterval)
+		time.Sleep(pollInterval)
 	}
 	time.Sleep(settle)
 	return sent
