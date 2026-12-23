@@ -48,7 +48,8 @@ const (
 	dpiEvasionSettleMax      = 500 * time.Millisecond
 	dpiEvasionRequestBytes   = 1200
 	dpiEvasionDnsTimeout     = 2 * time.Second
-	dpiEvasionDnsCacheTTL    = 30 * time.Second
+	dpiEvasionDnsCacheTTL    = 90 * time.Second
+	dpiEvasionDnsNegCacheTTL = 15 * time.Second
 	dpiEvasionWatchInterval  = 50 * time.Millisecond
 	dpiEvasionVerdictWindow  = 3 * time.Second
 	dpiEvasionDropCacheMax   = 128
@@ -406,10 +407,15 @@ var (
 	// Upstream own.go foreignSeen cache (cap 1024).
 	foreignSeenMu sync.Mutex
 	foreignSeen   = make(map[string]time.Time)
+	// Network-change tracking for automatic cache invalidation.
+	dpiEvasionNetMu       sync.Mutex
+	dpiEvasionLastLocalIP netip.Addr
+	dpiEvasionLastIface   string
 )
 
 type dpiEvasionDnsCacheEntry struct {
 	addrs     []netip.Addr
+	err       error
 	expiresAt time.Time
 }
 
@@ -887,7 +893,9 @@ func lookupDpiEvasionIPs(ctx context.Context, domain string) ([]netip.Addr, erro
 			}
 			return nil, err
 		}
-		addrs, err := dpiEvasionResolveWithServer(ctx, server, domain)
+		serverCtx, cancel := context.WithTimeout(ctx, dpiEvasionDnsTimeout)
+		addrs, err := dpiEvasionResolveWithServer(serverCtx, server, domain)
+		cancel()
 		if err == nil && len(addrs) > 0 {
 			return addrs, nil
 		}
@@ -908,8 +916,9 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 	dpiEvasionDnsCacheMu.Lock()
 	if entry, ok := dpiEvasionDnsCache[domain]; ok && now.Before(entry.expiresAt) {
 		cached := entry.addrs
+		cachedErr := entry.err
 		dpiEvasionDnsCacheMu.Unlock()
-		return cached, nil
+		return cached, cachedErr
 	}
 	dpiEvasionDnsCacheMu.Unlock()
 
@@ -948,6 +957,14 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 	addrs, err := dpiEvasionLookupIP(lookupCtx, domain)
 	if err != nil || len(addrs) == 0 {
 		flight.err = err
+		if ctx.Err() == nil && err != nil {
+			dpiEvasionDnsCacheMu.Lock()
+			dpiEvasionDnsCache[domain] = dpiEvasionDnsCacheEntry{
+				err:       err,
+				expiresAt: time.Now().Add(dpiEvasionDnsNegCacheTTL),
+			}
+			dpiEvasionDnsCacheMu.Unlock()
+		}
 		return nil, err
 	}
 	normalized := make([]netip.Addr, 0, len(addrs))
@@ -1474,6 +1491,8 @@ func (dc *ttlCache) acquireBusy(host string) (leader bool, done func()) {
 }
 
 // recordMeasured stores measured hop distance and computes TTL with ttlMargin.
+// When initial hops arrive or eff_ttl changes from the previous value, any active
+// fallback strike on "ttl" is cleared so drop=ttl is re-tested once with the new TTL.
 func (dc *ttlCache) recordMeasured(host string, hops int) int {
 	if host == "" || hops < 1 || hops > hopLast {
 		return 0
@@ -1481,6 +1500,8 @@ func (dc *ttlCache) recordMeasured(host string, hops int) int {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	e := dc.getOrCreateLocked(host)
+	prevTtl := e.ttl
+	hadMeasured := !e.guessed && e.hops > 0
 	e.hops = hops
 	e.guessed = false
 	e.gone = 0
@@ -1492,6 +1513,14 @@ func (dc *ttlCache) recordMeasured(host string, hops int) int {
 		eff = 1
 	}
 	e.ttl = eff
+	if !hadMeasured || eff != prevTtl {
+		delete(e.struck, "ttl")
+		e.ttlFails = 0
+		e.bad = 0
+		if e.drop == "" || e.drop == "ipopt" || e.drop == "md5" {
+			e.drop = "ttl"
+		}
+	}
 	e.expiresAt = time.Now().Add(ttlLifetime)
 	dc.recordNeighborLocked(host, e)
 	return eff
@@ -1643,6 +1672,10 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 	case "ttl":
 		e.ttlFails++
 		if allowFallback && e.ttlFails >= ttlStrikeLimit {
+			// Avoid locking into ipopt/md5 fallback while initial hop discovery is still in flight.
+			if e.busy != nil && e.hops == 0 {
+				return drop, false, false
+			}
 			e.struck["ttl"] = true
 			if !ipv6 && !dc.isStruckLocked(e, "ipopt") {
 				e.drop = "ipopt"
@@ -1706,6 +1739,83 @@ func (dc *ttlCache) forgive(host string) {
 	dc.mu.Unlock()
 }
 
+// reset clears all cached hop distances, neighbor hints, and fallback strikes.
+func (dc *ttlCache) reset() {
+	dc.mu.Lock()
+	clear(dc.entries)
+	clear(dc.neighbors)
+	dc.mu.Unlock()
+}
+
+// resetDpiEvasionCaches clears ttl, DNS-redirect, and foreign-address caches.
+func resetDpiEvasionCaches() {
+	dpiEvasionDropCache.reset()
+	dpiEvasionDnsCacheMu.Lock()
+	clear(dpiEvasionDnsCache)
+	dpiEvasionDnsCacheMu.Unlock()
+	foreignSeenMu.Lock()
+	clear(foreignSeen)
+	foreignSeenMu.Unlock()
+}
+
+// observeDpiEvasionLocalEndpoint detects Wi-Fi <-> Mobile / interface changes by comparing
+// the bound non-loopback local IP (and optional interface name) against the last seen values.
+// When a change is detected, stale hop/fallback and DNS-redirect caches are reset.
+func observeDpiEvasionLocalEndpoint(localAddr net.Addr, iface string) bool {
+	if localAddr == nil && iface == "" {
+		return false
+	}
+	var ip netip.Addr
+	if localAddr != nil {
+		if _, parsed := remoteHostIP(localAddr); parsed.IsValid() {
+			parsed = parsed.Unmap()
+			if !parsed.IsLoopback() && !parsed.IsUnspecified() {
+				ip = parsed
+			}
+		}
+	}
+	if !ip.IsValid() && iface == "" {
+		return false
+	}
+	dpiEvasionNetMu.Lock()
+	changed := false
+	prevIP := dpiEvasionLastLocalIP
+	prevIface := dpiEvasionLastIface
+	if ip.IsValid() {
+		if prevIP.IsValid() && prevIP != ip {
+			changed = true
+		}
+		dpiEvasionLastLocalIP = ip
+	}
+	if iface != "" {
+		if prevIface != "" && prevIface != iface {
+			changed = true
+		}
+		dpiEvasionLastIface = iface
+	}
+	dpiEvasionNetMu.Unlock()
+	if changed {
+		resetDpiEvasionCaches()
+		logDpiEvasionThrottled("net-reset", "network-change local=%v->%v iface=%q->%q; reset ttl/dns caches",
+			prevIP, ip, prevIface, iface)
+	}
+	return changed
+}
+
+func isBenignRestoreErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, unix.ECONNRESET) || errors.Is(err, syscall.EBADF) ||
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ENOTCONN) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "use of closed network connection") ||
+		strings.Contains(msg, "connection reset by peer")
+}
+
 // wrapDpiEvasion wraps newly dialed TCP connections when DISCOVERED_DPI_EVASION is active.
 // Called from transport/internet/system_dialer.go#DefaultSystemDialer.Dial after VpnService.protect(fd) and before
 // the first TLS ClientHello write.
@@ -1733,6 +1843,7 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 	}
 	switch cfg.mode {
 	case dpiEvasionDecoySni:
+		observeDpiEvasionLocalEndpoint(conn.LocalAddr(), "")
 		host, targetIP := remoteHostIP(conn.RemoteAddr())
 		if !cfg.dnsRedirect {
 			warnIfUnrelatedDecoyTarget(cfg.sni, targetIP)
@@ -2525,7 +2636,11 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 		rerr = cerr
 	}
 	if err == nil && rerr != nil {
-		err = fmt.Errorf("restore socket option after %s: %w", drop, rerr)
+		if isBenignRestoreErr(rerr) {
+			logDpiEvasionThrottled("restore-closed", "restore ignored after %s: %v", drop, rerr)
+		} else {
+			err = fmt.Errorf("restore socket option after %s: %w", drop, rerr)
+		}
 	}
 	return path, base, hasBase, true, err
 }

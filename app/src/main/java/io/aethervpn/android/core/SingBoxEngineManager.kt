@@ -412,7 +412,11 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         }
 
         internal fun cleanXrayLogLine(rawLine: String): String {
-            return stripAnsiCodes(rawLine).trim()
+            val cleaned = stripAnsiCodes(rawLine).trim()
+            if (cleaned.contains("protocol error: received DATA after END_STREAM", ignoreCase = true)) {
+                return ""
+            }
+            return cleaned
         }
 
         internal fun shouldUseXray(rawUriOrJson: String, hasXrayBinary: Boolean): Boolean {

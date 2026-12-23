@@ -1121,3 +1121,164 @@ func TestDpiEvasionBackoffAndOutqnsdHelpers(t *testing.T) {
 		}
 	}
 }
+
+func TestDpiEvasionResetFallbackOnNewEffTTL(t *testing.T) {
+	dc := newTTLCache(16)
+	host := "198.51.100.10"
+
+	// While initial hop discovery is in flight (hops==0, busy!=nil), repeated ttl failures
+	// must NOT lock into ipopt fallback prematurely.
+	done, leader := dc.tryAcquireBusy(host)
+	if !leader {
+		t.Fatal("expected to acquire busy leadership")
+	}
+	for i := 0; i < ttlStrikeLimit+1; i++ {
+		next, fellBack, _ := dc.failedWithCaps(host, "ttl", true, false, false)
+		if fellBack || next != "ttl" {
+			t.Fatalf("iteration %d: expected no fallback while initial hops in flight, got next=%s fellBack=%v", i, next, fellBack)
+		}
+	}
+	done()
+
+	// Once busy is cleared (e.g. probe failed), ttl strikes fall back to ipopt.
+	next, fellBack, _ := dc.failedWithCaps(host, "ttl", true, false, false)
+	if !fellBack || next != "ipopt" {
+		t.Fatalf("expected fallback to ipopt after initial probe ended, got next=%s fellBack=%v", next, fellBack)
+	}
+	if drop, _ := dc.pickDrop(host, "auto", 10, false, false); drop != "ipopt" {
+		t.Fatalf("expected pickDrop=ipopt before new eff_ttl, got %s", drop)
+	}
+
+	// Discovering hops=13 -> eff_ttl=11 clears ipopt fallback so drop=ttl is re-tested.
+	eff := dc.recordMeasured(host, 13)
+	if eff != 11 {
+		t.Fatalf("expected eff_ttl=11, got %d", eff)
+	}
+	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 11 {
+		t.Fatalf("expected pickDrop=(ttl, 11) after new eff_ttl, got (%s, %d)", drop, ttl)
+	}
+
+	// Strike ttl again on the already-measured eff_ttl=11.
+	for i := 0; i < ttlStrikeLimit; i++ {
+		dc.failedWithCaps(host, "ttl", true, false, false)
+	}
+	if drop, _ := dc.pickDrop(host, "auto", 10, false, false); drop != "ipopt" {
+		t.Fatalf("expected pickDrop=ipopt after ttl failed on eff_ttl=11, got %s", drop)
+	}
+
+	// Re-recording the exact same eff_ttl=11 must NOT re-arm ttl infinitely.
+	dc.recordMeasured(host, 13)
+	if drop, _ := dc.pickDrop(host, "auto", 10, false, false); drop != "ipopt" {
+		t.Fatalf("expected pickDrop to stay ipopt when eff_ttl unchanged, got %s", drop)
+	}
+
+	// Discovering a different eff_ttl (hops=15 -> eff_ttl=13) re-arms ttl once again.
+	eff = dc.recordMeasured(host, 15)
+	if eff != 13 {
+		t.Fatalf("expected eff_ttl=13, got %d", eff)
+	}
+	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 13 {
+		t.Fatalf("expected pickDrop=(ttl, 13) after eff_ttl changed to 13, got (%s, %d)", drop, ttl)
+	}
+}
+
+func TestDpiEvasionIsBenignRestoreErr(t *testing.T) {
+	benign := []error{
+		net.ErrClosed,
+		errors.New("raw-control tcp 198.51.100.1:443: use of closed network connection"),
+		errors.New("read: connection reset by peer"),
+		syscall.ECONNRESET,
+		unix.ECONNRESET,
+		syscall.EBADF,
+		syscall.EPIPE,
+		syscall.ENOTCONN,
+	}
+	for _, err := range benign {
+		if !isBenignRestoreErr(err) {
+			t.Fatalf("expected %v to be treated as benign restore error", err)
+		}
+	}
+	if isBenignRestoreErr(nil) {
+		t.Fatal("expected nil NOT to be treated as benign restore error")
+	}
+	if isBenignRestoreErr(syscall.EINVAL) {
+		t.Fatal("expected EINVAL NOT to be treated as benign restore error")
+	}
+}
+
+func TestDpiEvasionDnsRedirectCacheTimeoutAndNetReset(t *testing.T) {
+	origLookup := dpiEvasionLookupIP
+	defer func() {
+		dpiEvasionLookupIP = origLookup
+		resetDpiEvasionCaches()
+		dpiEvasionNetMu.Lock()
+		dpiEvasionLastLocalIP = netip.Addr{}
+		dpiEvasionLastIface = ""
+		dpiEvasionNetMu.Unlock()
+	}()
+	resetDpiEvasionCaches()
+	dpiEvasionNetMu.Lock()
+	dpiEvasionLastLocalIP = netip.Addr{}
+	dpiEvasionLastIface = ""
+	dpiEvasionNetMu.Unlock()
+
+	if dpiEvasionDnsCacheTTL < 60*time.Second || dpiEvasionDnsCacheTTL > 120*time.Second {
+		t.Fatalf("expected DNS cache TTL in [60s, 120s], got %v", dpiEvasionDnsCacheTTL)
+	}
+
+	// 1. Positive cache hit avoids repeat lookups.
+	var calls atomic.Int32
+	dpiEvasionLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
+		calls.Add(1)
+		return []netip.Addr{netip.MustParseAddr("104.18.32.47")}, nil
+	}
+	addrs1, err := lookupDpiEvasionIPsCached(context.Background(), "cache-hit.example")
+	if err != nil || len(addrs1) != 1 || addrs1[0].String() != "104.18.32.47" {
+		t.Fatalf("first lookup failed: addrs=%v err=%v", addrs1, err)
+	}
+	addrs2, err := lookupDpiEvasionIPsCached(context.Background(), "cache-hit.example")
+	if err != nil || len(addrs2) != 1 || addrs2[0].String() != "104.18.32.47" {
+		t.Fatalf("second lookup failed: addrs=%v err=%v", addrs2, err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected 1 lookup call due to cache hit, got %d", got)
+	}
+
+	// 2. Negative cache prevents repeated stalls on failing DNS lookups.
+	var failCalls atomic.Int32
+	timeoutErr := errors.New("i/o timeout")
+	dpiEvasionLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
+		failCalls.Add(1)
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			t.Error("expected lookup context to carry a short deadline")
+		}
+		return nil, timeoutErr
+	}
+	if _, err := lookupDpiEvasionIPsCached(context.Background(), "timeout.example"); err == nil {
+		t.Fatal("expected error on first failing lookup")
+	}
+	if _, err := lookupDpiEvasionIPsCached(context.Background(), "timeout.example"); err == nil {
+		t.Fatal("expected cached error on second failing lookup")
+	}
+	if got := failCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 failing lookup call due to negative cache, got %d", got)
+	}
+
+	// 3. Network change (local IP switch) resets both ttlCache and DNS cache.
+	dpiEvasionDropCache.recordMeasured("203.0.113.5", 12)
+	if observeDpiEvasionLocalEndpoint(&net.TCPAddr{IP: net.ParseIP("192.168.1.50"), Port: 40000}, "") {
+		t.Fatal("first observed local IP should not trigger reset")
+	}
+	if !observeDpiEvasionLocalEndpoint(&net.TCPAddr{IP: net.ParseIP("10.20.30.40"), Port: 40001}, "") {
+		t.Fatal("expected local IP change to trigger cache reset")
+	}
+	dpiEvasionDnsCacheMu.Lock()
+	dnsLen := len(dpiEvasionDnsCache)
+	dpiEvasionDnsCacheMu.Unlock()
+	if dnsLen != 0 {
+		t.Fatalf("expected DNS cache cleared after network change, got %d entries", dnsLen)
+	}
+	if !dpiEvasionDropCache.shouldMeasure("203.0.113.5") {
+		t.Fatal("expected ttlCache cleared after network change")
+	}
+}

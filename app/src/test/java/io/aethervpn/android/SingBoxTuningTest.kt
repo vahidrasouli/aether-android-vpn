@@ -1190,5 +1190,7 @@ class SingBoxTuningTest {
         // Log line cleanup strips ANSI codes while preserving [DpiEvasion] events
         val raw = "\u001B[32m[DpiEvasion] dns-redirect chatgpt.com -> 104.18.32.47\u001B[0m  "
         assertEquals("[DpiEvasion] dns-redirect chatgpt.com -> 104.18.32.47", SingBoxEngineManager.cleanXrayLogLine(raw))
+        val spam = "2026/12/23 19:55:10 [Warning] protocol error: received DATA after END_STREAM"
+        assertEquals("", SingBoxEngineManager.cleanXrayLogLine(spam))
     }
 }
