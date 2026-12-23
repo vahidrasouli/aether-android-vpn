@@ -393,45 +393,55 @@ class TunnelValidatorTest {
         )
     }
 
-    private fun startMockTraceSocksServer(traceBody: String): Pair<Int, Thread> {
+    private fun startMockTraceSocksServer(traceBody: String, acceptCount: Int = 1): Pair<Int, Thread> {
         val server = ServerSocket(0)
         val port = server.localPort
         val thread = Thread {
             try {
-                server.soTimeout = 3_000
-                val client = server.accept()
-                val inStream = client.getInputStream()
-                val outStream = client.getOutputStream()
+                server.soTimeout = 4_000
+                repeat(acceptCount) {
+                    val client = server.accept()
+                    try {
+                        val inStream = client.getInputStream()
+                        val outStream = client.getOutputStream()
 
-                // 1. Greeting
-                val greeting = ByteArray(3)
-                inStream.read(greeting)
-                outStream.write(byteArrayOf(0x05, 0x00))
-                outStream.flush()
+                        // 1. Greeting
+                        val greeting = ByteArray(3)
+                        inStream.read(greeting)
+                        outStream.write(byteArrayOf(0x05, 0x00))
+                        outStream.flush()
 
-                // 2. CONNECT request
-                val cmdHeader = ByteArray(4)
-                inStream.read(cmdHeader)
-                val domainLen = inStream.read()
-                val rest = ByteArray(domainLen + 2)
-                inStream.read(rest)
+                        // 2. CONNECT request (ATYP 0x01 IPv4 = 4+2 bytes)
+                        val cmdHeader = ByteArray(4)
+                        inStream.read(cmdHeader)
+                        val atyp = cmdHeader[3].toInt() and 0xFF
+                        if (atyp == 0x01) {
+                            inStream.read(ByteArray(6))
+                        } else {
+                            val domainLen = inStream.read()
+                            inStream.read(ByteArray(domainLen + 2))
+                        }
 
-                // 3. Reply success
-                outStream.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 0x7F, 0x00, 0x00, 0x01, 0x01, 0xBB.toByte()))
-                outStream.flush()
+                        // 3. Reply success
+                        outStream.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 0x7F, 0x00, 0x00, 0x01, 0x01, 0xBB.toByte()))
+                        outStream.flush()
 
-                // 4. Read HTTP request headers
-                val reader = BufferedReader(InputStreamReader(inStream, Charsets.US_ASCII))
-                var line = reader.readLine()
-                while (!line.isNullOrEmpty()) {
-                    line = reader.readLine()
+                        // 4. Read HTTP request headers
+                        val reader = BufferedReader(InputStreamReader(inStream, Charsets.US_ASCII))
+                        var line = reader.readLine()
+                        while (!line.isNullOrEmpty()) {
+                            line = reader.readLine()
+                        }
+
+                        // 5. Write HTTP trace response
+                        val httpResp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n$traceBody"
+                        outStream.write(httpResp.toByteArray(Charsets.UTF_8))
+                        outStream.flush()
+                    } catch (_: Exception) {
+                    } finally {
+                        runCatching { client.close() }
+                    }
                 }
-
-                // 5. Write HTTP trace response
-                val httpResp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n$traceBody"
-                outStream.write(httpResp.toByteArray(Charsets.UTF_8))
-                outStream.flush()
-                client.close()
             } catch (_: Exception) {
             } finally {
                 runCatching { server.close() }
@@ -459,7 +469,7 @@ class TunnelValidatorTest {
     @Test
     fun retriesSslHandshakeExceptionDuringInitialConnectButNotSingleShotProbe() {
         val traceBody = "ip=104.28.1.9\ncolo=FRA\nloc=DE\nwarp=on\n"
-        val (port, thread) = startMockTraceSocksServer(traceBody)
+        val (port, thread) = startMockTraceSocksServer(traceBody, acceptCount = 4)
         var tlsAttempts = 0
         val result = TunnelValidator.verifyThroughSocksInternal(
             socksPort = port,
