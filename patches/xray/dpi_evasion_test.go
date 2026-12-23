@@ -424,11 +424,11 @@ func TestDpiEvasionDropCacheAdaptiveLoop(t *testing.T) {
 	}
 	done()
 
-	// Explicit forgive resets strikes/failures while preserving learned ttl.
+	// Explicit forgive resets strikes/failures and decrements learned ttl by 1.
 	dc.reached("2.2.2.2", "ttl", 8)
 	dc.forgive("2.2.2.2")
-	if drop, ttl := dc.pickDrop("2.2.2.2", "auto", 10, false, true); drop != "ttl" || ttl != 7 {
-		t.Fatalf("expected drop=ttl with preserved ttl=7 after explicit forgive, got drop=%s ttl=%d", drop, ttl)
+	if drop, ttl := dc.pickDrop("2.2.2.2", "auto", 10, false, true); drop != "ttl" || ttl != 6 {
+		t.Fatalf("expected drop=ttl with decremented ttl=6 after explicit forgive, got drop=%s ttl=%d", drop, ttl)
 	}
 
 	// Bounded cache eviction (max = 2).
