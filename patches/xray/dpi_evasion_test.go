@@ -1648,3 +1648,104 @@ func TestDpiEvasionClassifyNetType(t *testing.T) {
 		}
 	}
 }
+
+func TestDpiEvasionSkipPrivateAndPort80(t *testing.T) {
+	skipCases := []struct {
+		addr       string
+		skipPort80 bool
+		want       bool
+	}{
+		{"10.0.0.1:80", true, true},
+		{"10.0.0.1:443", false, true},
+		{"192.168.1.1:80", true, true},
+		{"192.168.1.1:443", false, true},
+		{"172.16.0.5:443", false, true},
+		{"127.0.0.1:443", false, true},
+		{"169.254.1.1:443", false, true},
+		{"[::1]:443", false, true},
+		{"[fc00::1]:443", false, true},
+		{"[fe80::1]:443", false, true},
+		{"224.0.0.1:443", false, true},
+		{"104.18.32.47:80", true, true},
+		{"104.18.32.47:80", false, false},
+		{"104.18.32.47:443", true, false},
+		{"172.64.155.209:443", true, false},
+	}
+	for _, tc := range skipCases {
+		if got := shouldSkipDpiEvasionAddr(tc.addr, tc.skipPort80); got != tc.want {
+			t.Errorf("shouldSkipDpiEvasionAddr(%q, %t) = %t, want %t", tc.addr, tc.skipPort80, got, tc.want)
+		}
+	}
+
+	spec := "dns.auto.chatgpt.com"
+	for _, addr := range []string{"10.0.0.1:80", "192.168.1.1:80", "172.16.0.1:443", "127.0.0.1:443"} {
+		if _, ok := resolveDpiEvasionTarget(context.Background(), addr, false, spec); ok {
+			t.Errorf("expected resolveDpiEvasionTarget to skip %s", addr)
+		}
+	}
+}
+
+func TestDpiEvasionUseMeasuredEffTtlAfterHopsMeasured(t *testing.T) {
+	dc := newTtlCache()
+	host := "104.18.32.47"
+	sni := "chatgpt.com"
+
+	// Before hops-measured completes, pickForSNI falls back to default cfgTtl=10.
+	drop, ttl := dc.pickForSNI(host, sni, "auto", 10, false)
+	if drop != "ttl" || ttl != 10 {
+		t.Fatalf("expected initial (ttl, 10), got (%s, %d)", drop, ttl)
+	}
+
+	// Simulate hops-measured returning measured=14 -> eff_ttl=12.
+	eff := dc.recordMeasuredForSNI(host, sni, 14)
+	if eff != 12 {
+		t.Fatalf("expected measured eff_ttl=12, got %d", eff)
+	}
+
+	// Subsequent pickForSNI calls must immediately return eff_ttl=12.
+	drop, ttl = dc.pickForSNI(host, sni, "auto", 10, false)
+	if drop != "ttl" || ttl != 12 {
+		t.Fatalf("expected measured (ttl, 12), got (%s, %d)", drop, ttl)
+	}
+}
+
+func TestDpiEvasionRecordEOFStepsTTL(t *testing.T) {
+	dc := newTtlCache()
+	host := "172.64.155.209"
+	sni := "chatgpt.com"
+
+	// Seed measured hops=13 -> eff_ttl=11.
+	if eff := dc.recordMeasuredForSNI(host, sni, 13); eff != 11 {
+		t.Fatalf("expected eff_ttl=11, got %d", eff)
+	}
+
+	// First EOF with rx_bytes=0, rst=false steps 11 -> 12.
+	next, stepped, count := dc.recordEOF(host, 11)
+	if !stepped || next != 12 || count != 1 {
+		t.Fatalf("first EOF: expected (12, true, 1), got (%d, %t, %d)", next, stepped, count)
+	}
+	if _, ttl := dc.pickForSNI(host, sni, "auto", 10, false); ttl != 12 {
+		t.Fatalf("expected cache eff_ttl=12 after first EOF, got %d", ttl)
+	}
+
+	// Second EOF steps toward cap (measured hops=13) and triggers shouldMeasure().
+	next, stepped, count = dc.recordEOF(host, 12)
+	if !stepped || next != 13 || count != 2 {
+		t.Fatalf("second EOF: expected (13, true, 2), got (%d, %t, %d)", next, stepped, count)
+	}
+	if !dc.shouldMeasure(host) {
+		t.Fatalf("expected shouldMeasure=true after repeated EOFs")
+	}
+
+	// Third EOF at cap (13 == hops) does not overshoot hops.
+	next, stepped, count = dc.recordEOF(host, 13)
+	if stepped || next != 13 || count != 3 {
+		t.Fatalf("third EOF at cap: expected (13, false, 3), got (%d, %t, %d)", next, stepped, count)
+	}
+
+	// A working reply clears eofFails.
+	dc.worked(host, "ttl", 13)
+	if dc.shouldMeasure(host) {
+		t.Fatalf("expected shouldMeasure=false after worked() resets eofFails")
+	}
+}

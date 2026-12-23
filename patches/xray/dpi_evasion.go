@@ -609,7 +609,7 @@ func bucketDefaultLevel(bucket string) int32 {
 	switch bucket {
 	case "invalid-spec", "strict-close", "close-decoy":
 		return dpiLogError
-	case "fallback-drop", "no-answer", "net-reset", "ssl-fail", "churn", "dns-redirect-fail", "settle-cap", "fallback-decoy", "unrelated-target":
+	case "fallback-drop", "no-answer", "net-reset", "ssl-fail", "churn", "dns-redirect-fail", "settle-cap", "fallback-decoy", "unrelated-target", "eof-step":
 		return dpiLogWarn
 	case "wrap-decoy", "fire-decoy", "sh-classify", "swap-timing", "wrap-step":
 		return dpiLogDebug
@@ -735,15 +735,15 @@ func loadDpiEvasionConfig(spec string) *dpiEvasionConfig {
 			}
 			cfg, err := parseDpiEvasionSpec(envRaw)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "[DpiEvasion] invalid %s=%q: %v\n", dpiEvasionEnvVar, envRaw, err)
+				logDpiEvasionThrottled("invalid-spec", "invalid %s=%q: %v", dpiEvasionEnvVar, envRaw, err)
 				return
 			}
 			if cfg == nil {
-				fmt.Fprintf(os.Stderr, "[DpiEvasion] disabled (%s=%q)\n", dpiEvasionEnvVar, envRaw)
+				logDpiEvasionThrottled("loaded-env", "disabled (%s=%q)", dpiEvasionEnvVar, envRaw)
 				return
 			}
 			dpiEvasionGlobal = cfg
-			fmt.Fprintf(os.Stderr, "[DpiEvasion] loaded mode=%s method=%s sni=%s ttl=%d drop=%s strict=%t dns_redirect=%t\n",
+			logDpiEvasionThrottled("loaded-env", "loaded mode=%s method=%s sni=%s ttl=%d drop=%s strict=%t dns_redirect=%t",
 				cfg.mode, cfg.method, cfg.sni, cfg.ttl, cfg.drop, cfg.strict, cfg.dnsRedirect)
 		})
 		return dpiEvasionGlobal
@@ -991,11 +991,66 @@ func isTcpRemoteAddr(addr net.Addr) (isTCP bool, ipv6 bool) {
 	}
 }
 
+var dpiEvasionLocalPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+}
+
+// isLocalOrNonGlobalIP returns true for private, loopback, link-local, multicast, or unspecified IPs
+// that must never undergo dns-redirect or decoy_sni manipulation (e.g. local router admin panels).
+func isLocalOrNonGlobalIP(ip netip.Addr) bool {
+	if !ip.IsValid() {
+		return false
+	}
+	ip = ip.Unmap()
+	if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	for _, p := range dpiEvasionLocalPrefixes {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// shouldSkipDpiEvasionAddr returns true when addr targets a private/local/loopback/link-local/multicast IP,
+// or plaintext HTTP port 80 when skipPort80 is true.
+func shouldSkipDpiEvasionAddr(addr string, skipPort80 bool) bool {
+	if addr == "" {
+		return false
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = strings.Trim(addr, "[]")
+		port = ""
+	} else {
+		host = strings.Trim(host, "[]")
+	}
+	if skipPort80 && port == "80" {
+		return true
+	}
+	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+		return isLocalOrNonGlobalIP(ip)
+	}
+	return false
+}
+
 // resolveDpiEvasionTarget redirects the TCP dial destination IP to the resolved IP of the
 // decoy domain ONLY when the configured spec explicitly starts with "dns." (dnsRedirect=true).
 // Original port and TLS SNI/WS Host remain untouched. On DNS failure or timeout it falls back
 // cleanly to the original destination.
+// Private/local/loopback/link-local/multicast IPs and plaintext port 80 are always skipped.
 func resolveDpiEvasionTarget(ctx context.Context, origAddr string, preferIPv6 bool, spec string) (netip.Addr, bool) {
+	if shouldSkipDpiEvasionAddr(origAddr, true) {
+		return netip.Addr{}, false
+	}
 	cfg := loadDpiEvasionConfig(spec)
 	if cfg == nil || cfg.mode != dpiEvasionDecoySni || !cfg.dnsRedirect || cfg.sni == "" || cfg.sni == "hex" {
 		return netip.Addr{}, false
@@ -1716,6 +1771,7 @@ type dropCacheEntry struct {
 	ttlFails     int
 	ipoptFails   int
 	md5Fails     int
+	eofFails     int
 	reachedCount int
 	lastUsed     time.Time
 	srcPrefix    netip.Prefix
@@ -1895,6 +1951,7 @@ func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
 			e.drop = "ttl"
 		}
 	}
+	e.eofFails = 0
 	now := time.Now()
 	e.expiresAt = now.Add(ttlLifetime)
 	dc.recordNeighborLocked(host, e)
@@ -1938,6 +1995,12 @@ func (dc *ttlCache) shouldMeasure(host string) bool {
 	defer dc.mu.Unlock()
 	e, ok := dc.entries[host]
 	if !ok {
+		return true
+	}
+	if e.eofFails >= 2 {
+		if !e.retryAt.IsZero() && now.Before(e.retryAt) {
+			return false
+		}
 		return true
 	}
 	if !e.guessed && e.hops > 0 && now.Before(e.expiresAt) {
@@ -2056,6 +2119,7 @@ func (dc *ttlCache) worked(host, drop string, usedTtl int) {
 	switch drop {
 	case "ttl":
 		e.ttlFails = 0
+		e.eofFails = 0
 		if e.ttl == 0 && usedTtl >= 1 && usedTtl <= 255 {
 			e.ttl = usedTtl
 		}
@@ -2136,6 +2200,50 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 	return drop, false, false
 }
 
+// recordEOF handles err_class=eof with rx_bytes=0 and rst=false on a TTL-drop attempt.
+// Instead of repeating the same failing TTL, it steps eff_ttl upward (+1 on first EOF, +2 thereafter,
+// bounded by measured hops when known or 255) and clears retryAt so hops can be re-measured.
+func (dc *ttlCache) recordEOF(host string, usedTtl int) (nextTtl int, stepped bool, eofCount int) {
+	if host == "" {
+		return usedTtl, false, 0
+	}
+	dc.mu.Lock()
+	defer dc.mu.Unlock()
+	e := dc.getOrCreateLocked(host)
+	e.eofFails++
+	eofCount = e.eofFails
+	e.retryAt = time.Time{}
+	if usedTtl < 1 || usedTtl >= 255 {
+		return usedTtl, false, eofCount
+	}
+	base := usedTtl
+	if e.ttl > base && e.ttl <= 255 {
+		base = e.ttl
+	}
+	step := 1
+	if e.eofFails >= 2 {
+		step = 2
+	}
+	capTTL := 255
+	if e.hops > 0 && e.hops < capTTL {
+		capTTL = e.hops
+	}
+	next := base + step
+	if next > capTTL {
+		next = capTTL
+	}
+	if next > base {
+		e.ttl = next
+		e.margin = max(1, e.hops-next)
+		if e.hops <= 0 {
+			e.margin = ttlMargin
+		}
+		dc.recordNeighborLocked(host, e)
+		return next, true, eofCount
+	}
+	return base, false, eofCount
+}
+
 func (dc *ttlCache) forgiveLocked(host string) {
 	e, ok := dc.entries[host]
 	if !ok {
@@ -2147,6 +2255,7 @@ func (dc *ttlCache) forgiveLocked(host string) {
 	e.ttlFails = 0
 	e.ipoptFails = 0
 	e.md5Fails = 0
+	e.eofFails = 0
 	e.drop = "ttl"
 	if e.ttl > 1 {
 		e.ttl--
@@ -2417,12 +2526,18 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 	if conn == nil {
 		return nil
 	}
+	isTCP, ipv6 := isTcpRemoteAddr(conn.RemoteAddr())
+	if !isTCP {
+		return conn
+	}
+	if conn.RemoteAddr() != nil && shouldSkipDpiEvasionAddr(conn.RemoteAddr().String(), false) {
+		return conn
+	}
 	cfg := loadDpiEvasionConfig(spec)
 	if cfg == nil || cfg.mode == dpiEvasionOff {
 		return conn
 	}
-	isTCP, ipv6 := isTcpRemoteAddr(conn.RemoteAddr())
-	if !isTCP {
+	if cfg.mode == dpiEvasionDecoySni && conn.RemoteAddr() != nil && shouldSkipDpiEvasionAddr(conn.RemoteAddr().String(), true) {
 		return conn
 	}
 	sc := unwrapSyscallConn(conn)
@@ -2779,6 +2894,13 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 	logDpiEvasionThrottled("ssl-fail",
 		"ssl_fail conn_id=%d net_epoch=%d iface=%s net_type=%s dst_ip=%s real_sni=%s decoy_sni=%s path=%s eff_ttl=%d hops=%d swap_ms=%d settle_ms=%d rx_bytes=%d rst=%t match=%s err_class=%s",
 		c.connID, epoch, iface, netType, att.host, realSni, att.sni, path, att.ttl, att.hops, att.swapMs, att.settleMs, rx, rst, match, errClass)
+	if errClass == "eof" && rx == 0 && !rst && att.drop == "ttl" && c.allowFallback {
+		if nextTtl, stepped, eofCount := dpiEvasionDropCache.recordEOF(att.host, att.ttl); stepped {
+			logDpiEvasionThrottled("eof-step",
+				"eof-step host=%s old_ttl=%d new_ttl=%d eof_fails=%d",
+				att.host, att.ttl, nextTtl, eofCount)
+		}
+	}
 	recordDpiEvasionIPStats(att.host, 0, att.swapMs, 0, true)
 }
 
@@ -3153,6 +3275,18 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 		return c.fallback(p, "embed requires TLS-layer decoy insertion")
 	}
 
+	// Refresh effective drop/ttl right before spoofing so connections opened before hops-measured
+	// finished immediately pick up the newly measured eff_ttl.
+	if c.allowFallback {
+		effDrop, effTtl := dpiEvasionDropCache.pickForSNI(c.host, c.sni, "auto", c.ttl, c.ipv6)
+		if effDrop != "" {
+			c.drop = effDrop
+		}
+		if effTtl >= 1 && effTtl <= 255 {
+			c.ttl = effTtl
+		}
+	}
+
 	// Trigger async hop measurement in auto mode when cache needs a fresh sample.
 	if c.allowFallback && dpiEvasionDropCache.shouldMeasure(c.host) {
 		if peer, ok := sockPeerAddrPort(raw); ok {
@@ -3168,7 +3302,14 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 					if ok {
 						statHopsMeasured.Add(1)
 						eff := dpiEvasionDropCache.recordMeasuredForSNI(host, sni, hops)
-						logDpiEvasionThrottled("hops-measured", "hops host=%s measured=%d eff_ttl=%d mark=%d iface=%s", host, hops, eff, mark, iface)
+						logIface := iface
+						if logIface == "" {
+							_, logIface, _ = currentNetContext()
+						}
+						if logIface == "" {
+							logIface = "-"
+						}
+						logDpiEvasionThrottled("hops-measured", "hops host=%s measured=%d eff_ttl=%d mark=%d iface=%s", host, hops, eff, mark, logIface)
 					} else {
 						statHopsFailed.Add(1)
 						dpiEvasionDropCache.recordMeasureFailed(host)

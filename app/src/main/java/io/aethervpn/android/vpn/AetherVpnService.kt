@@ -1469,6 +1469,41 @@ class AetherVpnService : VpnService() {
         DiagnosticsLog.record("Tunnel", "Split tunnel: $summary")
     }
 
+    private fun findBestUnderlyingNetwork(cm: ConnectivityManager): Network? {
+        val active = runCatching { cm.activeNetwork }.getOrNull()
+        if (active != null) {
+            val caps = runCatching { cm.getNetworkCapabilities(active) }.getOrNull()
+            if (caps != null &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            ) {
+                return active
+            }
+        }
+        val candidates = runCatching { cm.allNetworks }.getOrNull().orEmpty()
+        var cellularFallback: Network? = null
+        var anyFallback: Network? = null
+        for (net in candidates) {
+            val caps = runCatching { cm.getNetworkCapabilities(net) }.getOrNull() ?: continue
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            ) {
+                continue
+            }
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            ) {
+                return net
+            }
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                cellularFallback = net
+            } else if (anyFallback == null) {
+                anyFallback = net
+            }
+        }
+        return cellularFallback ?: anyFallback
+    }
+
     private fun registerNetworkCallback(
         socksPort: Int,
         psiphonMode: PsiphonMode,
@@ -1478,6 +1513,19 @@ class AetherVpnService : VpnService() {
     ) {
         unregisterNetworkCallback()
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        // Seed initial active underlying network immediately so env vars are never stale (e.g. cellular start).
+        val initialNet = findBestUnderlyingNetwork(cm)
+        if (initialNet != null) {
+            val initIface = runCatching { cm.getLinkProperties(initialNet)?.interfaceName.orEmpty() }.getOrDefault("")
+            val initType = classifyNetworkType(cm.getNetworkCapabilities(initialNet), initIface)
+            activeNetworkId = initialNet.networkHandle
+            activeNetworkIface = initIface
+            activeNetworkType = initType
+            val epoch = netEpoch.incrementAndGet()
+            SingBoxEngineManager.updateNetworkContext(initIface, initType, epoch)
+        } else {
+            SingBoxEngineManager.updateNetworkContext("", "", netEpoch.get())
+        }
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
@@ -1563,13 +1611,42 @@ class AetherVpnService : VpnService() {
                 }
             }
 
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (network.networkHandle != activeNetworkId || userRequestedStop) return
+                val iface = runCatching { cm.getLinkProperties(network)?.interfaceName.orEmpty() }.getOrDefault("")
+                val netType = classifyNetworkType(caps, iface)
+                if ((iface.isNotEmpty() && iface != activeNetworkIface) ||
+                    (netType.isNotEmpty() && netType != activeNetworkType)
+                ) {
+                    activeNetworkIface = iface.ifEmpty { activeNetworkIface }
+                    activeNetworkType = netType.ifEmpty { activeNetworkType }
+                    SingBoxEngineManager.updateNetworkContext(activeNetworkIface, activeNetworkType, netEpoch.get())
+                }
+            }
+
             override fun onLost(network: Network) {
                 if (network.networkHandle == activeNetworkId && !userRequestedStop) {
+                    val fallbackNet = findBestUnderlyingNetwork(cm)?.takeIf { it.networkHandle != network.networkHandle }
+                    if (fallbackNet != null) {
+                        val fbIface = runCatching { cm.getLinkProperties(fallbackNet)?.interfaceName.orEmpty() }.getOrDefault("")
+                        val fbType = classifyNetworkType(cm.getNetworkCapabilities(fallbackNet), fbIface)
+                        activeNetworkId = fallbackNet.networkHandle
+                        activeNetworkIface = fbIface
+                        activeNetworkType = fbType
+                        runCatching { setUnderlyingNetworks(arrayOf(fallbackNet)) }
+                        val epoch = netEpoch.incrementAndGet()
+                        SingBoxEngineManager.updateNetworkContext(fbIface, fbType, epoch)
+                        return
+                    }
                     activeNetworkId = -1L
+                    activeNetworkIface = ""
+                    activeNetworkType = ""
                     networkLostDuringSession = true
                     reconnectDebounceJob?.cancel()
                     reconnectJob?.cancel()
                     reconnectGen.incrementAndGet()
+                    val epoch = netEpoch.incrementAndGet()
+                    SingBoxEngineManager.updateNetworkContext("", "", epoch)
                     runCatching { setUnderlyingNetworks(null) }
                     DiagnosticsLog.onNetworkLost()
                     VpnStateStore.update(
