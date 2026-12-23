@@ -689,7 +689,6 @@ func TestDpiEvasionPostHandshakeFastPath(t *testing.T) {
 	base := &fakeFastPathConn{readBuf: []byte{0x17, 0x03, 0x03, 0x00, 0x01}} // non-handshake record
 	c := &decoySniConn{
 		Conn: base,
-		done: make(chan struct{}),
 	}
 	c.phase.Store(1)
 	c.attempt.Store(&decoyAttempt{
@@ -736,7 +735,7 @@ func TestDpiEvasionPostHandshakeFastPath(t *testing.T) {
 
 	// Case 2: phase == 2 with no attempt (e.g. fallback) enables fastPath on Write.
 	base2 := &fakeFastPathConn{}
-	c2 := &decoySniConn{Conn: base2, done: make(chan struct{})}
+	c2 := &decoySniConn{Conn: base2}
 	c2.phase.Store(1)
 	if _, err := c2.Write([]byte("plain")); err != nil {
 		t.Fatalf("unexpected write error: %v", err)
@@ -745,19 +744,18 @@ func TestDpiEvasionPostHandshakeFastPath(t *testing.T) {
 		t.Fatalf("expected fastPath true after phase==2 with nil attempt")
 	}
 
-	// Case 3: Close sets fastPath and closes done channel.
+	// Case 3: Close sets fastPath and stops verdictTimer.
 	base3 := &fakeFastPathConn{}
-	c3 := &decoySniConn{Conn: base3, done: make(chan struct{})}
+	c3 := &decoySniConn{Conn: base3}
+	c3.verdictTimer.Store(time.AfterFunc(10*time.Second, func() {}))
 	if err := c3.Close(); err != nil {
 		t.Fatalf("unexpected close error: %v", err)
 	}
 	if !c3.fastPath.Load() {
 		t.Fatalf("expected fastPath true after Close")
 	}
-	select {
-	case <-c3.done:
-	default:
-		t.Fatalf("expected done channel closed after Close")
+	if c3.verdictTimer.Load() != nil {
+		t.Fatalf("expected verdictTimer cleared after Close")
 	}
 }
 
@@ -902,5 +900,224 @@ func TestDpiEvasionDNSLookupSingleflight(t *testing.T) {
 	}
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("expected cache hit to keep call count at 1, got %d", got)
+	}
+}
+
+func TestDpiEvasionTryAcquireBusy(t *testing.T) {
+	dc := newTTLCache(8)
+	done1, ok1 := dc.tryAcquireBusy("198.51.100.1:443")
+	if !ok1 || done1 == nil {
+		t.Fatalf("expected first caller to acquire leadership")
+	}
+
+	start := time.Now()
+	done2, ok2 := dc.tryAcquireBusy("198.51.100.1:443")
+	if ok2 || done2 != nil {
+		t.Fatalf("expected second caller to be rejected non-blockingly")
+	}
+	if elapsed := time.Since(start); elapsed > 50*time.Millisecond {
+		t.Fatalf("expected non-blocking tryAcquireBusy, took %v", elapsed)
+	}
+
+	// Independent host can still acquire concurrently.
+	doneOther, okOther := dc.tryAcquireBusy("198.51.100.2:443")
+	if !okOther || doneOther == nil {
+		t.Fatalf("expected independent host to acquire leadership")
+	}
+	doneOther()
+
+	// Releasing first host allows a new leader.
+	done1()
+	done3, ok3 := dc.tryAcquireBusy("198.51.100.1:443")
+	if !ok3 || done3 == nil {
+		t.Fatalf("expected caller to acquire leadership after release")
+	}
+	done3()
+}
+
+func TestDpiEvasionWatchDecoyAfterFunc(t *testing.T) {
+	// Case 1: Timeout fires verdictTimer and resolves verdictDone.
+	c1 := &decoySniConn{Conn: &fakeFastPathConn{}}
+	att1 := &decoyAttempt{
+		host:        "203.0.113.10:443",
+		sni:         "example.com",
+		drop:        "ttl",
+		ttl:         10,
+		decoyLen:    100,
+		hasBaseline: true,
+		base:        tcpBaseline{bytesAcked: 10},
+	}
+	c1.attempt.Store(att1)
+	c1.watchDecoyAfter(nil, att1, 15*time.Millisecond, func() *unix.TCPInfo {
+		return &unix.TCPInfo{State: bpfTcpEstablished, Bytes_acked: 110}
+	})
+	if c1.verdictTimer.Load() == nil {
+		t.Fatalf("expected verdictTimer to be scheduled")
+	}
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for !c1.verdictDone.Load() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !c1.verdictDone.Load() {
+		t.Fatalf("expected verdictDone true after AfterFunc timeout")
+	}
+	if !c1.reached.Load() {
+		t.Fatalf("expected reached true when Bytes_acked >= base+decoyLen")
+	}
+	if c1.verdictTimer.Load() != nil {
+		t.Fatalf("expected verdictTimer cleared after firing")
+	}
+
+	// Case 2: Read() stops pending verdictTimer immediately and resolves verdictDone.
+	c2 := &decoySniConn{Conn: &fakeFastPathConn{}}
+	att2 := &decoyAttempt{
+		host:        "203.0.113.11:443",
+		sni:         "example.com",
+		drop:        "ttl",
+		ttl:         10,
+		decoyLen:    100,
+		hasBaseline: true,
+	}
+	c2.attempt.Store(att2)
+	c2.watchDecoyAfter(nil, att2, 10*time.Second, func() *unix.TCPInfo {
+		t.Errorf("timer callback should not fire after Read resolves verdict")
+		return nil
+	})
+	if c2.verdictTimer.Load() == nil {
+		t.Fatalf("expected verdictTimer armed before Read")
+	}
+	buf := make([]byte, 32)
+	if _, err := c2.Read(buf); err != nil {
+		t.Fatalf("unexpected Read error: %v", err)
+	}
+	if !c2.verdictDone.Load() || c2.verdictTimer.Load() != nil {
+		t.Fatalf("expected Read to resolve verdictDone and stop verdictTimer")
+	}
+
+	// Case 3: Close() stops timer and evaluates FIN rule (Bytes_acked >= base+decoyLen+1).
+	c3 := &decoySniConn{Conn: &fakeFastPathConn{}}
+	att3 := &decoyAttempt{
+		host:        "203.0.113.12:443",
+		sni:         "example.com",
+		drop:        "ttl",
+		ttl:         10,
+		decoyLen:    50,
+		hasBaseline: true,
+		base:        tcpBaseline{bytesAcked: 20},
+	}
+	c3.attempt.Store(att3)
+	c3.closing.Store(&unix.TCPInfo{State: bpfTcpCloseWait, Bytes_acked: 71})
+	c3.watchDecoyAfter(nil, att3, 10*time.Second, nil)
+	if err := c3.Close(); err != nil {
+		t.Fatalf("unexpected Close error: %v", err)
+	}
+	if c3.verdictTimer.Load() != nil {
+		t.Fatalf("expected Close to stop verdictTimer")
+	}
+	if !c3.verdictDone.Load() || !c3.reached.Load() {
+		t.Fatalf("expected Close FIN rule to mark verdictDone and reached")
+	}
+}
+
+func TestDpiEvasionSharedDecoyBufferPool(t *testing.T) {
+	// Drain any leftover items first and on exit.
+	for sharedDecoyMemfdPool.Get() != nil {
+	}
+	defer func() {
+		for sharedDecoyMemfdPool.Get() != nil {
+		}
+	}()
+
+	// Reusable pooled slot must be returned to the pool on clean release.
+	reusable := &sharedDecoyBuffer{
+		mem:    make([]byte, dpiEvasionMemfdPoolSize),
+		size:   128,
+		memfd:  999, // sentinel fd; never closed when returned to pool
+		pipe:   [2]int{-1, -1},
+		pooled: true,
+	}
+	reusable.release()
+	if reusable.size != 0 {
+		t.Fatalf("expected released pooled buffer size reset to 0, got %d", reusable.size)
+	}
+	got := sharedDecoyMemfdPool.Get()
+	if got != reusable {
+		t.Fatalf("expected pooled buffer to be reused from sync.Pool")
+	}
+
+	// Discarded slot must NOT be returned to the pool and must reset state.
+	discarded := &sharedDecoyBuffer{
+		mem:     nil, // avoid munmap on synthetic slice
+		size:    64,
+		memfd:   -1,
+		pipe:    [2]int{-1, -1},
+		pooled:  true,
+		discard: true,
+	}
+	discarded.release()
+	if v := sharedDecoyMemfdPool.Get(); v != nil {
+		t.Fatalf("expected discarded buffer not to be returned to pool, got %v", v)
+	}
+	if discarded.size != 0 || discarded.memfd != -1 {
+		t.Fatalf("expected discarded buffer fields reset, got size=%d memfd=%d", discarded.size, discarded.memfd)
+	}
+}
+
+func TestDpiEvasionBackoffAndOutqnsdHelpers(t *testing.T) {
+	// Hop backoff sequence: 5 -> 10 -> 20 -> 40 -> 80 -> 80ms.
+	hopSeq := []time.Duration{
+		5 * time.Millisecond,
+		10 * time.Millisecond,
+		20 * time.Millisecond,
+		40 * time.Millisecond,
+		80 * time.Millisecond,
+		80 * time.Millisecond,
+	}
+	cur := dpiEvasionHopBackoffInit
+	for i, want := range hopSeq {
+		if cur != want {
+			t.Fatalf("hop backoff step %d: want %v, got %v", i, want, cur)
+		}
+		cur = expBackoffStep(cur, dpiEvasionHopBackoffMax)
+	}
+
+	// Wait-loop backoff sequence: 1 -> 2 -> 4 -> 8 -> 16 -> 16ms.
+	waitSeq := []time.Duration{
+		1 * time.Millisecond,
+		2 * time.Millisecond,
+		4 * time.Millisecond,
+		8 * time.Millisecond,
+		16 * time.Millisecond,
+		16 * time.Millisecond,
+	}
+	cur = dpiEvasionPollInterval
+	for i, want := range waitSeq {
+		if cur != want {
+			t.Fatalf("wait backoff step %d: want %v, got %v", i, want, cur)
+		}
+		cur = expBackoffStep(cur, dpiEvasionPollMaxBackoff)
+	}
+
+	// Deadline capping.
+	if got := cappedWait(40*time.Millisecond, 12*time.Millisecond); got != 12*time.Millisecond {
+		t.Fatalf("expected cappedWait 12ms, got %v", got)
+	}
+	if got := cappedWait(10*time.Millisecond, 25*time.Millisecond); got != 10*time.Millisecond {
+		t.Fatalf("expected cappedWait 10ms, got %v", got)
+	}
+	if got := cappedWait(10*time.Millisecond, 0); got != 0 {
+		t.Fatalf("expected cappedWait 0 for non-positive remaining, got %v", got)
+	}
+
+	// SIOCOUTQNSD error classification.
+	for _, err := range []error{unix.EACCES, unix.EPERM, unix.ENOTTY} {
+		if !isOutqnsdUnsupportedErr(err) {
+			t.Fatalf("expected %v to be classified as unsupported", err)
+		}
+	}
+	for _, err := range []error{unix.EAGAIN, unix.EINVAL, errors.New("other")} {
+		if isOutqnsdUnsupportedErr(err) {
+			t.Fatalf("expected %v NOT to be classified as unsupported", err)
+		}
 	}
 }

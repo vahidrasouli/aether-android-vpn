@@ -36,6 +36,10 @@ const (
 	dpiEvasionPassthrough    = "_"
 	dpiEvasionQueueWait      = time.Second
 	dpiEvasionPollInterval   = time.Millisecond
+	dpiEvasionPollMaxBackoff = 16 * time.Millisecond
+	dpiEvasionHopBackoffInit = 5 * time.Millisecond
+	dpiEvasionHopBackoffMax  = 80 * time.Millisecond
+	dpiEvasionMemfdPoolSize  = 4096
 	dpiEvasionPollMin        = 20 * time.Millisecond
 	dpiEvasionPollMax        = 100 * time.Millisecond
 	dpiEvasionAckInterval    = 30 * time.Millisecond
@@ -423,6 +427,31 @@ func clampDuration(d, minD, maxD time.Duration) time.Duration {
 		return maxD
 	}
 	return d
+}
+
+func expBackoffStep(cur, maxD time.Duration) time.Duration {
+	if cur <= 0 {
+		return maxD
+	}
+	next := cur * 2
+	if next > maxD {
+		return maxD
+	}
+	return next
+}
+
+func cappedWait(step, remaining time.Duration) time.Duration {
+	if remaining <= 0 {
+		return 0
+	}
+	if step > remaining {
+		return remaining
+	}
+	return step
+}
+
+func isOutqnsdUnsupportedErr(err error) bool {
+	return errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.ENOTTY)
 }
 
 // rttFromTCPInfo extracts RTT (+ variance) from TCP_INFO when a positive sample exists.
@@ -1102,7 +1131,8 @@ func subnetPrefix(ip netip.Addr) netip.Prefix {
 // appears to have reached the destination (or ICMP TTL-exceeded did not arrive).
 type hopProbeFunc func(ttl int) (reached bool, ok bool)
 
-// pollHop waits up to hopWait (+ hopGrace), tightening wait and poll interval from TCP_INFO RTT when available.
+// pollHop waits up to hopWait (+ hopGrace), using exponential backoff (5->10->20->40->80ms,
+// capped by remaining deadline) and tightening the deadline from TCP_INFO RTT when available.
 func pollHop(fd int, wait time.Duration) (reached bool, ok bool) {
 	if wait <= 0 {
 		wait = hopWait
@@ -1110,6 +1140,7 @@ func pollHop(fd int, wait time.Duration) (reached bool, ok bool) {
 	start := time.Now()
 	deadline := start.Add(wait + hopGrace)
 	deadlineTightened := false
+	backoff := dpiEvasionHopBackoffInit
 	for {
 		info, err := unix.GetsockoptTCPInfo(fd, unix.IPPROTO_TCP, unix.TCP_INFO)
 		if err != nil {
@@ -1121,18 +1152,19 @@ func pollHop(fd int, wait time.Duration) (reached bool, ok bool) {
 		if info.State == bpfTcpClose || info.State == bpfTcpCloseWait {
 			return false, true
 		}
-		rtt, hasRtt := rttFromTCPInfo(info)
-		if hasRtt && !deadlineTightened {
+		if rtt, hasRtt := rttFromTCPInfo(info); hasRtt && !deadlineTightened {
 			adjusted := start.Add(rttHopWait(rtt) + hopGrace)
 			if adjusted.Before(deadline) {
 				deadline = adjusted
 			}
 			deadlineTightened = true
 		}
-		if !time.Now().Before(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
 			return false, true
 		}
-		time.Sleep(rttPollInterval(rtt, dpiEvasionPollInterval*5))
+		time.Sleep(cappedWait(backoff, remaining))
+		backoff = expBackoffStep(backoff, dpiEvasionHopBackoffMax)
 	}
 }
 
@@ -1390,6 +1422,29 @@ func (dc *ttlCache) recordNeighborLocked(host string, e *dropCacheEntry) {
 		expiresAt: time.Now().Add(ttlLifetime),
 		lastUsed:  time.Now(),
 	}
+}
+
+// tryAcquireBusy non-blockingly claims hop measurement leadership for host.
+// Returns (done, true) if the caller is the single leader, or (nil, false) if
+// another goroutine is already measuring this host.
+func (dc *ttlCache) tryAcquireBusy(host string) (done func(), ok bool) {
+	dc.mu.Lock()
+	e := dc.getOrCreateLocked(host)
+	if e.busy != nil {
+		dc.mu.Unlock()
+		return nil, false
+	}
+	ch := make(chan struct{})
+	e.busy = ch
+	dc.mu.Unlock()
+	return func() {
+		dc.mu.Lock()
+		if e.busy == ch {
+			e.busy = nil
+		}
+		dc.mu.Unlock()
+		close(ch)
+	}, true
 }
 
 // acquireBusy implements singleflight hop measurement per destination with ttlWait timeout.
@@ -1699,7 +1754,6 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 			rawHex:        cfg.raw,
 			fresh:         cfg.fresh,
 			strict:        cfg.strict,
-			done:          make(chan struct{}),
 		}
 	case dpiEvasionTcpOob, dpiEvasionTtl:
 		logDpiEvasionThrottled("wrap-step", "wrapped tcp=%v mode=%s steps=%d",
@@ -1936,8 +1990,7 @@ type decoySniConn struct {
 	respChecked   atomic.Bool
 	respMu        sync.Mutex
 	respHead      []byte
-	done          chan struct{}
-	doneOnce      sync.Once
+	verdictTimer  atomic.Pointer[time.Timer]
 }
 
 // TcpMaskConn returns the underlying TCP connection (upstream decoy interface).
@@ -1953,13 +2006,10 @@ func (c *decoySniConn) SetDecoyHello(hello []byte) {
 	c.presetHello.Store(&cp)
 }
 
-func (c *decoySniConn) closeDone() {
-	if c.done == nil {
-		return
+func (c *decoySniConn) stopVerdictTimer() {
+	if t := c.verdictTimer.Swap(nil); t != nil {
+		t.Stop()
 	}
-	c.doneOnce.Do(func() {
-		close(c.done)
-	})
 }
 
 func (c *decoySniConn) maybeEnableFastPath() {
@@ -1972,13 +2022,21 @@ func (c *decoySniConn) maybeEnableFastPath() {
 }
 
 func (c *decoySniConn) Close() error {
+	var info *unix.TCPInfo
 	if c.raw != nil && c.closing.Load() == nil {
-		if info := readTcpInfo(c.raw); info != nil {
-			c.closing.Store(info)
+		if v := readTcpInfo(c.raw); v != nil {
+			c.closing.Store(v)
+			info = v
 		}
+	} else {
+		info = c.closing.Load()
 	}
 	c.fastPath.Store(true)
-	c.closeDone()
+	c.stopVerdictTimer()
+	if att := c.attempt.Load(); att != nil && att.hasBaseline && !c.verdictDone.Load() {
+		reached, answered, _ := decoyVerdict(info, att, c.answered.Load(), true)
+		c.finishVerdict(att, reached, answered, "tcp_info_close_fin")
+	}
 	return c.Conn.Close()
 }
 
@@ -1991,6 +2049,7 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 		if att := c.attempt.Load(); att != nil {
 			c.answered.Store(true)
 			if c.verdictDone.CompareAndSwap(false, true) {
+				c.stopVerdictTimer()
 				dpiEvasionDropCache.worked(att.host, att.drop, att.ttl)
 			}
 			if !c.respChecked.Load() {
@@ -2112,6 +2171,7 @@ func decoyVerdict(info *unix.TCPInfo, att *decoyAttempt, alreadyAnswered bool, c
 }
 
 func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, reason string) {
+	c.stopVerdictTimer()
 	defer c.maybeEnableFastPath()
 	if reached {
 		c.onDecoyReached(att, reason)
@@ -2137,70 +2197,45 @@ func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, 
 }
 
 func (c *decoySniConn) watchDecoy(raw syscall.RawConn, att *decoyAttempt) {
-	if raw == nil || att == nil || !att.hasBaseline || c.verdictDone.Load() {
+	c.watchDecoyAfter(raw, att, dpiEvasionVerdictWindow, func() *unix.TCPInfo {
+		if raw == nil {
+			return nil
+		}
+		return readTcpInfo(raw)
+	})
+}
+
+func (c *decoySniConn) watchDecoyAfter(raw syscall.RawConn, att *decoyAttempt, window time.Duration, getInfo func() *unix.TCPInfo) {
+	if att == nil || !att.hasBaseline || c.verdictDone.Load() {
 		return
 	}
-	watchInterval := dpiEvasionWatchInterval
-	if info := readTcpInfo(raw); info != nil {
-		if rtt, ok := rttFromTCPInfo(info); ok {
-			watchInterval = rttPollInterval(rtt, dpiEvasionWatchInterval)
-		}
+	if window <= 0 {
+		window = dpiEvasionVerdictWindow
 	}
-	ticker := time.NewTicker(watchInterval)
-	defer ticker.Stop()
-	timer := time.NewTimer(dpiEvasionVerdictWindow)
-	defer timer.Stop()
-
-	for {
-		select {
-		case <-c.done:
-			if c.verdictDone.Load() {
-				c.maybeEnableFastPath()
-				return
-			}
-			info := c.closing.Load()
-			if info == nil {
-				info = readTcpInfo(raw)
-			}
-			reached, answered, _ := decoyVerdict(info, att, c.answered.Load(), true)
-			c.finishVerdict(att, reached, answered, "tcp_info_close_fin")
+	c.stopVerdictTimer()
+	t := time.AfterFunc(window, func() {
+		c.verdictTimer.Store(nil)
+		if c.verdictDone.Load() {
+			c.maybeEnableFastPath()
 			return
-		case <-timer.C:
-			if c.verdictDone.Load() {
-				c.maybeEnableFastPath()
-				return
-			}
-			info := readTcpInfo(raw)
-			reached, answered, _ := decoyVerdict(info, att, c.answered.Load(), false)
-			c.finishVerdict(att, reached, answered, "tcp_info_ack")
-			return
-		case <-ticker.C:
-			if c.verdictDone.Load() {
-				c.maybeEnableFastPath()
-				return
-			}
-			info := readTcpInfo(raw)
-			if info == nil {
-				return
-			}
-			reached, answered, terminal := decoyVerdict(info, att, c.answered.Load(), info.State == bpfTcpClose || info.State == bpfTcpCloseWait)
-			if reached && !c.reached.Load() {
-				c.onDecoyReached(att, "tcp_info_ack")
-			}
-			if answered {
-				c.answered.Store(true)
-				if c.verdictDone.CompareAndSwap(false, true) {
-					statAnswered.Add(1)
-					dpiEvasionDropCache.worked(att.host, att.drop, att.ttl)
-				}
-				c.maybeEnableFastPath()
-				return
-			}
-			if terminal {
-				c.finishVerdict(att, reached, answered, "tcp_info_state")
-				return
-			}
 		}
+		var info *unix.TCPInfo
+		if getInfo != nil {
+			info = getInfo()
+		} else if raw != nil {
+			info = readTcpInfo(raw)
+		}
+		closing := info != nil && (info.State == bpfTcpClose || info.State == bpfTcpCloseWait)
+		reached, answered, _ := decoyVerdict(info, att, c.answered.Load(), closing)
+		reason := "tcp_info_ack"
+		if closing {
+			reason = "tcp_info_state"
+		}
+		c.finishVerdict(att, reached, answered, reason)
+	})
+	c.verdictTimer.Store(t)
+	if c.verdictDone.Load() {
+		c.stopVerdictTimer()
 	}
 }
 
@@ -2264,26 +2299,24 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 	// Trigger async hop measurement in auto mode when cache needs a fresh sample.
 	if c.allowFallback && dpiEvasionDropCache.shouldMeasure(c.host) {
 		if peer, ok := sockPeerAddrPort(raw); ok {
-			mark, iface := readConnMarkAndIface(raw)
-			host := c.host
-			go func() {
-				leader, done := dpiEvasionDropCache.acquireBusy(host)
-				if !leader {
-					return
-				}
-				defer done()
-				hops, ok := searchHop(func(ttl int) (bool, bool) {
-					return measureHop(peer, ttl, mark, iface, nil)
-				})
-				if ok {
-					statHopsMeasured.Add(1)
-					eff := dpiEvasionDropCache.recordMeasured(host, hops)
-					logDpiEvasionThrottled("hops-measured", "hops host=%s measured=%d eff_ttl=%d mark=%d iface=%s", host, hops, eff, mark, iface)
-				} else {
-					statHopsFailed.Add(1)
-					dpiEvasionDropCache.recordMeasureFailed(host)
-				}
-			}()
+			if done, leader := dpiEvasionDropCache.tryAcquireBusy(c.host); leader {
+				mark, iface := readConnMarkAndIface(raw)
+				host := c.host
+				go func() {
+					defer done()
+					hops, ok := searchHop(func(ttl int) (bool, bool) {
+						return measureHop(peer, ttl, mark, iface, nil)
+					})
+					if ok {
+						statHopsMeasured.Add(1)
+						eff := dpiEvasionDropCache.recordMeasured(host, hops)
+						logDpiEvasionThrottled("hops-measured", "hops host=%s measured=%d eff_ttl=%d mark=%d iface=%s", host, hops, eff, mark, iface)
+					} else {
+						statHopsFailed.Add(1)
+						dpiEvasionDropCache.recordMeasureFailed(host)
+					}
+				}()
+			}
 		}
 	}
 
@@ -2323,7 +2356,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 			return sent + n, ferr
 		}
 		logDpiEvasionThrottled("close-decoy", "closed tcp=%v method=%s drop=%s reason=%v", c.RemoteAddr(), plan.how, c.drop, err)
-		c.closeDone()
+		c.stopVerdictTimer()
 		_ = c.Conn.Close()
 		return sent, err
 	}
@@ -2346,8 +2379,8 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 		hasBaseline: hasBase,
 	}
 	c.attempt.Store(att)
-	if hasBase && c.done != nil {
-		go c.watchDecoy(raw, att)
+	if hasBase {
+		c.watchDecoy(raw, att)
 	}
 
 	if len(plan.tail) > 0 {
@@ -2380,7 +2413,7 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 	if err != nil {
 		return "", base, false, false, err
 	}
-	defer buf.close()
+	defer buf.release()
 	path = "splice"
 	if buf.memfd >= 0 {
 		path = "memfd"
@@ -2403,21 +2436,28 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 	}
 
 	var rtt time.Duration
-	if info := readTcpInfo(raw); info != nil {
-		if sample, ok := rttFromTCPInfo(info); ok {
+	firstInfo := readTcpInfo(raw)
+	if firstInfo != nil {
+		if sample, ok := rttFromTCPInfo(firstInfo); ok {
 			rtt = sample
 		}
 	}
 	settle := rttSettleDuration(rtt)
 	pollInterval := rttPollInterval(rtt, dpiEvasionPollInterval)
 
-	_ = waitNotSentEmptyWithPoll(raw, dpiEvasionQueueWait, pollInterval)
-	if info := readTcpInfo(raw); info != nil {
+	var baseInfo *unix.TCPInfo
+	if firstInfo != nil && firstInfo.Notsent_bytes == 0 {
+		baseInfo = firstInfo
+	} else {
+		_ = waitNotSentEmptyWithPoll(raw, dpiEvasionQueueWait, pollInterval)
+		baseInfo = readTcpInfo(raw)
+	}
+	if baseInfo != nil {
 		base = tcpBaseline{
-			bytesAcked:    info.Bytes_acked,
-			bytesRetrans:  info.Bytes_retrans,
-			totalRetrans:  info.Total_retrans,
-			bytesReceived: info.Bytes_received,
+			bytesAcked:    baseInfo.Bytes_acked,
+			bytesRetrans:  baseInfo.Bytes_retrans,
+			totalRetrans:  baseInfo.Total_retrans,
+			bytesReceived: baseInfo.Bytes_received,
 		}
 		hasBase = true
 	}
@@ -2474,10 +2514,11 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 
 	err = buf.send(raw)
 	if err == nil && !waitDecoyFlushedWithPoll(raw, settle, pollInterval) {
+		buf.discard = true
 		err = fmt.Errorf("decoy buffer did not drain within %v", dpiEvasionQueueWait)
 	}
 	if err == nil {
-		copy(buf.mem, realPart)
+		copy(buf.mem[:len(realPart)], realPart)
 	}
 	var rerr error
 	if cerr := raw.Control(func(fd uintptr) { rerr = undo(int(fd)) }); cerr != nil {
@@ -2489,17 +2530,37 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 	return path, base, hasBase, true, err
 }
 
+var sharedDecoyMemfdPool sync.Pool
+
 type sharedDecoyBuffer struct {
-	mem   []byte
-	memfd int
-	pipe  [2]int
+	mem     []byte
+	size    int
+	memfd   int
+	pipe    [2]int
+	pooled  bool
+	discard bool
 }
 
 func newSharedDecoyBuffer(decoy []byte) (*sharedDecoyBuffer, error) {
+	if !dpiEvasionNoMemfd.Load() && len(decoy) <= dpiEvasionMemfdPoolSize {
+		if v := sharedDecoyMemfdPool.Get(); v != nil {
+			if b, ok := v.(*sharedDecoyBuffer); ok && b.memfd >= 0 && len(b.mem) == dpiEvasionMemfdPoolSize {
+				b.size = len(decoy)
+				b.discard = false
+				copy(b.mem[:b.size], decoy)
+				return b, nil
+			}
+		}
+	}
 	b := &sharedDecoyBuffer{memfd: -1, pipe: [2]int{-1, -1}}
+	allocSize := len(decoy)
 	if !dpiEvasionNoMemfd.Load() {
 		if fd, err := dpiEvasionMemfdNew("sb-decoy", unix.MFD_CLOEXEC); err == nil {
 			b.memfd = fd
+			if len(decoy) <= dpiEvasionMemfdPoolSize {
+				allocSize = dpiEvasionMemfdPoolSize
+				b.pooled = true
+			}
 		} else {
 			dpiEvasionNoMemfd.Store(true)
 			logDpiEvasionThrottled("memfd-fallback", "memfd_create failed (%v), switching to vmsplice/splice", err)
@@ -2508,43 +2569,54 @@ func newSharedDecoyBuffer(decoy []byte) (*sharedDecoyBuffer, error) {
 	const rw = unix.PROT_READ | unix.PROT_WRITE
 	var err error
 	if b.memfd >= 0 {
-		if err = unix.Ftruncate(b.memfd, int64(len(decoy))); err == nil {
-			b.mem, err = unix.Mmap(b.memfd, 0, len(decoy), rw, unix.MAP_SHARED)
+		if err = unix.Ftruncate(b.memfd, int64(allocSize)); err == nil {
+			b.mem, err = unix.Mmap(b.memfd, 0, allocSize, rw, unix.MAP_SHARED)
 		}
-	} else if b.mem, err = unix.Mmap(-1, 0, len(decoy), rw, unix.MAP_SHARED|unix.MAP_ANONYMOUS); err == nil {
+	} else if b.mem, err = unix.Mmap(-1, 0, allocSize, rw, unix.MAP_SHARED|unix.MAP_ANONYMOUS); err == nil {
 		err = unix.Pipe2(b.pipe[:], unix.O_CLOEXEC)
 	}
 	if err != nil {
 		b.close()
 		return nil, fmt.Errorf("allocate decoy buffer: %w", err)
 	}
-	copy(b.mem, decoy)
+	b.size = len(decoy)
+	copy(b.mem[:b.size], decoy)
 	return b, nil
 }
 
 func (b *sharedDecoyBuffer) send(raw syscall.RawConn) error {
+	total := b.size
+	if total <= 0 {
+		total = len(b.mem)
+	}
 	if b.memfd >= 0 {
 		var off int64
-		total := len(b.mem)
-		return writeRawAll(raw, "sendfile", func(fd int) (bool, error) {
+		err := writeRawAll(raw, "sendfile", func(fd int) (bool, error) {
 			if off >= int64(total) {
 				return true, nil
 			}
 			_, err := unix.Sendfile(fd, b.memfd, &off, total-int(off))
 			return false, err
 		})
+		if err != nil {
+			b.discard = true
+		}
+		return err
 	}
-	iov := []unix.Iovec{{Base: unsafe.SliceData(b.mem)}}
-	iov[0].SetLen(len(b.mem))
+	payload := b.mem[:total]
+	iov := []unix.Iovec{{Base: unsafe.SliceData(payload)}}
+	iov[0].SetLen(total)
 	queued, err := unix.Vmsplice(b.pipe[1], iov, 0)
 	if err != nil {
+		b.discard = true
 		return fmt.Errorf("vmsplice: %w", err)
 	}
-	if queued != len(b.mem) {
-		return fmt.Errorf("vmsplice queued %d of %d bytes", queued, len(b.mem))
+	if queued != total {
+		b.discard = true
+		return fmt.Errorf("vmsplice queued %d of %d bytes", queued, total)
 	}
-	left := len(b.mem)
-	return writeRawAll(raw, "splice", func(fd int) (bool, error) {
+	left := total
+	err = writeRawAll(raw, "splice", func(fd int) (bool, error) {
 		if left <= 0 {
 			return true, nil
 		}
@@ -2554,17 +2626,37 @@ func (b *sharedDecoyBuffer) send(raw syscall.RawConn) error {
 		}
 		return false, err
 	})
+	if err != nil {
+		b.discard = true
+	}
+	return err
+}
+
+func (b *sharedDecoyBuffer) release() {
+	if b == nil {
+		return
+	}
+	if b.pooled && !b.discard && b.memfd >= 0 && len(b.mem) == dpiEvasionMemfdPoolSize {
+		b.size = 0
+		sharedDecoyMemfdPool.Put(b)
+		return
+	}
+	b.close()
 }
 
 func (b *sharedDecoyBuffer) close() {
 	if b.mem != nil {
 		_ = unix.Munmap(b.mem)
+		b.mem = nil
 	}
 	for _, fd := range []int{b.memfd, b.pipe[0], b.pipe[1]} {
 		if fd >= 0 {
 			_ = unix.Close(fd)
 		}
 	}
+	b.memfd = -1
+	b.pipe = [2]int{-1, -1}
+	b.size = 0
 }
 
 func writeRawAll(raw syscall.RawConn, op string, step func(fd int) (done bool, err error)) error {
@@ -2634,11 +2726,9 @@ func waitNotSentEmpty(raw syscall.RawConn, maxWait time.Duration) bool {
 	return waitNotSentEmptyWithPoll(raw, maxWait, dpiEvasionPollInterval)
 }
 
-func waitNotSentEmptyWithPoll(raw syscall.RawConn, maxWait, pollInterval time.Duration) bool {
-	if pollInterval <= 0 {
-		pollInterval = dpiEvasionPollInterval
-	}
+func waitNotSentEmptyWithPoll(raw syscall.RawConn, maxWait, _ time.Duration) bool {
 	deadline := time.Now().Add(maxWait)
+	backoff := dpiEvasionPollInterval
 	for {
 		if !dpiEvasionNoOutqnsd.Load() {
 			unsent := 0
@@ -2649,24 +2739,34 @@ func waitNotSentEmptyWithPoll(raw syscall.RawConn, maxWait, pollInterval time.Du
 				if unsent == 0 {
 					return true
 				}
-				if !time.Now().Before(deadline) {
+				remaining := time.Until(deadline)
+				if remaining <= 0 {
 					return false
 				}
-				time.Sleep(pollInterval)
+				time.Sleep(cappedWait(backoff, remaining))
+				backoff = expBackoffStep(backoff, dpiEvasionPollMaxBackoff)
 				continue
-			} else if ierr != nil {
-				// Android SELinux often blocks SIOCOUTQNSD; fall back cleanly to TCP_INFO.
+			} else if ierr != nil && isOutqnsdUnsupportedErr(ierr) {
+				// Only cache SIOCOUTQNSD fallback on permanent permission/ioctl errors.
 				dpiEvasionNoOutqnsd.Store(true)
 			}
 		}
 		info := readTcpInfo(raw)
-		if info == nil || info.Notsent_bytes == 0 {
+		if info == nil {
 			return true
 		}
-		if !time.Now().Before(deadline) {
+		if info.State == bpfTcpClose || info.State == bpfTcpCloseWait {
 			return false
 		}
-		time.Sleep(pollInterval)
+		if info.Notsent_bytes == 0 {
+			return true
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return false
+		}
+		time.Sleep(cappedWait(backoff, remaining))
+		backoff = expBackoffStep(backoff, dpiEvasionPollMaxBackoff)
 	}
 }
 
@@ -2675,20 +2775,28 @@ func waitDecoyFlushed(raw syscall.RawConn, settle time.Duration) bool {
 }
 
 func waitDecoyFlushedWithPoll(raw syscall.RawConn, settle, pollInterval time.Duration) bool {
-	if pollInterval <= 0 {
-		pollInterval = dpiEvasionPollInterval
-	}
 	sent := waitNotSentEmptyWithPoll(raw, dpiEvasionQueueWait, pollInterval)
+	if !sent {
+		if info := readTcpInfo(raw); info != nil && (info.State == bpfTcpClose || info.State == bpfTcpCloseWait) {
+			return false
+		}
+	}
 	deadline := time.Now().Add(dpiEvasionQueueWait)
+	backoff := dpiEvasionPollInterval
 	for {
 		mem := readWmemAlloc(raw)
 		if mem <= 0 {
 			break
 		}
-		if !time.Now().Before(deadline) {
+		if info := readTcpInfo(raw); info != nil && (info.State == bpfTcpClose || info.State == bpfTcpCloseWait) {
 			return false
 		}
-		time.Sleep(pollInterval)
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return false
+		}
+		time.Sleep(cappedWait(backoff, remaining))
+		backoff = expBackoffStep(backoff, dpiEvasionPollMaxBackoff)
 	}
 	time.Sleep(settle)
 	return sent
