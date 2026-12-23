@@ -1686,7 +1686,7 @@ func TestDpiEvasionSkipPrivateAndPort80(t *testing.T) {
 }
 
 func TestDpiEvasionUseMeasuredEffTtlAfterHopsMeasured(t *testing.T) {
-	dc := newTtlCache()
+	dc := newTTLCache(16)
 	host := "104.18.32.47"
 	sni := "chatgpt.com"
 
@@ -1710,7 +1710,7 @@ func TestDpiEvasionUseMeasuredEffTtlAfterHopsMeasured(t *testing.T) {
 }
 
 func TestDpiEvasionRecordEOFStepsTTL(t *testing.T) {
-	dc := newTtlCache()
+	dc := newTTLCache(16)
 	host := "172.64.155.209"
 	sni := "chatgpt.com"
 
