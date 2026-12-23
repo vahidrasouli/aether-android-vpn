@@ -1127,13 +1127,28 @@ class SingBoxTuningTest {
         assertEquals("aes-256-gcm", ssSettings.getString("method"))
         assertEquals("ss-pass", ssSettings.getString("password"))
 
-        // Deprecated blackhole outbound must be replaced with freedom + finalRules block action
+        // Deprecated finalRules must be replaced with firewall block action
         val blockOutbound = vlessOutbounds.getJSONObject(vlessOutbounds.length() - 1)
         assertEquals("block", blockOutbound.getString("tag"))
         assertEquals("freedom", blockOutbound.getString("protocol"))
-        val finalRules = blockOutbound.getJSONObject("settings").getJSONArray("finalRules")
-        assertEquals(1, finalRules.length())
-        assertEquals("block", finalRules.getJSONObject(0).getString("action"))
+        val blockSettings = blockOutbound.getJSONObject("settings")
+        assertFalse(blockSettings.has("finalRules"))
+        val firewall = blockSettings.getJSONArray("firewall")
+        assertEquals(1, firewall.length())
+        assertEquals("block", firewall.getJSONObject(0).getString("action"))
+
+        // Routing rules must block sinkhole IP, bypass private subnets, and block QUIC UDP 443
+        val rules = vlessRoot.getJSONObject("routing").getJSONArray("rules")
+        assertEquals(3, rules.length())
+        assertEquals("block", rules.getJSONObject(0).getString("outboundTag"))
+        assertEquals("10.10.34.36/32", rules.getJSONObject(0).getJSONArray("ip").getString(0))
+        assertEquals("direct", rules.getJSONObject(1).getString("outboundTag"))
+        val privateIps = rules.getJSONObject(1).getJSONArray("ip")
+        assertTrue((0 until privateIps.length()).any { privateIps.getString(it) == "192.168.0.0/16" })
+        assertTrue((0 until privateIps.length()).any { privateIps.getString(it) == "10.0.0.0/8" })
+        assertEquals("block", rules.getJSONObject(2).getString("outboundTag"))
+        assertEquals("udp", rules.getJSONObject(2).getString("network"))
+        assertEquals("443", rules.getJSONObject(2).getString("port"))
     }
 
     @Test

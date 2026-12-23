@@ -423,12 +423,39 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             return hasXrayBinary && XrayConfigBuilder.isXrayCompatible(rawUriOrJson)
         }
 
+        const val NET_IFACE_ENV_VAR = "DISCOVERED_NET_IFACE"
+        const val NET_TYPE_ENV_VAR = "DISCOVERED_NET_TYPE"
+        const val NET_EPOCH_ENV_VAR = "DISCOVERED_NET_EPOCH"
+        const val DPI_LOG_LEVEL_ENV_VAR = "DISCOVERED_DPI_LOG_LEVEL"
+
+        @Volatile
+        private var activeNetIface: String = ""
+
+        @Volatile
+        private var activeNetType: String = ""
+
+        @Volatile
+        private var activeNetEpoch: Long = 0L
+
+        @Volatile
+        var dpiLogLevel: String = "info"
+
+        fun updateNetworkContext(iface: String, netType: String, epoch: Long) {
+            activeNetIface = iface
+            activeNetType = netType
+            activeNetEpoch = epoch
+        }
+
         internal fun resolveXrayEnvironment(
             dpiEvasion: DialDesyncConfig? = null
         ): Map<String, String?> = linkedMapOf<String, String?>().apply {
             put("GOMEMLIMIT", null)
             put("GOGC", "100")
             put(XrayConfigBuilder.DPI_EVASION_ENV_VAR, dpiEvasion?.toDpiEvasionSpec())
+            put(NET_IFACE_ENV_VAR, activeNetIface.takeIf { it.isNotBlank() })
+            put(NET_TYPE_ENV_VAR, activeNetType.takeIf { it.isNotBlank() })
+            put(NET_EPOCH_ENV_VAR, activeNetEpoch.takeIf { it > 0L }?.toString())
+            put(DPI_LOG_LEVEL_ENV_VAR, dpiLogLevel.takeIf { it.isNotBlank() })
         }
 
         internal fun resolveEphemeralXrayEnvironment(

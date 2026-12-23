@@ -31,7 +31,11 @@ import (
 const (
 	dpiEvasionEnvVar           = "DISCOVERED_DPI_EVASION"
 	dpiEvasionDnsServersEnvVar = "DISCOVERED_DNS_SERVERS"
-	dpiEvasionDefaultSni     = "chatgpt.com"
+	dpiEvasionLogLevelEnvVar   = "DISCOVERED_DPI_LOG_LEVEL"
+	dpiEvasionNetIfaceEnvVar   = "DISCOVERED_NET_IFACE"
+	dpiEvasionNetTypeEnvVar    = "DISCOVERED_NET_TYPE"
+	dpiEvasionNetEpochEnvVar   = "DISCOVERED_NET_EPOCH"
+	dpiEvasionDefaultSni       = "chatgpt.com"
 	dpiEvasionDefaultTtl     = 10
 	dpiEvasionPassthrough    = "_"
 	dpiEvasionQueueWait      = time.Second
@@ -46,6 +50,11 @@ const (
 	dpiEvasionAckLimit       = 5 * time.Second
 	dpiEvasionSettleMin      = 5 * time.Millisecond
 	dpiEvasionSettleMax      = 500 * time.Millisecond
+	dpiEvasionNetGraceWindow = 8 * time.Second
+	dpiEvasionHighRTTThresh  = 300 * time.Millisecond
+	dpiEvasionSummaryWindow  = 10 * time.Second
+	dpiEvasionChurnWindow    = 10 * time.Second
+	dpiEvasionChurnThreshold = 15
 	dpiEvasionRequestBytes   = 1200
 	dpiEvasionDnsTimeout        = 2 * time.Second
 	dpiEvasionDnsTotalTimeoutMax = 5 * time.Second
@@ -55,6 +64,8 @@ const (
 	dpiEvasionVerdictWindow     = 3 * time.Second
 	dpiEvasionDropCacheMax      = 128
 	dpiEvasionNoAnswerLimit     = 2
+	// TLS alert content type
+	tlsRecordAlert = 0x15
 	// Upstream hops.go constants.
 	hopLast         = 30
 	hopFineTries    = 2
@@ -112,6 +123,10 @@ var (
 	statSentTTL             = expvarInt("sent_ttl")
 	statSentIPOpt           = expvarInt("sent_ipopt")
 	statSentMD5             = expvarInt("sent_md5")
+	statSslFail             = expvarInt("ssl_fail")
+	statRestoreSkipped      = expvarInt("restore_skipped")
+	statSettleCapped        = expvarInt("settle_capped")
+	statChurnWarn           = expvarInt("churn_warn")
 	dpiEvasionMD5Supported  = sync.OnceValue(probeMD5Support)
 )
 
@@ -409,10 +424,55 @@ var (
 	foreignSeenMu sync.Mutex
 	foreignSeen   = make(map[string]time.Time)
 	// Network-change tracking for automatic cache invalidation.
-	dpiEvasionNetMu       sync.Mutex
-	dpiEvasionLastLocalIP netip.Addr
-	dpiEvasionLastIface   string
+	dpiEvasionNetMu           sync.Mutex
+	dpiEvasionLastLocalIP     netip.Addr
+	dpiEvasionLastIface       string
+	dpiEvasionLastNetType     string
+	dpiEvasionNetEpoch        atomic.Uint64
+	dpiEvasionConnSeq         atomic.Uint64
+	dpiEvasionLastNetChangeMs atomic.Int64
+	dpiEvasionLastHighRTTMs   atomic.Int64
+	dpiEvasionIfaceCacheMu    sync.Mutex
+	dpiEvasionIfaceCache      = make(map[string]string)
+	dpiEvasionIfaceCacheAt    time.Time
+	// Sticky IP latency & health cache for dns-redirect.
+	dpiEvasionIPCacheMu sync.Mutex
+	dpiEvasionIPStats   = make(map[string]*ipLatencyEntry)
+	dpiEvasionPinnedIP  = make(map[string]netip.Addr)
+	// Per-destination connection churn tracker.
+	dpiEvasionChurnMu    sync.Mutex
+	dpiEvasionChurnTable = make(map[string]*churnEntry)
+	// Log level toggle (error/warn/info/debug).
+	dpiEvasionLogLevelVal atomic.Int32
+	dpiEvasionLogInitOnce sync.Once
 )
+
+const (
+	dpiLogError int32 = iota
+	dpiLogWarn
+	dpiLogInfo
+	dpiLogDebug
+)
+
+type ipLatencyEntry struct {
+	rttMs     int64
+	swapMs    int64
+	firstRxMs int64
+	fails     int
+	lastOk    time.Time
+	lastUsed  time.Time
+}
+
+type churnEntry struct {
+	windowStart time.Time
+	count       int
+	totalDurMs  int64
+	totalRx     int64
+	totalTx     int64
+	lastReason  string
+	lastWarnAt  time.Time
+	backoffMs   int64
+}
 
 type dpiEvasionDnsCacheEntry struct {
 	addrs     []netip.Addr
@@ -500,18 +560,147 @@ type dpiEvasionLogBucket struct {
 	count      int
 	suppressed int
 	last       time.Time
+	sumStart   time.Time
+	sumCount   int
+	sumMs      int64
+}
+
+func currentDpiLogLevel() int32 {
+	dpiEvasionLogInitOnce.Do(func() {
+		lvl := dpiLogInfo
+		switch strings.ToLower(strings.TrimSpace(os.Getenv(dpiEvasionLogLevelEnvVar))) {
+		case "error", "err":
+			lvl = dpiLogError
+		case "warn", "warning":
+			lvl = dpiLogWarn
+		case "debug", "trace":
+			lvl = dpiLogDebug
+		case "info", "":
+			lvl = dpiLogInfo
+		}
+		dpiEvasionLogLevelVal.Store(lvl)
+	})
+	return dpiEvasionLogLevelVal.Load()
+}
+
+func dpiLogLevelName(lvl int32) string {
+	switch lvl {
+	case dpiLogError:
+		return "ERROR"
+	case dpiLogWarn:
+		return "WARN"
+	case dpiLogDebug:
+		return "DEBUG"
+	default:
+		return "INFO"
+	}
+}
+
+func isAnomalyBucket(bucket string) bool {
+	switch bucket {
+	case "net-reset", "fallback-drop", "ssl-fail", "reconnect", "churn", "strict-close", "invalid-spec":
+		return true
+	default:
+		return false
+	}
+}
+
+func bucketDefaultLevel(bucket string) int32 {
+	switch bucket {
+	case "invalid-spec", "strict-close", "close-decoy":
+		return dpiLogError
+	case "fallback-drop", "no-answer", "net-reset", "ssl-fail", "churn", "dns-redirect-fail", "settle-cap", "fallback-decoy", "unrelated-target":
+		return dpiLogWarn
+	case "wrap-decoy", "fire-decoy", "sh-classify", "swap-timing", "wrap-step":
+		return dpiLogDebug
+	default:
+		return dpiLogInfo
+	}
+}
+
+func currentNetContext() (epoch uint64, iface string, netType string) {
+	epoch = dpiEvasionNetEpoch.Load()
+	dpiEvasionNetMu.Lock()
+	iface = dpiEvasionLastIface
+	netType = dpiEvasionLastNetType
+	dpiEvasionNetMu.Unlock()
+	if iface == "" {
+		if envIface := strings.TrimSpace(os.Getenv(dpiEvasionNetIfaceEnvVar)); envIface != "" {
+			iface = envIface
+		}
+	}
+	if netType == "" {
+		if envType := strings.TrimSpace(os.Getenv(dpiEvasionNetTypeEnvVar)); envType != "" {
+			netType = strings.ToLower(envType)
+		} else if iface != "" {
+			netType = classifyNetType(iface)
+		}
+	}
+	return epoch, iface, netType
+}
+
+func classifyNetType(iface string) string {
+	lower := strings.ToLower(iface)
+	switch {
+	case strings.HasPrefix(lower, "wlan"), strings.HasPrefix(lower, "wifi"), strings.HasPrefix(lower, "ap"):
+		return "wifi"
+	case strings.HasPrefix(lower, "rmnet"), strings.HasPrefix(lower, "ccmni"), strings.HasPrefix(lower, "pdp"), strings.HasPrefix(lower, "wwan"), strings.HasPrefix(lower, "clat"):
+		return "cellular"
+	case strings.HasPrefix(lower, "eth"), strings.HasPrefix(lower, "en"):
+		return "ethernet"
+	case strings.HasPrefix(lower, "tun"), strings.HasPrefix(lower, "tap"), strings.HasPrefix(lower, "wg"):
+		return "vpn"
+	case lower == "lo":
+		return "loopback"
+	default:
+		return "unknown"
+	}
+}
+
+func logDpiEvasionEvent(lvl int32, comp string, cid uint64, iface, ip, path string, ttl int, ms int64, res, extra string) {
+	if lvl > currentDpiLogLevel() {
+		return
+	}
+	epoch := dpiEvasionNetEpoch.Load()
+	if iface == "" {
+		_, iface, _ = currentNetContext()
+	}
+	if iface == "" {
+		iface = "-"
+	}
+	if ip == "" {
+		ip = "-"
+	}
+	if path == "" {
+		path = "-"
+	}
+	if res == "" {
+		res = "-"
+	}
+	if extra != "" {
+		fmt.Fprintf(os.Stderr, "[DpiEvasion] lvl=%s comp=%s epoch=%d cid=%d iface=%s ip=%s path=%s ttl=%d ms=%d res=%s %s\n",
+			dpiLogLevelName(lvl), comp, epoch, cid, iface, ip, path, ttl, ms, res, extra)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "[DpiEvasion] lvl=%s comp=%s epoch=%d cid=%d iface=%s ip=%s path=%s ttl=%d ms=%d res=%s\n",
+		dpiLogLevelName(lvl), comp, epoch, cid, iface, ip, path, ttl, ms, res)
 }
 
 func logDpiEvasionThrottled(bucket, format string, args ...any) {
+	lvl := bucketDefaultLevel(bucket)
+	anomaly := isAnomalyBucket(bucket)
+	if !anomaly && lvl > currentDpiLogLevel() {
+		return
+	}
 	now := time.Now()
 	dpiEvasionLogMu.Lock()
 	st, ok := dpiEvasionLogState[bucket]
 	if !ok {
-		st = &dpiEvasionLogBucket{}
+		st = &dpiEvasionLogBucket{sumStart: now}
 		dpiEvasionLogState[bucket] = st
 	}
 	st.count++
-	if st.count > 5 && now.Sub(st.last) < dpiEvasionLogInterval {
+	if !anomaly && st.count > 5 && now.Sub(st.last) < dpiEvasionSummaryWindow {
 		st.suppressed++
 		dpiEvasionLogMu.Unlock()
 		return
@@ -519,14 +708,21 @@ func logDpiEvasionThrottled(bucket, format string, args ...any) {
 	suppressed := st.suppressed
 	st.suppressed = 0
 	st.last = now
+	st.sumStart = now
 	dpiEvasionLogMu.Unlock()
 
+	epoch, iface, _ := currentNetContext()
+	if iface == "" {
+		iface = "-"
+	}
 	msg := fmt.Sprintf(format, args...)
 	if suppressed > 0 {
-		fmt.Fprintf(os.Stderr, "[DpiEvasion] %s (+%d suppressed)\n", msg, suppressed)
+		fmt.Fprintf(os.Stderr, "[DpiEvasion] lvl=%s comp=%s epoch=%d %s count=%d suppressed=%d iface=%s\n",
+			dpiLogLevelName(lvl), bucket, epoch, msg, suppressed+1, suppressed, iface)
 		return
 	}
-	fmt.Fprintf(os.Stderr, "[DpiEvasion] %s\n", msg)
+	fmt.Fprintf(os.Stderr, "[DpiEvasion] lvl=%s comp=%s epoch=%d iface=%s %s\n",
+		dpiLogLevelName(lvl), bucket, epoch, iface, msg)
 }
 
 func loadDpiEvasionConfig(spec string) *dpiEvasionConfig {
@@ -804,12 +1000,14 @@ func resolveDpiEvasionTarget(ctx context.Context, origAddr string, preferIPv6 bo
 	if cfg == nil || cfg.mode != dpiEvasionDecoySni || !cfg.dnsRedirect || cfg.sni == "" || cfg.sni == "hex" {
 		return netip.Addr{}, false
 	}
+	// Reset stale TTL/DNS/pinned-IP caches BEFORE the first dial on a new interface.
+	observeDpiEvasionNetHint()
 	addrs, err := lookupDpiEvasionIPsCached(ctx, cfg.sni)
 	if err != nil || len(addrs) == 0 {
 		logDpiEvasionThrottled("dns-redirect-fail", "dns-redirect fallback target=%s sni=%s err=%v", origAddr, cfg.sni, err)
 		return netip.Addr{}, false
 	}
-	chosen, ok := pickDpiEvasionAddr(addrs, preferIPv6)
+	chosen, ok := pickDpiEvasionAddrForDomain(cfg.sni, addrs, preferIPv6)
 	if !ok {
 		return netip.Addr{}, false
 	}
@@ -1008,7 +1206,85 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 	return normalized, nil
 }
 
+func recordDpiEvasionIPStats(ip string, rttMs, swapMs, firstRxMs int64, failed bool) {
+	if ip == "" {
+		return
+	}
+	now := time.Now()
+	dpiEvasionIPCacheMu.Lock()
+	st, ok := dpiEvasionIPStats[ip]
+	if !ok {
+		if len(dpiEvasionIPStats) >= dpiEvasionDropCacheMax {
+			var oldestKey string
+			var oldestTime time.Time
+			for k, v := range dpiEvasionIPStats {
+				if oldestKey == "" || v.lastUsed.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = v.lastUsed
+				}
+			}
+			if oldestKey != "" {
+				delete(dpiEvasionIPStats, oldestKey)
+			}
+		}
+		st = &ipLatencyEntry{}
+		dpiEvasionIPStats[ip] = st
+	}
+	st.lastUsed = now
+	if failed {
+		st.fails++
+		dpiEvasionIPCacheMu.Unlock()
+		return
+	}
+	st.fails = 0
+	st.lastOk = now
+	// Exponential moving average so a single spike doesn't flip the pinned IP.
+	if rttMs > 0 {
+		if st.rttMs <= 0 {
+			st.rttMs = rttMs
+		} else {
+			st.rttMs = (st.rttMs*3 + rttMs) / 4
+		}
+	}
+	if swapMs > 0 {
+		if st.swapMs <= 0 {
+			st.swapMs = swapMs
+		} else {
+			st.swapMs = (st.swapMs*3 + swapMs) / 4
+		}
+	}
+	if firstRxMs > 0 {
+		if st.firstRxMs <= 0 {
+			st.firstRxMs = firstRxMs
+		} else {
+			st.firstRxMs = (st.firstRxMs*3 + firstRxMs) / 4
+		}
+	}
+	dpiEvasionIPCacheMu.Unlock()
+}
+
+func ipEffectiveLatencyMs(st *ipLatencyEntry) int64 {
+	if st == nil {
+		return 0
+	}
+	if st.rttMs > 0 {
+		return st.rttMs
+	}
+	if st.firstRxMs > 0 {
+		return st.firstRxMs
+	}
+	return st.swapMs
+}
+
 func pickDpiEvasionAddr(addrs []netip.Addr, preferIPv6 bool) (netip.Addr, bool) {
+	return pickDpiEvasionAddrForDomain("", addrs, preferIPv6)
+}
+
+// pickDpiEvasionAddrForDomain prefers the sticky-cached healthy IP with lower RTT/latency.
+// It only fails over after consecutive real failures (>= 2) or significant RTT degradation
+// (>= 2x and +100ms relative to a healthy alternative) or cache reset on network-change.
+func pickDpiEvasionAddrForDomain(domain string, addrs []netip.Addr, preferIPv6 bool) (netip.Addr, bool) {
+	candidates := make([]netip.Addr, 0, len(addrs))
 	var fallback netip.Addr
 	for _, a := range addrs {
 		if !a.IsValid() {
@@ -1018,14 +1294,82 @@ func pickDpiEvasionAddr(addrs []netip.Addr, preferIPv6 bool) (netip.Addr, bool) 
 		if !fallback.IsValid() {
 			fallback = a
 		}
-		if preferIPv6 && a.Is6() {
-			return a, true
-		}
-		if !preferIPv6 && a.Is4() {
-			return a, true
+		if (preferIPv6 && a.Is6()) || (!preferIPv6 && a.Is4()) {
+			candidates = append(candidates, a)
 		}
 	}
-	return fallback, fallback.IsValid()
+	if len(candidates) == 0 {
+		return fallback, fallback.IsValid()
+	}
+	if len(candidates) == 1 {
+		if domain != "" {
+			dpiEvasionIPCacheMu.Lock()
+			dpiEvasionPinnedIP[domain] = candidates[0]
+			dpiEvasionIPCacheMu.Unlock()
+		}
+		return candidates[0], true
+	}
+
+	const failSwitchThreshold = 2
+	dpiEvasionIPCacheMu.Lock()
+	defer dpiEvasionIPCacheMu.Unlock()
+
+	var pinned netip.Addr
+	var pinnedPresent bool
+	if domain != "" {
+		pinned, pinnedPresent = dpiEvasionPinnedIP[domain]
+		if pinnedPresent {
+			found := false
+			for _, c := range candidates {
+				if c == pinned {
+					found = true
+					break
+				}
+			}
+			if !found {
+				pinnedPresent = false
+			}
+		}
+	}
+
+	// Pick the best healthy candidate by lowest effective latency.
+	best := candidates[0]
+	bestSt := dpiEvasionIPStats[best.String()]
+	bestHealthy := bestSt == nil || bestSt.fails < failSwitchThreshold
+	bestLat := ipEffectiveLatencyMs(bestSt)
+	for _, c := range candidates[1:] {
+		st := dpiEvasionIPStats[c.String()]
+		healthy := st == nil || st.fails < failSwitchThreshold
+		lat := ipEffectiveLatencyMs(st)
+		if healthy && !bestHealthy {
+			best, bestHealthy, bestLat = c, healthy, lat
+			continue
+		}
+		if healthy == bestHealthy {
+			if lat > 0 && (bestLat <= 0 || lat < bestLat) {
+				best, bestLat = c, lat
+			}
+		}
+	}
+
+	chosen := best
+	if pinnedPresent {
+		pst := dpiEvasionIPStats[pinned.String()]
+		pinnedHealthy := pst == nil || pst.fails < failSwitchThreshold
+		pinnedLat := ipEffectiveLatencyMs(pst)
+		// Stick to pinned IP unless it failed consecutively or degraded sharply (>=2x and +100ms).
+		degraded := best != pinned && bestHealthy && bestLat > 0 && pinnedLat > 0 &&
+			pinnedLat >= bestLat*2 && pinnedLat-bestLat >= 100
+		if pinnedHealthy && !degraded {
+			chosen = pinned
+		} else if bestHealthy {
+			chosen = best
+		}
+	}
+	if domain != "" {
+		dpiEvasionPinnedIP[domain] = chosen
+	}
+	return chosen, true
 }
 
 func isLikelySameNetwork(target netip.Addr, resolved []netip.Addr) bool {
@@ -1832,20 +2176,88 @@ func (dc *ttlCache) reset() {
 	dc.mu.Unlock()
 }
 
-// resetDpiEvasionCaches clears ttl, DNS-redirect, and foreign-address caches.
+// resetDpiEvasionCaches clears ttl, DNS-redirect, pinned-IP latency, and foreign-address caches.
 func resetDpiEvasionCaches() {
 	dpiEvasionDropCache.reset()
 	dpiEvasionDnsCacheMu.Lock()
 	clear(dpiEvasionDnsCache)
 	dpiEvasionDnsCacheMu.Unlock()
+	dpiEvasionIPCacheMu.Lock()
+	clear(dpiEvasionIPStats)
+	clear(dpiEvasionPinnedIP)
+	dpiEvasionIPCacheMu.Unlock()
 	foreignSeenMu.Lock()
 	clear(foreignSeen)
 	foreignSeenMu.Unlock()
 }
 
+func inNetworkGraceWindow(now time.Time) bool {
+	nowMs := now.UnixMilli()
+	if last := dpiEvasionLastNetChangeMs.Load(); last > 0 && nowMs-last < dpiEvasionNetGraceWindow.Milliseconds() {
+		return true
+	}
+	if last := dpiEvasionLastHighRTTMs.Load(); last > 0 && nowMs-last < dpiEvasionNetGraceWindow.Milliseconds() {
+		return true
+	}
+	return false
+}
+
+func resolveIfaceForLocalIP(ip netip.Addr) string {
+	if !ip.IsValid() {
+		return ""
+	}
+	ipStr := ip.String()
+	now := time.Now()
+	dpiEvasionIfaceCacheMu.Lock()
+	if now.Sub(dpiEvasionIfaceCacheAt) < 5*time.Second {
+		cached := dpiEvasionIfaceCache[ipStr]
+		dpiEvasionIfaceCacheMu.Unlock()
+		return cached
+	}
+	dpiEvasionIfaceCacheMu.Unlock()
+
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	next := make(map[string]string, len(ifaces))
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if ipNet, ok := a.(*net.IPNet); ok && ipNet.IP != nil {
+				if parsed, ok := netip.AddrFromSlice(ipNet.IP); ok {
+					next[parsed.Unmap().String()] = ifc.Name
+				}
+			}
+		}
+	}
+	dpiEvasionIfaceCacheMu.Lock()
+	dpiEvasionIfaceCache = next
+	dpiEvasionIfaceCacheAt = now
+	found := next[ipStr]
+	dpiEvasionIfaceCacheMu.Unlock()
+	return found
+}
+
+// observeDpiEvasionNetHint checks Android-supplied DISCOVERED_NET_IFACE / DISCOVERED_NET_TYPE
+// env hints before the first dial attempt so stale caches reset early.
+func observeDpiEvasionNetHint() bool {
+	envIface := strings.TrimSpace(os.Getenv(dpiEvasionNetIfaceEnvVar))
+	if envIface == "" {
+		return false
+	}
+	return observeDpiEvasionLocalEndpoint(nil, envIface)
+}
+
 // observeDpiEvasionLocalEndpoint detects Wi-Fi <-> Mobile / interface changes by comparing
-// the bound non-loopback local IP (and optional interface name) against the last seen values.
-// When a change is detected, stale hop/fallback and DNS-redirect caches are reset.
+// the bound non-loopback local IP and active interface name against the last seen values.
+// When a change is detected, stale hop/fallback, DNS-redirect, and pinned-IP caches are reset.
 func observeDpiEvasionLocalEndpoint(localAddr net.Addr, iface string) bool {
 	if localAddr == nil && iface == "" {
 		return false
@@ -1859,8 +2271,19 @@ func observeDpiEvasionLocalEndpoint(localAddr net.Addr, iface string) bool {
 			}
 		}
 	}
+	if iface == "" {
+		if envIface := strings.TrimSpace(os.Getenv(dpiEvasionNetIfaceEnvVar)); envIface != "" {
+			iface = envIface
+		} else if ip.IsValid() {
+			iface = resolveIfaceForLocalIP(ip)
+		}
+	}
 	if !ip.IsValid() && iface == "" {
 		return false
+	}
+	netType := strings.ToLower(strings.TrimSpace(os.Getenv(dpiEvasionNetTypeEnvVar)))
+	if netType == "" && iface != "" {
+		netType = classifyNetType(iface)
 	}
 	dpiEvasionNetMu.Lock()
 	changed := false
@@ -1878,13 +2301,99 @@ func observeDpiEvasionLocalEndpoint(localAddr net.Addr, iface string) bool {
 		}
 		dpiEvasionLastIface = iface
 	}
+	if netType != "" {
+		dpiEvasionLastNetType = netType
+	}
 	dpiEvasionNetMu.Unlock()
 	if changed {
+		dpiEvasionNetEpoch.Add(1)
+		dpiEvasionLastNetChangeMs.Store(time.Now().UnixMilli())
 		resetDpiEvasionCaches()
-		logDpiEvasionThrottled("net-reset", "network-change local=%v->%v iface=%q->%q; reset ttl/dns caches",
-			prevIP, ip, prevIface, iface)
+		logDpiEvasionThrottled("net-reset", "network-change local=%v->%v iface=%q->%q net_type=%s; reset ttl/dns/ip caches",
+			prevIP, ip, prevIface, iface, netType)
 	}
 	return changed
+}
+
+func recordDpiEvasionChurn(dst string, durMs, rxBytes, txBytes int64, reason string) {
+	if dst == "" {
+		return
+	}
+	now := time.Now()
+	var shouldWarn bool
+	var cnt int
+	var avgDur, totalRx, totalTx int64
+	dpiEvasionChurnMu.Lock()
+	if len(dpiEvasionChurnTable) >= 256 {
+		clear(dpiEvasionChurnTable)
+	}
+	e, ok := dpiEvasionChurnTable[dst]
+	if !ok || now.Sub(e.windowStart) > dpiEvasionChurnWindow {
+		e = &churnEntry{windowStart: now}
+		dpiEvasionChurnTable[dst] = e
+	}
+	e.count++
+	e.totalDurMs += durMs
+	e.totalRx += rxBytes
+	e.totalTx += txBytes
+	if reason != "" {
+		e.lastReason = reason
+	}
+	if e.count >= dpiEvasionChurnThreshold && now.Sub(e.lastWarnAt) >= dpiEvasionChurnWindow {
+		shouldWarn = true
+		e.lastWarnAt = now
+		cnt = e.count
+		avgDur = e.totalDurMs / int64(e.count)
+		totalRx = e.totalRx
+		totalTx = e.totalTx
+		// Mild bounded backoff on storming short-lived connections; never blocks legitimate traffic.
+		if avgDur < 1500 {
+			if e.backoffMs < 100 {
+				e.backoffMs = 100
+			} else if e.backoffMs < 500 {
+				e.backoffMs *= 2
+				if e.backoffMs > 500 {
+					e.backoffMs = 500
+				}
+			}
+		} else {
+			e.backoffMs = 0
+		}
+	}
+	dpiEvasionChurnMu.Unlock()
+	if shouldWarn {
+		statChurnWarn.Add(1)
+		logDpiEvasionThrottled("churn", "churn ip=%s count=%d window=%v avg_dur_ms=%d rx_bytes=%d tx_bytes=%d reason=%s",
+			dst, cnt, dpiEvasionChurnWindow, avgDur, totalRx, totalTx, reason)
+	}
+}
+
+func classifySSLError(err error, rxBytes int64, rst, sawAlert bool) string {
+	if sawAlert {
+		return "alert"
+	}
+	if rst || (err != nil && (errors.Is(err, syscall.ECONNRESET) || errors.Is(err, unix.ECONNRESET) ||
+		strings.Contains(strings.ToLower(err.Error()), "connection reset"))) {
+		return "reset"
+	}
+	if err != nil {
+		if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			return "timeout"
+		}
+		lower := strings.ToLower(err.Error())
+		switch {
+		case strings.Contains(lower, "certificate"), strings.Contains(lower, "x509"), strings.Contains(lower, "tls:"):
+			return "cert_invalid"
+		case strings.Contains(lower, "timeout"), strings.Contains(lower, "deadline"):
+			return "timeout"
+		case strings.Contains(lower, "alert"):
+			return "alert"
+		}
+	}
+	if errors.Is(err, io.EOF) || rxBytes == 0 {
+		return "eof"
+	}
+	return "other"
 }
 
 func isBenignRestoreErr(err error) bool {
@@ -1928,14 +2437,16 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 	}
 	switch cfg.mode {
 	case dpiEvasionDecoySni:
-		observeDpiEvasionLocalEndpoint(conn.LocalAddr(), "")
+		_, sockIface := readConnMarkAndIface(raw)
+		observeDpiEvasionLocalEndpoint(conn.LocalAddr(), sockIface)
 		host, targetIP := remoteHostIP(conn.RemoteAddr())
 		if !cfg.dnsRedirect {
 			warnIfUnrelatedDecoyTarget(cfg.sni, targetIP)
 		}
+		cid := dpiEvasionConnSeq.Add(1)
 		effDrop, effTtl := dpiEvasionDropCache.pickForSNI(host, cfg.sni, cfg.drop, cfg.ttl, ipv6)
-		logDpiEvasionThrottled("wrap-decoy", "wrapped tcp=%v mode=decoy_sni method=%s sni=%s ttl=%d drop=%s cfg_drop=%s",
-			conn.RemoteAddr(), cfg.method, cfg.sni, effTtl, effDrop, cfg.drop)
+		logDpiEvasionThrottled("wrap-decoy", "cid=%d ip=%v mode=decoy_sni method=%s sni=%s ttl=%d drop=%s cfg_drop=%s",
+			cid, conn.RemoteAddr(), cfg.method, cfg.sni, effTtl, effDrop, cfg.drop)
 		return &decoySniConn{
 			Conn:          conn,
 			sc:            sc,
@@ -1950,6 +2461,8 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 			rawHex:        cfg.raw,
 			fresh:         cfg.fresh,
 			strict:        cfg.strict,
+			connID:        cid,
+			openedAt:      time.Now(),
 		}
 	case dpiEvasionTcpOob, dpiEvasionTtl:
 		logDpiEvasionThrottled("wrap-step", "wrapped tcp=%v mode=%s steps=%d",
@@ -2068,7 +2581,11 @@ func (c *stepDesyncConn) Write(p []byte) (int, error) {
 			c.RemoteAddr(), stepIdx, step.value, c.defTtl)
 	}
 	if rerr := setSockTtl(raw, c.ipv6, c.defTtl); rerr != nil && err == nil {
-		err = fmt.Errorf("dpi-evasion ttl: restore default TTL: %w", rerr)
+		if isBenignRestoreErr(rerr) {
+			statRestoreSkipped.Add(1)
+		} else {
+			err = fmt.Errorf("dpi-evasion ttl: restore default TTL: %w", rerr)
+		}
 	}
 	if err == nil {
 		logDpiEvasionThrottled("fire-ttl", "fired tcp=%v mode=ttl step=%d ttl=%d path=ttl", c.RemoteAddr(), stepIdx, step.value)
@@ -2150,16 +2667,22 @@ type tcpBaseline struct {
 }
 
 type decoyAttempt struct {
-	host        string
-	sni         string
-	drop        string
-	ttl         int
-	decoyLen    int
-	decoySid    []byte
-	realSid     []byte
-	base        tcpBaseline
-	hasBaseline bool
-	sentAt      time.Time
+	host         string
+	sni          string
+	realSni      string
+	drop         string
+	path         string
+	ttl          int
+	hops         int
+	swapMs       int64
+	settleMs     int64
+	settleCapped bool
+	decoyLen     int
+	decoySid     []byte
+	realSid      []byte
+	base         tcpBaseline
+	hasBaseline  bool
+	sentAt       time.Time
 }
 
 type decoySniConn struct {
@@ -2176,6 +2699,15 @@ type decoySniConn struct {
 	rawHex        []byte
 	fresh         [][2]int
 	strict        bool
+	connID        uint64
+	openedAt      time.Time
+	ctx           context.Context
+	closed        atomic.Bool
+	rxBytes       atomic.Int64
+	txBytes       atomic.Int64
+	sslFailLogged atomic.Bool
+	sawAlert      atomic.Bool
+	lastMatch     atomic.Value
 	phase         atomic.Int32
 	fastPath      atomic.Bool
 	attempt       atomic.Pointer[decoyAttempt]
@@ -2218,7 +2750,40 @@ func (c *decoySniConn) maybeEnableFastPath() {
 	}
 }
 
+func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
+	if att == nil || !c.sslFailLogged.CompareAndSwap(false, true) {
+		return
+	}
+	statSslFail.Add(1)
+	epoch, iface, netType := currentNetContext()
+	if iface == "" {
+		iface = "-"
+	}
+	if netType == "" {
+		netType = "-"
+	}
+	match := "none"
+	if v, ok := c.lastMatch.Load().(string); ok && v != "" {
+		match = v
+	}
+	realSni := att.realSni
+	if realSni == "" {
+		realSni = "-"
+	}
+	path := att.path
+	if path == "" {
+		path = att.drop
+	}
+	rx := c.rxBytes.Load()
+	errClass := classifySSLError(err, rx, rst, c.sawAlert.Load())
+	logDpiEvasionThrottled("ssl-fail",
+		"ssl_fail conn_id=%d net_epoch=%d iface=%s net_type=%s dst_ip=%s real_sni=%s decoy_sni=%s path=%s eff_ttl=%d hops=%d swap_ms=%d settle_ms=%d rx_bytes=%d rst=%t match=%s err_class=%s",
+		c.connID, epoch, iface, netType, att.host, realSni, att.sni, path, att.ttl, att.hops, att.swapMs, att.settleMs, rx, rst, match, errClass)
+	recordDpiEvasionIPStats(att.host, 0, att.swapMs, 0, true)
+}
+
 func (c *decoySniConn) Close() error {
+	c.closed.Store(true)
 	var info *unix.TCPInfo
 	if c.raw != nil && c.closing.Load() == nil {
 		if v := readTcpInfo(c.raw); v != nil {
@@ -2230,19 +2795,34 @@ func (c *decoySniConn) Close() error {
 	}
 	c.fastPath.Store(true)
 	c.stopVerdictTimer()
-	if att := c.attempt.Load(); att != nil && att.hasBaseline && !c.verdictDone.Load() {
-		reached, answered, _ := decoyVerdict(info, att, c.answered.Load(), true)
-		c.finishVerdict(att, reached, answered, "tcp_info_close_fin")
+	closeReason := "close"
+	if att := c.attempt.Load(); att != nil {
+		if att.hasBaseline && !c.verdictDone.Load() {
+			reached, answered, _ := decoyVerdict(info, att, c.answered.Load(), true)
+			c.finishVerdict(att, reached, answered, "tcp_info_close_fin")
+		}
+		if !c.answered.Load() && !c.sslFailLogged.Load() {
+			closeReason = "no_answer_close"
+			c.emitSSLFail(att, io.EOF, info != nil && info.State == bpfTcpClose && c.rxBytes.Load() == 0)
+		}
+	}
+	if !c.openedAt.IsZero() && c.RemoteAddr() != nil {
+		recordDpiEvasionChurn(c.RemoteAddr().String(), time.Since(c.openedAt).Milliseconds(), c.rxBytes.Load(), c.txBytes.Load(), closeReason)
 	}
 	return c.Conn.Close()
 }
 
 func (c *decoySniConn) Read(p []byte) (int, error) {
 	if c.fastPath.Load() {
-		return c.Conn.Read(p)
+		n, err := c.Conn.Read(p)
+		if n > 0 {
+			c.rxBytes.Add(int64(n))
+		}
+		return n, err
 	}
 	n, err := c.Conn.Read(p)
 	if n > 0 {
+		c.rxBytes.Add(int64(n))
 		att := c.attempt.Load()
 		if att == nil {
 			if c.phase.Load() >= 1 && !c.respChecked.Load() {
@@ -2267,6 +2847,11 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 			}
 		}
 		c.maybeEnableFastPath()
+	}
+	if err != nil && !c.respChecked.Load() {
+		if att := c.attempt.Load(); att != nil {
+			c.emitSSLFail(att, err, errors.Is(err, syscall.ECONNRESET) || errors.Is(err, unix.ECONNRESET))
+		}
 	}
 	return n, err
 }
@@ -2303,6 +2888,11 @@ func (c *decoySniConn) inspectServerHello(chunk []byte, att *decoyAttempt) {
 		c.respChecked.Store(true)
 		c.respHead = nil
 		c.respMu.Unlock()
+		c.lastMatch.Store("neither")
+		if head[0] == tlsRecordAlert {
+			c.sawAlert.Store(true)
+			c.emitSSLFail(att, errors.New("tls alert record"), false)
+		}
 		logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
 			firstRxMs, -1, len(att.decoySid), len(att.realSid), "neither")
 		return
@@ -2325,11 +2915,14 @@ func (c *decoySniConn) inspectServerHello(chunk []byte, att *decoyAttempt) {
 		c.respHead = nil
 		c.respMu.Unlock()
 		if len(att.decoySid) == 0 || sidLen != len(att.realSid) {
+			c.lastMatch.Store("decoy")
 			logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
 				firstRxMs, sidLen, len(att.decoySid), len(att.realSid), "decoy")
 			c.onDecoyReached(att, "tls_session_id_len")
 			return
 		}
+		c.lastMatch.Store("real")
+		recordDpiEvasionIPStats(att.host, 0, att.swapMs, firstRxMs, false)
 		logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
 			firstRxMs, sidLen, len(att.decoySid), len(att.realSid), "real")
 		return
@@ -2354,6 +2947,7 @@ func (c *decoySniConn) inspectServerHello(chunk []byte, att *decoyAttempt) {
 	match := "neither"
 	if ok && bytes.Equal(serverSid, att.decoySid) && !bytes.Equal(serverSid, att.realSid) {
 		match = "decoy"
+		c.lastMatch.Store(match)
 		logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
 			firstRxMs, sidLen, len(att.decoySid), len(att.realSid), match)
 		c.onDecoyReached(att, "tls_session_id")
@@ -2361,13 +2955,16 @@ func (c *decoySniConn) inspectServerHello(chunk []byte, att *decoyAttempt) {
 	}
 	if ok && len(att.realSid) > 0 && bytes.Equal(serverSid, att.realSid) {
 		match = "real"
+		recordDpiEvasionIPStats(att.host, 0, att.swapMs, firstRxMs, false)
 	} else if len(att.realSid) > 0 && sidLen != len(att.realSid) {
 		match = "decoy"
+		c.lastMatch.Store(match)
 		logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
 			firstRxMs, sidLen, len(att.decoySid), len(att.realSid), match)
 		c.onDecoyReached(att, "tls_session_id_len")
 		return
 	}
+	c.lastMatch.Store(match)
 	logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
 		firstRxMs, sidLen, len(att.decoySid), len(att.realSid), match)
 }
@@ -2433,7 +3030,16 @@ func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, 
 		return
 	}
 	if c.verdictDone.CompareAndSwap(false, true) {
+		// Suppress false no-answer counters and fallback-drop during network-switch/high-RTT grace window
+		// or when settle_ms hit its cap during a transient stall.
+		if inNetworkGraceWindow(time.Now()) || att.settleCapped {
+			logDpiEvasionThrottled("settle-cap",
+				"transient no-answer ignored tcp=%v sni=%s drop=%s ttl=%d settle_capped=%t grace=true",
+				c.RemoteAddr(), att.sni, att.drop, att.ttl, att.settleCapped)
+			return
+		}
 		statNoAnswer.Add(1)
+		recordDpiEvasionIPStats(att.host, 0, att.swapMs, 0, true)
 		nextDrop, fellBack, forgiven := dpiEvasionDropCache.failedWithCaps(att.host, att.drop, c.allowFallback, c.ipv6, dpiEvasionMD5Supported())
 		logDpiEvasionThrottled("no-answer", "no-answer tcp=%v sni=%s drop=%s ttl=%d window=%v",
 			c.RemoteAddr(), att.sni, att.drop, att.ttl, dpiEvasionVerdictWindow)
@@ -2463,8 +3069,11 @@ func (c *decoySniConn) watchDecoyAfter(raw syscall.RawConn, att *decoyAttempt, w
 	c.stopVerdictTimer()
 	t := time.AfterFunc(window, func() {
 		c.verdictTimer.Store(nil)
-		if c.verdictDone.Load() {
+		if c.closed.Load() || c.verdictDone.Load() {
 			c.maybeEnableFastPath()
+			return
+		}
+		if c.ctx != nil && c.ctx.Err() != nil {
 			return
 		}
 		var info *unix.TCPInfo
@@ -2600,11 +3209,23 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 
 	decoySid, _ := tlsSessionID(plan.decoy, tlsHandshakeClientHello)
 	realSid, _ := tlsSessionID(plan.real, tlsHandshakeClientHello)
+	realSni := ""
+	if s, e, ok := findTlsSniSpan(p[skip:]); ok && s < e && e <= len(p[skip:]) {
+		realSni = string(p[skip:][s:e])
+	}
+	cachedHops := 0
+	dpiEvasionDropCache.mu.Lock()
+	if e, ok := dpiEvasionDropCache.entries[c.host]; ok {
+		cachedHops = e.hops
+	}
+	dpiEvasionDropCache.mu.Unlock()
 	att := &decoyAttempt{
 		host:     c.host,
 		sni:      c.sni,
+		realSni:  realSni,
 		drop:     c.drop,
 		ttl:      c.ttl,
+		hops:     cachedHops,
 		decoyLen: len(plan.decoy),
 		decoySid: copyBytes(decoySid),
 		realSid:  copyBytes(realSid),
@@ -2612,7 +3233,11 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 	}
 	c.attempt.Store(att)
 
-	path, base, hasBase, queued, err := sendDecoyAndSwap(raw, plan.real, plan.decoy, c.drop, c.ttl, c.ipv6)
+	path, base, hasBase, queued, swapMs, settleMs, settleCapped, err := sendDecoyAndSwapCtx(c.ctx, c.closed.Load, raw, c.host, plan.real, plan.decoy, c.drop, c.ttl, c.ipv6)
+	att.path = path
+	att.swapMs = swapMs
+	att.settleMs = settleMs
+	att.settleCapped = settleCapped
 	if err != nil {
 		if !queued {
 			c.attempt.Store(nil)
@@ -2626,8 +3251,9 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 	}
 	statSent.Add(1)
 	sent += len(plan.real)
-	logDpiEvasionThrottled("fire-decoy", "fired tcp=%v mode=decoy_sni method=%s sni=%s ttl=%d drop=%s path=%s real_bytes=%d",
-		c.RemoteAddr(), plan.how, c.sni, c.ttl, c.drop, path, len(plan.real))
+	c.txBytes.Add(int64(len(plan.real)))
+	logDpiEvasionThrottled("fire-decoy", "fired cid=%d tcp=%v mode=decoy_sni method=%s sni=%s ttl=%d drop=%s path=%s real_bytes=%d swap_ms=%d settle_ms=%d",
+		c.connID, c.RemoteAddr(), plan.how, c.sni, c.ttl, c.drop, path, len(plan.real), swapMs, settleMs)
 
 	if hasBase {
 		att2 := *att
@@ -2660,14 +3286,19 @@ func (c *decoySniConn) fallback(p []byte, reason string) (int, error) {
 }
 
 func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop string, ttl int, ipv6 bool) (path string, base tcpBaseline, hasBase bool, queued bool, err error) {
+	path, base, hasBase, queued, _, _, _, err = sendDecoyAndSwapCtx(nil, nil, raw, "", realPart, decoyPart, drop, ttl, ipv6)
+	return
+}
+
+func sendDecoyAndSwapCtx(ctx context.Context, isClosed func() bool, raw syscall.RawConn, host string, realPart, decoyPart []byte, drop string, ttl int, ipv6 bool) (path string, base tcpBaseline, hasBase bool, queued bool, swapMs int64, settleMs int64, settleCapped bool, err error) {
 	if len(realPart) != len(decoyPart) || len(realPart) == 0 {
-		return "", base, false, false, errors.New("decoy and real payloads must have identical non-zero length")
+		return "", base, false, false, 0, 0, false, errors.New("decoy and real payloads must have identical non-zero length")
 	}
 	tStart := time.Now()
 	buf, err := newSharedDecoyBuffer(decoyPart)
 	wmemMs := time.Since(tStart).Milliseconds()
 	if err != nil {
-		return "", base, false, false, err
+		return "", base, false, false, 0, 0, false, err
 	}
 	defer buf.release()
 	path = "splice"
@@ -2685,6 +3316,9 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 	})
 	if oldNoDelay == 0 {
 		defer func() {
+			if (ctx != nil && ctx.Err() != nil) || (isClosed != nil && isClosed()) {
+				return
+			}
 			_ = raw.Control(func(fd uintptr) {
 				_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NODELAY, 0)
 			})
@@ -2696,9 +3330,17 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 	if firstInfo != nil {
 		if sample, ok := rttFromTCPInfo(firstInfo); ok {
 			rtt = sample
+			if rtt > dpiEvasionHighRTTThresh {
+				dpiEvasionLastHighRTTMs.Store(time.Now().UnixMilli())
+			}
 		}
 	}
 	settle := rttSettleDuration(rtt)
+	settleMs = settle.Milliseconds()
+	if settle >= dpiEvasionSettleMax {
+		settleCapped = true
+		statSettleCapped.Add(1)
+	}
 	pollInterval := rttPollInterval(rtt, dpiEvasionPollInterval)
 
 	var baseInfo *unix.TCPInfo
@@ -2729,17 +3371,17 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 				return unix.SetsockoptString(fd, unix.IPPROTO_IP, unix.IP_OPTIONS, "")
 			}
 		}); cerr != nil {
-			return path, base, hasBase, false, cerr
+			return path, base, hasBase, false, 0, settleMs, settleCapped, cerr
 		}
 		if err != nil {
-			return path, base, hasBase, false, fmt.Errorf("set IP_OPTIONS: %w", err)
+			return path, base, hasBase, false, 0, settleMs, settleCapped, fmt.Errorf("set IP_OPTIONS: %w", err)
 		}
 	case "md5":
 		path += "+md5"
 		statSentMD5.Add(1)
 		peer, ok := sockPeerAddrPort(raw)
 		if !ok {
-			return path, base, hasBase, false, errors.New("TCP_MD5SIG: failed to read peer address")
+			return path, base, hasBase, false, 0, settleMs, settleCapped, errors.New("TCP_MD5SIG: failed to read peer address")
 		}
 		if cerr := raw.Control(func(fd uintptr) {
 			err = setMD5(int(fd), peer.Addr(), true)
@@ -2747,20 +3389,20 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 				return setMD5(fd, peer.Addr(), false)
 			}
 		}); cerr != nil {
-			return path, base, hasBase, false, cerr
+			return path, base, hasBase, false, 0, settleMs, settleCapped, cerr
 		}
 		if err != nil {
-			return path, base, hasBase, false, fmt.Errorf("set TCP_MD5SIG: %w", err)
+			return path, base, hasBase, false, 0, settleMs, settleCapped, fmt.Errorf("set TCP_MD5SIG: %w", err)
 		}
 	default:
 		path += "+ttl"
 		statSentTTL.Add(1)
 		oldTtl, gerr := getSockTtl(raw, ipv6)
 		if gerr != nil {
-			return path, base, hasBase, false, fmt.Errorf("read default TTL: %w", gerr)
+			return path, base, hasBase, false, 0, settleMs, settleCapped, fmt.Errorf("read default TTL: %w", gerr)
 		}
 		if serr := setSockTtl(raw, ipv6, ttl); serr != nil {
-			return path, base, hasBase, false, fmt.Errorf("set low TTL %d: %w", ttl, serr)
+			return path, base, hasBase, false, 0, settleMs, settleCapped, fmt.Errorf("set low TTL %d: %w", ttl, serr)
 		}
 		undo = func(fd int) error {
 			level, opt := ttlSockOpt(ipv6)
@@ -2778,22 +3420,34 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 	if err == nil {
 		copy(buf.mem[:len(realPart)], realPart)
 	}
+	// Verify connection/context is still open before attempting socket option restore.
+	skipRestore := (ctx != nil && ctx.Err() != nil) || (isClosed != nil && isClosed())
+	if !skipRestore {
+		if info := readTcpInfo(raw); info != nil && (info.State == bpfTcpClose || info.State == bpfTcpCloseWait) {
+			skipRestore = true
+		}
+	}
 	var rerr error
-	if cerr := raw.Control(func(fd uintptr) { rerr = undo(int(fd)) }); cerr != nil {
+	if skipRestore {
+		statRestoreSkipped.Add(1)
+	} else if cerr := raw.Control(func(fd uintptr) { rerr = undo(int(fd)) }); cerr != nil {
 		rerr = cerr
 	}
 	postMs := time.Since(tPost).Milliseconds()
-	swapMs := time.Since(tStart).Milliseconds()
-	logDpiEvasionThrottled("swap-timing", "swap_ms=%d settle_ms=%d rtt_ms=%d pre_ms=%d post_ms=%d wmem_ms=%d",
-		swapMs, settle.Milliseconds(), rtt.Milliseconds(), preMs, postMs, wmemMs)
+	swapMs = time.Since(tStart).Milliseconds()
+	if host != "" && rtt > 0 && err == nil {
+		recordDpiEvasionIPStats(host, rtt.Milliseconds(), swapMs, 0, false)
+	}
+	logDpiEvasionThrottled("swap-timing", "swap_ms=%d settle_ms=%d settle_capped=%t rtt_ms=%d pre_ms=%d post_ms=%d wmem_ms=%d",
+		swapMs, settleMs, settleCapped, rtt.Milliseconds(), preMs, postMs, wmemMs)
 	if err == nil && rerr != nil {
 		if isBenignRestoreErr(rerr) {
-			logDpiEvasionThrottled("restore-closed", "restore ignored after %s: %v", drop, rerr)
+			statRestoreSkipped.Add(1)
 		} else {
 			err = fmt.Errorf("restore socket option after %s: %w", drop, rerr)
 		}
 	}
-	return path, base, hasBase, true, err
+	return path, base, hasBase, true, swapMs, settleMs, settleCapped, err
 }
 
 var sharedDecoyMemfdPool sync.Pool

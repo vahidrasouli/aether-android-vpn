@@ -1522,3 +1522,128 @@ func TestDpiEvasionReadDoesNotCallWorkedOnDecoyServerHello(t *testing.T) {
 		t.Fatalf("expected worked() to clear counters on real ServerHello: bad=%d ttlFails=%d", bad3, ttlFails3)
 	}
 }
+
+func TestDpiEvasionStickyIPLatencyPinning(t *testing.T) {
+	resetDpiEvasionCaches()
+	t.Cleanup(resetDpiEvasionCaches)
+
+	ipFast := netip.MustParseAddr("104.18.32.47")
+	ipSlow := netip.MustParseAddr("172.64.155.209")
+	addrs := []netip.Addr{ipSlow, ipFast}
+
+	recordDpiEvasionIPStats(ipFast.String(), 65, 25, 110, false)
+	recordDpiEvasionIPStats(ipSlow.String(), 180, 90, 290, false)
+
+	got, ok := pickDpiEvasionAddrForDomain("chatgpt.com", addrs, false)
+	if !ok || got != ipFast {
+		t.Fatalf("expected faster healthy IP %v, got %v (ok=%t)", ipFast, got, ok)
+	}
+
+	// Small jitter should NOT flip the pinned IP.
+	recordDpiEvasionIPStats(ipFast.String(), 95, 30, 140, false)
+	got, ok = pickDpiEvasionAddrForDomain("chatgpt.com", addrs, false)
+	if !ok || got != ipFast {
+		t.Fatalf("expected sticky IP %v to remain pinned on minor jitter, got %v", ipFast, got)
+	}
+
+	// Two consecutive real failures MUST fail over to secondary healthy IP.
+	recordDpiEvasionIPStats(ipFast.String(), 0, 0, 0, true)
+	recordDpiEvasionIPStats(ipFast.String(), 0, 0, 0, true)
+	got, ok = pickDpiEvasionAddrForDomain("chatgpt.com", addrs, false)
+	if !ok || got != ipSlow {
+		t.Fatalf("expected failover to %v after 2 failures, got %v", ipSlow, got)
+	}
+
+	// Cache reset clears pinned IP and stats.
+	resetDpiEvasionCaches()
+	dpiEvasionIPCacheMu.Lock()
+	pinnedCount := len(dpiEvasionPinnedIP)
+	statsCount := len(dpiEvasionIPStats)
+	dpiEvasionIPCacheMu.Unlock()
+	if pinnedCount != 0 || statsCount != 0 {
+		t.Fatalf("expected pinned/stats caches empty after reset, got pinned=%d stats=%d", pinnedCount, statsCount)
+	}
+}
+
+func TestDpiEvasionGraceWindowSuppressesFallbackDrop(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	t.Cleanup(func() {
+		dpiEvasionDropCache = origCache
+		dpiEvasionLastNetChangeMs.Store(0)
+		dpiEvasionLastHighRTTMs.Store(0)
+	})
+
+	dpiEvasionLastNetChangeMs.Store(time.Now().UnixMilli())
+	if !inNetworkGraceWindow(time.Now()) {
+		t.Fatalf("expected inNetworkGraceWindow=true immediately after network-change")
+	}
+
+	host := "104.18.32.47"
+	att := &decoyAttempt{
+		host: host,
+		sni:  "chatgpt.com",
+		drop: "ttl",
+		ttl:  10,
+	}
+	c := &decoySniConn{
+		Conn:          &fakeFastPathConn{},
+		host:          host,
+		sni:           "chatgpt.com",
+		drop:          "ttl",
+		ttl:           10,
+		allowFallback: true,
+	}
+	c.finishVerdict(att, false, false, "tcp_info_ack")
+	dpiEvasionDropCache.mu.Lock()
+	e := dpiEvasionDropCache.entries[host]
+	dpiEvasionDropCache.mu.Unlock()
+	if e != nil && (e.bad != 0 || e.ttlFails != 0 || e.struck["ttl"]) {
+		t.Fatalf("expected grace window to prevent poisoning ttl cache, got bad=%d ttlFails=%d struck=%v",
+			e.bad, e.ttlFails, e.struck)
+	}
+}
+
+func TestDpiEvasionChurnTrackerAndSSLErrorClass(t *testing.T) {
+	dpiEvasionChurnMu.Lock()
+	clear(dpiEvasionChurnTable)
+	dpiEvasionChurnMu.Unlock()
+
+	dst := "194.221.250.50:443"
+	before := statChurnWarn.Value()
+	for i := 0; i < dpiEvasionChurnThreshold; i++ {
+		recordDpiEvasionChurn(dst, 120, 0, 512, "no_answer_close")
+	}
+	if statChurnWarn.Value() <= before {
+		t.Fatalf("expected churn warning counter to increment at threshold %d", dpiEvasionChurnThreshold)
+	}
+
+	if got := classifySSLError(errors.New("tls alert"), 0, false, true); got != "alert" {
+		t.Fatalf("expected alert, got %s", got)
+	}
+	if got := classifySSLError(syscall.ECONNRESET, 0, false, false); got != "reset" {
+		t.Fatalf("expected reset, got %s", got)
+	}
+	if got := classifySSLError(errors.New("x509: certificate signed by unknown authority"), 100, false, false); got != "cert_invalid" {
+		t.Fatalf("expected cert_invalid, got %s", got)
+	}
+	if got := classifySSLError(io.EOF, 0, false, false); got != "eof" {
+		t.Fatalf("expected eof, got %s", got)
+	}
+}
+
+func TestDpiEvasionClassifyNetType(t *testing.T) {
+	cases := map[string]string{
+		"wlan0":       "wifi",
+		"rmnet_data0": "cellular",
+		"ccmni1":      "cellular",
+		"eth0":        "ethernet",
+		"tun0":        "vpn",
+		"lo":          "loopback",
+	}
+	for iface, want := range cases {
+		if got := classifyNetType(iface); got != want {
+			t.Errorf("classifyNetType(%q) = %q, want %q", iface, got, want)
+		}
+	}
+}

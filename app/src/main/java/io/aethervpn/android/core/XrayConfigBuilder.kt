@@ -115,7 +115,7 @@ object XrayConfigBuilder {
                         "settings",
                         JSONObject().apply {
                             put(
-                                "finalRules",
+                                "firewall",
                                 JSONArray().put(
                                     JSONObject().apply {
                                         put("action", "block")
@@ -167,14 +167,43 @@ object XrayConfigBuilder {
                 JSONObject().apply {
                     put(
                         "rules",
-                        JSONArray().put(
-                            JSONObject().apply {
-                                put("type", "field")
-                                put("network", "udp")
-                                put("port", "443")
-                                put("outboundTag", "block")
-                            }
-                        )
+                        JSONArray()
+                            // Block known filtering / sinkhole IPs before private subnet rules.
+                            .put(
+                                JSONObject().apply {
+                                    put("type", "field")
+                                    put("ip", JSONArray().put("10.10.34.36/32"))
+                                    put("outboundTag", "block")
+                                }
+                            )
+                            // Route private, loopback, router, and link-local ranges out of the proxy tunnel.
+                            .put(
+                                JSONObject().apply {
+                                    put("type", "field")
+                                    put(
+                                        "ip",
+                                        JSONArray()
+                                            .put("192.168.0.0/16")
+                                            .put("10.0.0.0/8")
+                                            .put("172.16.0.0/12")
+                                            .put("127.0.0.0/8")
+                                            .put("169.254.0.0/16")
+                                            .put("::1/128")
+                                            .put("fc00::/7")
+                                            .put("fe80::/10")
+                                    )
+                                    put("outboundTag", "direct")
+                                }
+                            )
+                            // Block QUIC (UDP 443) so clients cleanly fall back to HTTP/2 over TCP.
+                            .put(
+                                JSONObject().apply {
+                                    put("type", "field")
+                                    put("network", "udp")
+                                    put("port", "443")
+                                    put("outboundTag", "block")
+                                }
+                            )
                     )
                 }
             )

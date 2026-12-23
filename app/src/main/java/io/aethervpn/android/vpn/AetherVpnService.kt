@@ -57,6 +57,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Battery-first native Android full-device VpnService:
@@ -231,6 +232,7 @@ class AetherVpnService : VpnService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleMutex = Mutex()
+    private val reconnectMutex = Mutex()
 
     private lateinit var engineManager: AetherEngineManager
     private lateinit var singBoxManager: SingBoxEngineManager
@@ -240,9 +242,15 @@ class AetherVpnService : VpnService() {
     private var tunInterface: ParcelFileDescriptor? = null
     private var activeJob: Job? = null
     private var reconnectJob: Job? = null
+    private var reconnectDebounceJob: Job? = null
+    private val netEpoch = AtomicLong(0L)
+    private val reconnectGen = AtomicLong(0L)
+    private val networkSwitchDebounceMs = 2_000L
     private val backoffDelaysMs = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var activeNetworkId: Long = -1L
+    private var activeNetworkIface: String = ""
+    private var activeNetworkType: String = ""
     private var networkLostDuringSession: Boolean = false
     private var upstreamWatchdog: UpstreamProxyWatchdog? = null
     private var watchdogListener: ((String, String) -> Unit)? = null
@@ -274,9 +282,11 @@ class AetherVpnService : VpnService() {
             ACTION_DISCONNECT -> {
                 userRequestedStop = true
                 DiagnosticsLog.record("System", "User requested disconnect")
-                val pendingJobs = listOf(activeJob, reconnectJob)
+                val pendingJobs = listOf(activeJob, reconnectJob, reconnectDebounceJob)
                 activeJob = null
                 reconnectJob = null
+                reconnectDebounceJob = null
+                reconnectGen.incrementAndGet()
                 pendingJobs.forEach { it?.cancel() }
                 closeTun()
                 stopUpstreamWatchdog()
@@ -350,9 +360,11 @@ class AetherVpnService : VpnService() {
 
             ACTION_STOP_SOAR_VPN -> {
                 userRequestedStop = true
-                val pendingJobs = listOf(activeJob, reconnectJob)
+                val pendingJobs = listOf(activeJob, reconnectJob, reconnectDebounceJob)
                 activeJob = null
                 reconnectJob = null
+                reconnectDebounceJob = null
+                reconnectGen.incrementAndGet()
                 pendingJobs.forEach { it?.cancel() }
                 closeTun()
                 stopUpstreamWatchdog()
@@ -1475,20 +1487,43 @@ class AetherVpnService : VpnService() {
             override fun onAvailable(network: Network) {
                 val netId = network.networkHandle
                 runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                val iface = runCatching { cm.getLinkProperties(network)?.interfaceName.orEmpty() }.getOrDefault("")
+                val netType = classifyNetworkType(cm.getNetworkCapabilities(network), iface)
 
                 if (activeNetworkId == -1L && !networkLostDuringSession) {
                     activeNetworkId = netId
+                    activeNetworkIface = iface
+                    activeNetworkType = netType
+                    val epoch = netEpoch.incrementAndGet()
+                    SingBoxEngineManager.updateNetworkContext(iface, netType, epoch)
                     return
                 }
                 val recoveringFromLoss = networkLostDuringSession
+                val ifaceChanged = iface.isNotEmpty() && activeNetworkIface.isNotEmpty() && iface != activeNetworkIface
                 networkLostDuringSession = false
                 if (recoveringFromLoss) {
                     DiagnosticsLog.onNetworkRestored()
                 }
-                if ((recoveringFromLoss || netId != activeNetworkId) && !userRequestedStop) {
+                if ((recoveringFromLoss || netId != activeNetworkId || ifaceChanged) && !userRequestedStop) {
+                    val prevIface = activeNetworkIface.ifEmpty { "-" }
                     activeNetworkId = netId
-                    // Battery-first check: avoid tearing down a healthy tunnel on transient network events
-                    serviceScope.launch {
+                    activeNetworkIface = iface
+                    activeNetworkType = netType
+                    val epoch = netEpoch.incrementAndGet()
+                    SingBoxEngineManager.updateNetworkContext(iface, netType, epoch)
+
+                    // Cancel any pending debounce/in-flight reconnect before starting a new stability window.
+                    val gen = reconnectGen.incrementAndGet()
+                    reconnectDebounceJob?.cancel()
+                    reconnectJob?.cancel()
+                    reconnectDebounceJob = serviceScope.launch {
+                        delay(networkSwitchDebounceMs)
+                        if (userRequestedStop || gen != reconnectGen.get()) return@launch
+                        DiagnosticsLog.record(
+                            "System",
+                            "lvl=INFO comp=net epoch=$epoch iface=${iface.ifEmpty { "-" }} prev_iface=$prevIface net_type=${netType.ifEmpty { "-" }} recovering=$recoveringFromLoss"
+                        )
+                        // Battery-first check: avoid tearing down a healthy tunnel on transient network events
                         if (!recoveringFromLoss) {
                             val health = TunnelValidator.probeHealth(
                                 socksPort = socksPort,
@@ -1496,8 +1531,9 @@ class AetherVpnService : VpnService() {
                                 requireWarpOverride = requireWarpOverride,
                                 chainMode = chainMode
                             )
+                            if (gen != reconnectGen.get() || userRequestedStop) return@launch
                             if (health.isSuccess) {
-                                DiagnosticsLog.record("System", "Network changed but tunnel remains healthy; skipping reconnect")
+                                DiagnosticsLog.record("System", "Network changed (epoch=$epoch iface=${iface.ifEmpty { "-" }}) but tunnel remains healthy; skipping reconnect")
                                 return@launch
                             }
                             if (hasLoopbackUpstream && TunnelValidator.isTransientSocksFailure(health.exceptionOrNull())) {
@@ -1506,7 +1542,7 @@ class AetherVpnService : VpnService() {
                                     "Transient SOCKS5 0x01 health-check blip on local proxy chain; allowing upstream auto-reconnect to recover"
                                 )
                                 delay(4_000)
-                                if (userRequestedStop) return@launch
+                                if (userRequestedStop || gen != reconnectGen.get()) return@launch
                                 val recovered = TunnelValidator.verifyThroughSocks(
                                     socksPort = socksPort,
                                     timeoutMs = 6_000,
@@ -1520,8 +1556,9 @@ class AetherVpnService : VpnService() {
                                 }
                             }
                         }
-                        DiagnosticsLog.record("System", "Network transition requires reconnect; scheduling backoff")
-                        scheduleReconnectWithBackoff()
+                        if (userRequestedStop || gen != reconnectGen.get()) return@launch
+                        DiagnosticsLog.record("System", "lvl=WARN comp=reconnect epoch=$epoch gen=$gen iface=${iface.ifEmpty { "-" }} net_type=${netType.ifEmpty { "-" }} scheduling backoff")
+                        scheduleReconnectWithBackoff(gen)
                     }
                 }
             }
@@ -1530,6 +1567,9 @@ class AetherVpnService : VpnService() {
                 if (network.networkHandle == activeNetworkId && !userRequestedStop) {
                     activeNetworkId = -1L
                     networkLostDuringSession = true
+                    reconnectDebounceJob?.cancel()
+                    reconnectJob?.cancel()
+                    reconnectGen.incrementAndGet()
                     runCatching { setUnderlyingNetworks(null) }
                     DiagnosticsLog.onNetworkLost()
                     VpnStateStore.update(
@@ -1547,35 +1587,66 @@ class AetherVpnService : VpnService() {
         runCatching { cm.registerNetworkCallback(request, callback) }
     }
 
+    private fun classifyNetworkType(caps: NetworkCapabilities?, iface: String): String {
+        if (caps != null) {
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> return "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> return "cellular"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> return "ethernet"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> return "vpn"
+            }
+        }
+        val lower = iface.lowercase()
+        return when {
+            lower.startsWith("wlan") || lower.startsWith("wifi") -> "wifi"
+            lower.startsWith("rmnet") || lower.startsWith("ccmni") || lower.startsWith("pdp") -> "cellular"
+            lower.startsWith("eth") -> "ethernet"
+            else -> ""
+        }
+    }
+
     private fun unregisterNetworkCallback() {
         val cb = networkCallback ?: return
         networkCallback = null
         activeNetworkId = -1L
+        activeNetworkIface = ""
+        activeNetworkType = ""
         networkLostDuringSession = false
+        reconnectDebounceJob?.cancel()
+        reconnectDebounceJob = null
         DiagnosticsLog.resetNetworkState()
         val cm = getSystemService(ConnectivityManager::class.java)
         runCatching { cm?.unregisterNetworkCallback(cb) }
     }
 
-    private fun scheduleReconnectWithBackoff() {
+    private fun scheduleReconnectWithBackoff(expectedGen: Long = reconnectGen.incrementAndGet()) {
         reconnectJob?.cancel()
         reconnectJob = serviceScope.launch {
-            for ((index, delayMs) in backoffDelaysMs.withIndex()) {
-                if (userRequestedStop) return@launch
-                delay(delayMs)
-                if (userRequestedStop) return@launch
-                DiagnosticsLog.record("System", "Reconnect attempt ${index + 1}/${backoffDelaysMs.size} (backoff ${delayMs / 1000}s)")
-                connectPipeline(isReconnect = true)
-                if (VpnStateStore.state.value.phase == TunnelPhase.VPN_CONNECTED) {
-                    DiagnosticsLog.record("System", "Reconnect successful; backoff reset")
-                    return@launch
+            reconnectMutex.withLock {
+                for ((index, delayMs) in backoffDelaysMs.withIndex()) {
+                    if (userRequestedStop || expectedGen != reconnectGen.get()) return@withLock
+                    delay(delayMs)
+                    if (userRequestedStop || expectedGen != reconnectGen.get()) return@withLock
+                    DiagnosticsLog.record(
+                        "System",
+                        "lvl=INFO comp=reconnect epoch=${netEpoch.get()} gen=$expectedGen attempt=${index + 1}/${backoffDelaysMs.size} backoff_ms=$delayMs"
+                    )
+                    connectPipeline(isReconnect = true)
+                    if (expectedGen != reconnectGen.get() || userRequestedStop) return@withLock
+                    if (VpnStateStore.state.value.phase == TunnelPhase.VPN_CONNECTED) {
+                        DiagnosticsLog.record("System", "lvl=INFO comp=reconnect epoch=${netEpoch.get()} gen=$expectedGen res=ok")
+                        return@withLock
+                    }
                 }
+                DiagnosticsLog.record("System", "lvl=WARN comp=reconnect epoch=${netEpoch.get()} gen=$expectedGen res=exhausted")
             }
-            DiagnosticsLog.record("System", "All reconnect attempts exhausted; waiting for network event")
         }
     }
 
     private suspend fun failClosed(reason: String, protocolLabel: String) {
+        reconnectGen.incrementAndGet()
+        reconnectDebounceJob?.cancel()
+        reconnectDebounceJob = null
         reconnectJob?.cancel()
         stopUpstreamWatchdog()
         unregisterNetworkCallback()
@@ -1591,8 +1662,9 @@ class AetherVpnService : VpnService() {
     }
 
     private suspend fun teardownAll(clearError: Boolean) {
+        reconnectGen.incrementAndGet()
         performInstantDisconnect(
-            jobsToCancel = listOf(reconnectJob),
+            jobsToCancel = listOf(reconnectJob, reconnectDebounceJob),
             closeTunFirst = { closeTun() },
             onImmediateStateReset = {
                 stopUpstreamWatchdog()
