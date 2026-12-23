@@ -400,8 +400,8 @@ func TestDpiEvasionDropCacheAdaptiveLoop(t *testing.T) {
 	if nextDrop, fellBack, forgiven := dc.failedWithCaps("1.2.3.4", "md5", true, false, true); nextDrop != "ttl" || fellBack || !forgiven {
 		t.Fatalf("expected forgive reset after ttl/ipopt/md5 all struck, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
 	}
-	if drop, ttl := dc.pickDrop("1.2.3.4", "auto", 10, false, true); drop != "ttl" || ttl != 1 {
-		t.Fatalf("expected drop=ttl with preserved learned ttl=1 after forgive, got drop=%s ttl=%d", drop, ttl)
+	if drop, ttl := dc.pickDrop("1.2.3.4", "auto", 10, false, true); drop != "ttl" || ttl != 8 {
+		t.Fatalf("expected drop=ttl with decremented learned ttl=8 after forgive, got drop=%s ttl=%d", drop, ttl)
 	}
 
 	// Neighbor subnet seeding (/24 IPv4, /48 IPv6) marks entry as guessed.
@@ -1343,11 +1343,11 @@ func TestDpiEvasionDnsRedirectRetainsStaleGoodOnTransientFailure(t *testing.T) {
 }
 
 func TestDpiEvasionForgivePreservesLearnedHopsAndTTL(t *testing.T) {
-	if dpiEvasionVerdictWindow != 5*time.Second {
-		t.Fatalf("expected dpiEvasionVerdictWindow=5s, got %v", dpiEvasionVerdictWindow)
+	if dpiEvasionVerdictWindow != 3*time.Second {
+		t.Fatalf("expected dpiEvasionVerdictWindow=3s, got %v", dpiEvasionVerdictWindow)
 	}
-	if ttlStrikeLimit != 3 {
-		t.Fatalf("expected ttlStrikeLimit=3, got %d", ttlStrikeLimit)
+	if ttlStrikeLimit != 2 {
+		t.Fatalf("expected ttlStrikeLimit=2, got %d", ttlStrikeLimit)
 	}
 	dc := newTTLCache(16)
 	host := "104.18.32.47"
@@ -1364,9 +1364,9 @@ func TestDpiEvasionForgivePreservesLearnedHopsAndTTL(t *testing.T) {
 	e.struck["md5"] = true
 	e.bad = 4
 	e.gone = 2
-	e.ttlFails = 3
-	e.ipoptFails = 3
-	e.md5Fails = 3
+	e.ttlFails = 2
+	e.ipoptFails = 2
+	e.md5Fails = 2
 	e.drop = "md5"
 	dc.forgiveLocked(host)
 	gotHops := e.hops
@@ -1378,11 +1378,22 @@ func TestDpiEvasionForgivePreservesLearnedHopsAndTTL(t *testing.T) {
 	gotDrop := e.drop
 	dc.mu.Unlock()
 
-	if gotHops != 14 || gotTTL != 14-ttlMargin || gotMargin != ttlMargin {
-		t.Fatalf("expected learned hops/ttl/margin preserved, got hops=%d ttl=%d margin=%d", gotHops, gotTTL, gotMargin)
+	if gotHops != 14 || gotTTL != 14-ttlMargin-1 || gotMargin != ttlMargin {
+		t.Fatalf("expected learned hops/margin preserved and ttl decremented by 1, got hops=%d ttl=%d margin=%d", gotHops, gotTTL, gotMargin)
 	}
 	if gotBad != 0 || gotGone != 0 || gotStruck != 0 || gotDrop != "ttl" {
 		t.Fatalf("expected counters/strikes reset and drop=ttl, got bad=%d gone=%d struck=%d drop=%s", gotBad, gotGone, gotStruck, gotDrop)
+	}
+
+	// When e.ttl <= 1, forgiveLocked clears e.ttl and e.hops so discovery restarts.
+	dc.mu.Lock()
+	e.ttl = 1
+	e.hops = 3
+	dc.forgiveLocked(host)
+	clearedTTL, clearedHops := e.ttl, e.hops
+	dc.mu.Unlock()
+	if clearedTTL != 0 || clearedHops != 0 {
+		t.Fatalf("expected ttl<=1 forgive to clear ttl and hops, got ttl=%d hops=%d", clearedTTL, clearedHops)
 	}
 }
 
@@ -1399,11 +1410,12 @@ func TestDpiEvasionSNITTLHintCrossSubnetAndReset(t *testing.T) {
 		t.Fatalf("expected eff_ttl=%d, got %d", 13-ttlMargin, eff)
 	}
 
-	// Rotated IPs in completely different /24s inherit the SNI-scoped eff_ttl.
+	// Rotated IPs in completely different /24s inherit max(1, eff-1) safety margin.
+	wantRotated := max(1, eff-1)
 	for _, rotated := range []string{"172.64.155.209", "188.114.99.0"} {
 		drop, ttl := dpiEvasionDropCache.pickDropForSNI(rotated, "chatgpt.com", "auto", 10, false, false)
-		if drop != "ttl" || ttl != eff {
-			t.Fatalf("rotated IP %s: expected inherited (ttl, %d), got (%s, %d)", rotated, eff, drop, ttl)
+		if drop != "ttl" || ttl != wantRotated {
+			t.Fatalf("rotated IP %s: expected inherited (ttl, %d), got (%s, %d)", rotated, wantRotated, drop, ttl)
 		}
 	}
 
@@ -1412,5 +1424,112 @@ func TestDpiEvasionSNITTLHintCrossSubnetAndReset(t *testing.T) {
 	drop, ttl := dpiEvasionDropCache.pickDropForSNI("188.114.99.1", "chatgpt.com", "auto", 10, false, false)
 	if drop != "ttl" || ttl != 10 {
 		t.Fatalf("expected default (ttl, 10) after resetDpiEvasionCaches, got (%s, %d)", drop, ttl)
+	}
+}
+
+func buildTestServerHello(sid []byte) []byte {
+	hdr := make([]byte, tlsSessionIdOffset+1+len(sid))
+	hdr[0] = tlsRecordHandshake
+	hdr[1] = 0x03
+	hdr[2] = 0x03
+	hdr[tlsRecordHeaderSize] = tlsHandshakeServerHello
+	hdr[tlsSessionIdOffset] = byte(len(sid))
+	copy(hdr[tlsSessionIdOffset+1:], sid)
+	return hdr
+}
+
+func TestDpiEvasionReadDoesNotCallWorkedOnDecoyServerHello(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+	}()
+
+	host := "198.51.100.77"
+	decoySid := []byte{1, 2, 3, 4}
+	realSid := []byte{9, 8, 7, 6}
+
+	// Case 1: Echoed decoy session ID marks reached and must NOT call worked().
+	dpiEvasionDropCache.failedWithCaps(host, "ttl", false, false, false)
+	c1 := &decoySniConn{Conn: &fakeFastPathConn{readBuf: buildTestServerHello(decoySid)}}
+	c1.attempt.Store(&decoyAttempt{
+		host:     host,
+		sni:      "example.com",
+		drop:     "ttl",
+		ttl:      10,
+		decoySid: decoySid,
+		realSid:  realSid,
+		sentAt:   time.Now(),
+	})
+	buf := make([]byte, 128)
+	if _, err := c1.Read(buf); err != nil {
+		t.Fatalf("unexpected Read error: %v", err)
+	}
+	if !c1.reached.Load() || !c1.verdictDone.Load() {
+		t.Fatalf("expected decoy ServerHello to set reached=true and verdictDone=true, got reached=%t verdictDone=%t",
+			c1.reached.Load(), c1.verdictDone.Load())
+	}
+	dpiEvasionDropCache.mu.Lock()
+	e := dpiEvasionDropCache.entries[host]
+	badAfterDecoy, ttlFailsAfterDecoy, reachedAfterDecoy := e.bad, e.ttlFails, e.reachedCount
+	dpiEvasionDropCache.mu.Unlock()
+	if badAfterDecoy != 1 || ttlFailsAfterDecoy != 1 || reachedAfterDecoy != 1 {
+		t.Fatalf("worked() must not clear counters on decoy ServerHello: bad=%d ttlFails=%d reached=%d",
+			badAfterDecoy, ttlFailsAfterDecoy, reachedAfterDecoy)
+	}
+
+	// Case 2: sidLen == 0 after a swap decoy with empty decoySid is treated as decoy-reached.
+	host2 := "198.51.100.78"
+	dpiEvasionDropCache.failedWithCaps(host2, "ttl", false, false, false)
+	c2 := &decoySniConn{Conn: &fakeFastPathConn{readBuf: buildTestServerHello(nil)}}
+	c2.attempt.Store(&decoyAttempt{
+		host:     host2,
+		sni:      "example.com",
+		drop:     "ttl",
+		ttl:      10,
+		decoySid: nil,
+		realSid:  realSid,
+		sentAt:   time.Now(),
+	})
+	if _, err := c2.Read(buf); err != nil {
+		t.Fatalf("unexpected Read error: %v", err)
+	}
+	if !c2.reached.Load() || !c2.verdictDone.Load() {
+		t.Fatalf("expected sidLen==0 decoy ServerHello to set reached=true and verdictDone=true")
+	}
+	dpiEvasionDropCache.mu.Lock()
+	e2 := dpiEvasionDropCache.entries[host2]
+	bad2, ttlFails2, reached2 := e2.bad, e2.ttlFails, e2.reachedCount
+	dpiEvasionDropCache.mu.Unlock()
+	if bad2 != 1 || ttlFails2 != 1 || reached2 != 1 {
+		t.Fatalf("worked() must not clear counters on sidLen==0 decoy ServerHello: bad=%d ttlFails=%d reached=%d",
+			bad2, ttlFails2, reached2)
+	}
+
+	// Case 3: Matching real session ID calls worked() and clears counters.
+	host3 := "198.51.100.79"
+	dpiEvasionDropCache.failedWithCaps(host3, "ttl", false, false, false)
+	c3 := &decoySniConn{Conn: &fakeFastPathConn{readBuf: buildTestServerHello(realSid)}}
+	c3.attempt.Store(&decoyAttempt{
+		host:     host3,
+		sni:      "example.com",
+		drop:     "ttl",
+		ttl:      10,
+		decoySid: decoySid,
+		realSid:  realSid,
+		sentAt:   time.Now(),
+	})
+	if _, err := c3.Read(buf); err != nil {
+		t.Fatalf("unexpected Read error: %v", err)
+	}
+	if c3.reached.Load() || !c3.verdictDone.Load() {
+		t.Fatalf("expected real ServerHello to set reached=false and verdictDone=true")
+	}
+	dpiEvasionDropCache.mu.Lock()
+	e3 := dpiEvasionDropCache.entries[host3]
+	bad3, ttlFails3 := e3.bad, e3.ttlFails
+	dpiEvasionDropCache.mu.Unlock()
+	if bad3 != 0 || ttlFails3 != 0 {
+		t.Fatalf("expected worked() to clear counters on real ServerHello: bad=%d ttlFails=%d", bad3, ttlFails3)
 	}
 }

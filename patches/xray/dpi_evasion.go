@@ -52,7 +52,7 @@ const (
 	dpiEvasionDnsCacheTTL       = 90 * time.Second
 	dpiEvasionDnsNegCacheTTL    = 15 * time.Second
 	dpiEvasionWatchInterval     = 50 * time.Millisecond
-	dpiEvasionVerdictWindow     = 5 * time.Second
+	dpiEvasionVerdictWindow     = 3 * time.Second
 	dpiEvasionDropCacheMax      = 128
 	dpiEvasionNoAnswerLimit     = 2
 	// Upstream hops.go constants.
@@ -68,7 +68,7 @@ const (
 	ttlMargin       = 2
 	ttlMaxMargin    = 8
 	ttlFailLimit    = 2
-	ttlStrikeLimit  = 3
+	ttlStrikeLimit  = 2
 	ttlWait         = 4 * time.Second
 	// Upstream own.go constants.
 	foreignLookupTimeout = 3 * time.Second
@@ -1374,6 +1374,7 @@ type dropCacheEntry struct {
 	md5Fails     int
 	reachedCount int
 	lastUsed     time.Time
+	srcPrefix    netip.Prefix
 }
 
 type ttlCache struct {
@@ -1557,12 +1558,17 @@ func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
 		if dc.sniHints == nil {
 			dc.sniHints = make(map[string]*dropCacheEntry)
 		}
+		var srcPrefix netip.Prefix
+		if ip, err := netip.ParseAddr(host); err == nil {
+			srcPrefix = subnetPrefix(ip)
+		}
 		dc.sniHints[sni] = &dropCacheEntry{
 			hops:      e.hops,
 			margin:    e.margin,
 			ttl:       e.ttl,
 			expiresAt: now.Add(ttlLifetime),
 			lastUsed:  now,
+			srcPrefix: srcPrefix,
 		}
 	}
 	return eff
@@ -1617,9 +1623,17 @@ func (dc *ttlCache) pickDropForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6, 
 	e := dc.getOrCreateLocked(host)
 	if sni != "" && e.ttl == 0 && e.hops == 0 {
 		if h, ok := dc.sniHints[sni]; ok && now.Before(h.expiresAt) {
+			seedTTL := h.ttl
+			differentSubnet := true
+			if ip, err := netip.ParseAddr(host); err == nil && h.srcPrefix.IsValid() {
+				differentSubnet = subnetPrefix(ip) != h.srcPrefix
+			}
+			if differentSubnet && seedTTL > 0 {
+				seedTTL = max(1, seedTTL-1)
+			}
 			e.hops = h.hops
 			e.margin = h.margin
-			e.ttl = h.ttl
+			e.ttl = seedTTL
 			e.guessed = true
 		}
 	}
@@ -1790,6 +1804,12 @@ func (dc *ttlCache) forgiveLocked(host string) {
 	e.ipoptFails = 0
 	e.md5Fails = 0
 	e.drop = "ttl"
+	if e.ttl > 1 {
+		e.ttl--
+	} else {
+		e.ttl = 0
+		e.hops = 0
+	}
 }
 
 // forgive resets adaptive strike/failure counters for a destination while preserving
@@ -2139,6 +2159,7 @@ type decoyAttempt struct {
 	realSid     []byte
 	base        tcpBaseline
 	hasBaseline bool
+	sentAt      time.Time
 }
 
 type decoySniConn struct {
@@ -2222,21 +2243,30 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 	}
 	n, err := c.Conn.Read(p)
 	if n > 0 {
-		if att := c.attempt.Load(); att != nil {
-			c.answered.Store(true)
-			if c.verdictDone.CompareAndSwap(false, true) {
+		att := c.attempt.Load()
+		if att == nil {
+			if c.phase.Load() >= 1 && !c.respChecked.Load() {
+				c.respChecked.Store(true)
+				logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
+					-1, -1, 0, 0, "no_att")
+			}
+			return n, err
+		}
+		c.answered.Store(true)
+		if !c.respChecked.Load() {
+			c.inspectServerHello(p[:n], att)
+		}
+		if c.respChecked.Load() {
+			if c.reached.Load() {
+				if c.verdictDone.CompareAndSwap(false, true) {
+					c.stopVerdictTimer()
+				}
+			} else if c.verdictDone.CompareAndSwap(false, true) {
 				c.stopVerdictTimer()
 				dpiEvasionDropCache.worked(att.host, att.drop, att.ttl)
 			}
-			if !c.respChecked.Load() {
-				if len(att.decoySid) > 0 {
-					c.inspectServerHello(p[:n], att)
-				} else {
-					c.respChecked.Store(true)
-				}
-			}
-			c.maybeEnableFastPath()
 		}
+		c.maybeEnableFastPath()
 	}
 	return n, err
 }
@@ -2265,16 +2295,24 @@ func (c *decoySniConn) inspectServerHello(chunk []byte, att *decoyAttempt) {
 		c.respMu.Unlock()
 		return
 	}
+	firstRxMs := int64(0)
+	if !att.sentAt.IsZero() {
+		firstRxMs = time.Since(att.sentAt).Milliseconds()
+	}
 	if head[0] != tlsRecordHandshake {
 		c.respChecked.Store(true)
 		c.respHead = nil
 		c.respMu.Unlock()
+		logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
+			firstRxMs, -1, len(att.decoySid), len(att.realSid), "neither")
 		return
 	}
 	if len(head) > tlsRecordHeaderSize && head[tlsRecordHeaderSize] != tlsHandshakeServerHello {
 		c.respChecked.Store(true)
 		c.respHead = nil
 		c.respMu.Unlock()
+		logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
+			firstRxMs, -1, len(att.decoySid), len(att.realSid), "neither")
 		return
 	}
 	if len(head) <= tlsSessionIdOffset {
@@ -2282,10 +2320,26 @@ func (c *decoySniConn) inspectServerHello(chunk []byte, att *decoyAttempt) {
 		return
 	}
 	sidLen := int(head[tlsSessionIdOffset])
-	if sidLen == 0 || sidLen > 32 {
+	if sidLen == 0 {
 		c.respChecked.Store(true)
 		c.respHead = nil
 		c.respMu.Unlock()
+		if len(att.decoySid) == 0 || sidLen != len(att.realSid) {
+			logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
+				firstRxMs, sidLen, len(att.decoySid), len(att.realSid), "decoy")
+			c.onDecoyReached(att, "tls_session_id_len")
+			return
+		}
+		logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
+			firstRxMs, sidLen, len(att.decoySid), len(att.realSid), "real")
+		return
+	}
+	if sidLen > 32 {
+		c.respChecked.Store(true)
+		c.respHead = nil
+		c.respMu.Unlock()
+		logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
+			firstRxMs, sidLen, len(att.decoySid), len(att.realSid), "neither")
 		return
 	}
 	if len(head) < tlsSessionIdOffset+1+sidLen {
@@ -2297,9 +2351,25 @@ func (c *decoySniConn) inspectServerHello(chunk []byte, att *decoyAttempt) {
 	c.respHead = nil
 	c.respMu.Unlock()
 
+	match := "neither"
 	if ok && bytes.Equal(serverSid, att.decoySid) && !bytes.Equal(serverSid, att.realSid) {
+		match = "decoy"
+		logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
+			firstRxMs, sidLen, len(att.decoySid), len(att.realSid), match)
 		c.onDecoyReached(att, "tls_session_id")
+		return
 	}
+	if ok && len(att.realSid) > 0 && bytes.Equal(serverSid, att.realSid) {
+		match = "real"
+	} else if len(att.realSid) > 0 && sidLen != len(att.realSid) {
+		match = "decoy"
+		logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
+			firstRxMs, sidLen, len(att.decoySid), len(att.realSid), match)
+		c.onDecoyReached(att, "tls_session_id_len")
+		return
+	}
+	logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
+		firstRxMs, sidLen, len(att.decoySid), len(att.realSid), match)
 }
 
 func (c *decoySniConn) onDecoyReached(att *decoyAttempt, reason string) {
@@ -2355,8 +2425,10 @@ func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, 
 	if answered {
 		c.answered.Store(true)
 		if c.verdictDone.CompareAndSwap(false, true) {
-			statAnswered.Add(1)
-			dpiEvasionDropCache.worked(att.host, att.drop, att.ttl)
+			if !c.reached.Load() {
+				statAnswered.Add(1)
+				dpiEvasionDropCache.worked(att.host, att.drop, att.ttl)
+			}
 		}
 		return
 	}
@@ -2526,9 +2598,24 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 		}
 	}
 
+	decoySid, _ := tlsSessionID(plan.decoy, tlsHandshakeClientHello)
+	realSid, _ := tlsSessionID(plan.real, tlsHandshakeClientHello)
+	att := &decoyAttempt{
+		host:     c.host,
+		sni:      c.sni,
+		drop:     c.drop,
+		ttl:      c.ttl,
+		decoyLen: len(plan.decoy),
+		decoySid: copyBytes(decoySid),
+		realSid:  copyBytes(realSid),
+		sentAt:   time.Now(),
+	}
+	c.attempt.Store(att)
+
 	path, base, hasBase, queued, err := sendDecoyAndSwap(raw, plan.real, plan.decoy, c.drop, c.ttl, c.ipv6)
 	if err != nil {
 		if !queued {
+			c.attempt.Store(nil)
 			n, ferr := c.fallback(p[sent:], err.Error())
 			return sent + n, ferr
 		}
@@ -2542,22 +2629,12 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 	logDpiEvasionThrottled("fire-decoy", "fired tcp=%v mode=decoy_sni method=%s sni=%s ttl=%d drop=%s path=%s real_bytes=%d",
 		c.RemoteAddr(), plan.how, c.sni, c.ttl, c.drop, path, len(plan.real))
 
-	decoySid, _ := tlsSessionID(plan.decoy, tlsHandshakeClientHello)
-	realSid, _ := tlsSessionID(plan.real, tlsHandshakeClientHello)
-	att := &decoyAttempt{
-		host:        c.host,
-		sni:         c.sni,
-		drop:        c.drop,
-		ttl:         c.ttl,
-		decoyLen:    len(plan.decoy),
-		decoySid:    copyBytes(decoySid),
-		realSid:     copyBytes(realSid),
-		base:        base,
-		hasBaseline: hasBase,
-	}
-	c.attempt.Store(att)
 	if hasBase {
-		c.watchDecoy(raw, att)
+		att2 := *att
+		att2.base = base
+		att2.hasBaseline = true
+		c.attempt.Store(&att2)
+		c.watchDecoy(raw, &att2)
 	}
 
 	if len(plan.tail) > 0 {
@@ -2586,7 +2663,9 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 	if len(realPart) != len(decoyPart) || len(realPart) == 0 {
 		return "", base, false, false, errors.New("decoy and real payloads must have identical non-zero length")
 	}
+	tStart := time.Now()
 	buf, err := newSharedDecoyBuffer(decoyPart)
+	wmemMs := time.Since(tStart).Milliseconds()
 	if err != nil {
 		return "", base, false, false, err
 	}
@@ -2689,6 +2768,8 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 		}
 	}
 
+	preMs := time.Since(tStart).Milliseconds()
+	tPost := time.Now()
 	err = buf.send(raw)
 	if err == nil && !waitDecoyFlushedWithPoll(raw, settle, pollInterval) {
 		buf.discard = true
@@ -2701,6 +2782,10 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 	if cerr := raw.Control(func(fd uintptr) { rerr = undo(int(fd)) }); cerr != nil {
 		rerr = cerr
 	}
+	postMs := time.Since(tPost).Milliseconds()
+	swapMs := time.Since(tStart).Milliseconds()
+	logDpiEvasionThrottled("swap-timing", "swap_ms=%d settle_ms=%d rtt_ms=%d pre_ms=%d post_ms=%d wmem_ms=%d",
+		swapMs, settle.Milliseconds(), rtt.Milliseconds(), preMs, postMs, wmemMs)
 	if err == nil && rerr != nil {
 		if isBenignRestoreErr(rerr) {
 			logDpiEvasionThrottled("restore-closed", "restore ignored after %s: %v", drop, rerr)
