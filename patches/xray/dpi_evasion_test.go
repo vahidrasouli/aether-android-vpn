@@ -1427,17 +1427,6 @@ func TestDpiEvasionSNITTLHintCrossSubnetAndReset(t *testing.T) {
 	}
 }
 
-func buildTestServerHello(sid []byte) []byte {
-	hdr := make([]byte, tlsSessionIdOffset+1+len(sid))
-	hdr[0] = tlsRecordHandshake
-	hdr[1] = 0x03
-	hdr[2] = 0x03
-	hdr[tlsRecordHeaderSize] = tlsHandshakeServerHello
-	hdr[tlsSessionIdOffset] = byte(len(sid))
-	copy(hdr[tlsSessionIdOffset+1:], sid)
-	return hdr
-}
-
 func TestDpiEvasionReadDoesNotCallWorkedOnDecoyServerHello(t *testing.T) {
 	origCache := dpiEvasionDropCache
 	dpiEvasionDropCache = newTTLCache(16)
