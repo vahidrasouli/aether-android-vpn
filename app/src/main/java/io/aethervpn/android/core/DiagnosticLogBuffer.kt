@@ -355,17 +355,19 @@ class DiagnosticLogBuffer(
             }
 
             val canFoldNoisy = !isNonCollapsibleCategory(category) && isNoisyTrafficLine(clean)
-            if (canFoldNoisy && ring.isNotEmpty()) {
+            if (canFoldNoisy) {
                 val pattern = normalizeNoisyPattern(tag, clean)
-                val last = ring.last()
-                if (lastNoisyPattern == pattern && !isNonCollapsibleCategory(last.category)) {
-                    ring[ring.lastIndex] = last.copy(
-                        timestampMs = nowMs,
-                        formattedTime = formattedTime,
-                        repeatCount = last.repeatCount + 1
-                    )
-                    emitIfDueLocked(nowMs, force = false)
-                    return
+                if (ring.isNotEmpty()) {
+                    val last = ring.last()
+                    if (lastNoisyPattern == pattern && !isNonCollapsibleCategory(last.category)) {
+                        ring[ring.lastIndex] = last.copy(
+                            timestampMs = nowMs,
+                            formattedTime = formattedTime,
+                            repeatCount = last.repeatCount + 1
+                        )
+                        emitIfDueLocked(nowMs, force = false)
+                        return
+                    }
                 }
                 lastNoisyPattern = pattern
             } else {
