@@ -1943,7 +1943,7 @@ func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
 		eff = 1
 	}
 	e.ttl = eff
-	if !hadMeasured || (eff != prevTtl && e.eofFails < ttlStrikeLimit) {
+	if !hadMeasured || (eff != prevTtl && e.eofFails == 0) {
 		delete(e.struck, "ttl")
 		e.ttlFails = 0
 		e.bad = 0
@@ -2169,9 +2169,10 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 	switch drop {
 	case "ttl":
 		e.ttlFails++
-		if allowFallback && e.ttlFails >= ttlStrikeLimit {
-			// Avoid locking into ipopt/md5 fallback while initial hop discovery is still in flight.
-			if e.busy != nil && e.hops == 0 {
+		if allowFallback && (e.ttlFails >= ttlStrikeLimit || e.eofFails >= ttlStrikeLimit) {
+			// Avoid locking into ipopt/md5 fallback while initial hop discovery is still in flight,
+			// unless repeated EOFs (rx_bytes=0) have already hit ttlStrikeLimit.
+			if e.busy != nil && e.hops == 0 && e.eofFails < ttlStrikeLimit {
 				return drop, false, false
 			}
 			e.struck["ttl"] = true
@@ -3001,7 +3002,9 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 				}
 			} else if c.verdictDone.CompareAndSwap(false, true) {
 				c.stopVerdictTimer()
-				dpiEvasionDropCache.worked(att.host, att.drop, att.ttl)
+				if !c.sawAlert.Load() {
+					dpiEvasionDropCache.worked(att.host, att.drop, att.ttl)
+				}
 			}
 		}
 		c.maybeEnableFastPath()
@@ -3180,7 +3183,7 @@ func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, 
 	if answered {
 		c.answered.Store(true)
 		if c.verdictDone.CompareAndSwap(false, true) {
-			if !c.reached.Load() {
+			if !c.reached.Load() && c.respChecked.Load() && !c.sawAlert.Load() {
 				statAnswered.Add(1)
 				dpiEvasionDropCache.worked(att.host, att.drop, att.ttl)
 			}

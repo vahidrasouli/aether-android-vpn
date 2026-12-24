@@ -1798,3 +1798,44 @@ func TestDpiEvasionFallbackDropNotRevertedByHopsMeasured(t *testing.T) {
 		t.Fatalf("expected fallback drop=ipopt preserved with updated (ttl=13, hops=14), got (%s, %d, %d)", drop, ttl, hops)
 	}
 }
+
+func TestDpiEvasionConsecutiveEOFsTriggerFallbackDrop(t *testing.T) {
+	dc := newTTLCache(16)
+	host := "172.64.155.209"
+	sni := "chatgpt.com"
+
+	// Simulate cellular rmnet0 start: default ttl=10, no hops yet.
+	// First EOF at ttl=10 steps 10 -> 11 with eof_fails=1 and stays on ttl.
+	next, stepped, count := dc.recordEOF(host, 10)
+	if !stepped || next != 11 || count != 1 {
+		t.Fatalf("first EOF: expected (11, true, 1), got (%d, %t, %d)", next, stepped, count)
+	}
+	nextDrop, fellBack, forgiven := dc.failedWithCaps(host, "ttl", true, false, false)
+	if fellBack || forgiven || nextDrop != "ttl" {
+		t.Fatalf("first EOF should stay on ttl, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+
+	// Simulate a mid-failure hop measurement changing eff_ttl; must NOT wipe ttlFails/eofFails.
+	dc.recordMeasuredForSNI(host, sni, 14)
+
+	// Simulate a busy hop probe still in flight; repeated EOFs hitting ttlStrikeLimit must still fall back.
+	done, leader := dc.tryAcquireBusy(host)
+	if leader {
+		defer done()
+	}
+
+	// Second consecutive EOF at ttl=11 must increment eof_fails to 2 (NOT stuck at 1)
+	// and trigger fallback-drop from ttl to ipopt.
+	next, stepped, count = dc.recordEOF(host, 11)
+	if !stepped || next != 13 || count != 2 {
+		t.Fatalf("second EOF: expected (13, true, 2), got (%d, %t, %d)", next, stepped, count)
+	}
+	nextDrop, fellBack, forgiven = dc.failedWithCaps(host, "ttl", true, false, false)
+	if !fellBack || forgiven || nextDrop != "ipopt" {
+		t.Fatalf("second EOF must fall back ttl -> ipopt, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+	if drop, _ := dc.pickDropForSNI(host, sni, "auto", 10, false, false); drop != "ipopt" {
+		t.Fatalf("expected active drop=ipopt after consecutive EOFs, got %s", drop)
+	}
+}
+

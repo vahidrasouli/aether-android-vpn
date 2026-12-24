@@ -1,5 +1,6 @@
 package io.aethervpn.android.core
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -75,5 +76,69 @@ class XrayDeltaUpdaterTest {
         assertTrue(res.isFailure)
         assertTrue(res.exceptionOrNull()?.message?.contains("Base binary SHA-256 mismatch") == true)
         assertEquals("existing-good", output.readText())
+    }
+
+    @Test
+    fun updateManagerXrayDeltaIntegrationHandlesCurrentMissingAndMismatch() = runBlocking {
+        val base = tmpDir.newFile("libxray-base.so").apply { writeText("base-bytes-b175") }
+        val baseSha = BsPatch.sha256Hex(base)
+        val out = File(tmpDir.root, "updates/libxray.so")
+        val cacheDir = tmpDir.newFolder("cache")
+
+        val manifestForMissing = sampleManifestJson()
+        val missingRes = UpdateManager.checkAndApplyXrayDelta(
+            baseXrayFile = null,
+            outputFile = out,
+            cacheDir = cacheDir,
+            manifestFetcher = { manifestForMissing }
+        )
+        assertTrue(missingRes is UpdateManager.XrayDeltaResult.FallbackToFull)
+        assertEquals("no_base_binary", (missingRes as UpdateManager.XrayDeltaResult.FallbackToFull).reason)
+
+        val currentManifest = """
+            {
+              "toVersionCode": 176,
+              "fullAssetName": "libxray-arm64-b176.so",
+              "fullSize": 13000000,
+              "targetSha256": "$baseSha",
+              "patches": []
+            }
+        """.trimIndent()
+        val currentRes = UpdateManager.checkAndApplyXrayDelta(
+            baseXrayFile = base,
+            outputFile = out,
+            cacheDir = cacheDir,
+            manifestFetcher = { currentManifest }
+        )
+        assertTrue(currentRes is UpdateManager.XrayDeltaResult.AlreadyCurrent)
+        assertEquals(baseSha, (currentRes as UpdateManager.XrayDeltaResult.AlreadyCurrent).sha256)
+
+        val badPatchFile = tmpDir.newFile("bad.patch").apply { writeText("corrupt-patch-bytes") }
+        val mismatchManifest = """
+            {
+              "toVersionCode": 176,
+              "fullAssetName": "libxray-arm64-b176.so",
+              "fullSize": 13000000,
+              "targetSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "patches": [
+                {
+                  "fromVersionCode": 175,
+                  "fromSha256": "$baseSha",
+                  "patchAssetName": "xray-delta-b175-to-b176.patch",
+                  "patchSize": 100,
+                  "patchSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ]
+            }
+        """.trimIndent()
+        val mismatchRes = UpdateManager.checkAndApplyXrayDelta(
+            baseXrayFile = base,
+            outputFile = out,
+            cacheDir = cacheDir,
+            manifestFetcher = { mismatchManifest },
+            patchDownloader = { _, _, _ -> Result.success(badPatchFile) }
+        )
+        assertTrue(mismatchRes is UpdateManager.XrayDeltaResult.FallbackToFull)
+        assertTrue((mismatchRes as UpdateManager.XrayDeltaResult.FallbackToFull).reason.startsWith("patch_apply_failed:"))
     }
 }

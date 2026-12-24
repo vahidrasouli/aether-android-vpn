@@ -12,7 +12,7 @@ import javax.net.ssl.SSLSocket
 
 enum class QuickSwitchMode(val label: String) {
     WARP("WARP"),
-    WARP_TO_SINGBOX("WARP → Sing-box"),
+    WARP_TO_SINGBOX("WARP → Xray"),
     SOAR("Soar"),
     PSIPHON("Psiphon");
 
@@ -91,7 +91,7 @@ object RoutePipelineFormatter {
         if (config.singBoxEnabled) {
             val profileSegment = activeProfile?.let {
                 "${it.name} (${shortProtocolTag(it.protocol)})"
-            } ?: "Sing-box"
+            } ?: "Xray"
             return when (config.chainMode) {
                 ChainMode.SINGBOX_ONLY -> "Device$ARROW$profileSegment"
                 ChainMode.WARP_TO_SINGBOX -> "Device${ARROW}WARP$ARROW$profileSegment"

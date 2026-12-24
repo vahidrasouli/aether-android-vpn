@@ -596,7 +596,7 @@ class AetherVpnService : VpnService() {
                 )
                 if (sbResult.isFailure) {
                     return@withLock Result.failure(
-                        sbResult.exceptionOrNull() ?: IllegalStateException("Sing-box core failed")
+                        sbResult.exceptionOrNull() ?: IllegalStateException("Xray core failed")
                     )
                 }
 
@@ -642,7 +642,7 @@ class AetherVpnService : VpnService() {
                 if (sbResult.isFailure) {
                     engineManager.stop()
                     return@withLock Result.failure(
-                        sbResult.exceptionOrNull() ?: IllegalStateException("Sing-box core failed")
+                        sbResult.exceptionOrNull() ?: IllegalStateException("Xray core failed")
                     )
                 }
             }
@@ -690,7 +690,7 @@ class AetherVpnService : VpnService() {
                 )
             tunInterface = pfd
 
-            val isCellular = activeNetworkType == "cellular"
+            val isCellular = isActiveUnderlyingCellular()
             val tunMtu = config.effectiveTunMtuForNetwork(isCellular)
             DiagnosticsLog.record(
                 "Tunnel",
@@ -735,7 +735,7 @@ class AetherVpnService : VpnService() {
             )
             startUpstreamWatchdog(config)
             DiagnosticsLog.record(
-                "SingBox",
+                "Xray",
                 "Connected (${plan.chainMode.label} • ${activeProfile.name}) | IP=${verified.publicIp} | WARP=${verified.warpStatus} | Colo=${verified.colo} | ${verified.latencyMs}ms"
             )
 
@@ -745,7 +745,7 @@ class AetherVpnService : VpnService() {
                     protocolLabel = plan.protocolLabel,
                     gatewayLabel = activeProfile.name,
                     verifiedPublicIp = verified.publicIp,
-                    warpStatus = if (plan.requireWarpValidation) verified.warpStatus else "sing-box",
+                    warpStatus = if (plan.requireWarpValidation) verified.warpStatus else "xray",
                     colo = verified.colo,
                     countryCode = verified.countryCode.ifBlank { null },
                     latencyMs = verified.latencyMs,
@@ -875,7 +875,7 @@ class AetherVpnService : VpnService() {
             tunInterface = pfd
 
             // 3. Start single managed HEV SOCKS5 Tunnel bridging TUN fd -> egress SOCKS5 port (1819 or 1821)
-            val isCellular = activeNetworkType == "cellular"
+            val isCellular = isActiveUnderlyingCellular()
             val tunMtu = config.effectiveTunMtuForNetwork(isCellular)
             DiagnosticsLog.record(
                 "Tunnel",
@@ -969,8 +969,8 @@ class AetherVpnService : VpnService() {
             if (config.singBoxEnabled) {
                 val activeProfile = SingBoxProfileRepository.load(filesDir).activeProfile
                 if (activeProfile == null) {
-                    val msg = "No Sing-box profile selected"
-                    DiagnosticsLog.record("SingBox", msg)
+                    val msg = "No Xray profile selected"
+                    DiagnosticsLog.record("Xray", msg)
                     VpnStateStore.reportError(msg, config.chainMode.label)
                     if (!isTunRunning) {
                         stopForegroundCompat()
@@ -1043,7 +1043,7 @@ class AetherVpnService : VpnService() {
                 if (chainError != null) {
                     stopEnginesInReverseOrder()
                     val err = formatException(chainError)
-                    DiagnosticsLog.record("SingBox", "Standalone Core failed: $err")
+                    DiagnosticsLog.record("Xray", "Standalone Core failed: $err")
                     VpnStateStore.reportError(err, plan.protocolLabel)
                     if (!isTunRunning) {
                         stopForegroundCompat()
@@ -1215,8 +1215,30 @@ class AetherVpnService : VpnService() {
         }
     }
 
+    private fun isActiveUnderlyingCellular(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java)
+            ?: return activeNetworkType == "cellular"
+        val net = findBestUnderlyingNetwork(cm) ?: cm.activeNetwork
+        if (net != null) {
+            val caps = runCatching { cm.getNetworkCapabilities(net) }.getOrNull()
+            val iface = runCatching { cm.getLinkProperties(net)?.interfaceName.orEmpty() }.getOrDefault("")
+            val isCell = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true ||
+                classifyNetworkType(caps, iface) == "cellular"
+            if (activeNetworkType.isEmpty()) {
+                val liveType = classifyNetworkType(caps, iface)
+                if (liveType.isNotEmpty()) activeNetworkType = liveType
+            }
+            if (activeNetworkIface.isEmpty() && iface.isNotEmpty()) {
+                activeNetworkIface = iface
+            }
+            return isCell
+        }
+        return activeNetworkType == "cellular"
+    }
+
     private fun establishTun(config: VpnConfig): ParcelFileDescriptor? {
-        val tunMtu = config.effectiveTunMtuForNetwork(activeNetworkType == "cellular")
+        val isCellular = isActiveUnderlyingCellular()
+        val tunMtu = config.effectiveTunMtuForNetwork(isCellular)
         val builder = Builder()
             .setSession("DISCOVERED VPN")
             .setMtu(tunMtu)

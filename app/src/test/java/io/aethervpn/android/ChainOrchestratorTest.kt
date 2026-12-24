@@ -291,49 +291,49 @@ class ChainOrchestratorTest {
         )
 
         assertEquals(
-            "TUN (172.19.0.1) -> HEV -> Aether WARP (127.0.0.1:1819) -> Sing-box (127.0.0.1:1825) -> vmess (ws+tls)",
+            "TUN (172.19.0.1) -> HEV -> Aether WARP (127.0.0.1:1819) -> Xray (127.0.0.1:1825) -> vmess (ws+tls)",
             ChainOrchestrator.formatTopology(
                 VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_TO_WARP),
                 vmessProfile
             )
         )
         assertEquals(
-            "TUN (172.19.0.1) -> HEV -> Sing-box (127.0.0.1:1825) -> vless (tcp+tls)",
+            "TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (tcp+tls)",
             ChainOrchestrator.formatTopology(
                 VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_ONLY),
                 vlessProfile
             )
         )
         assertEquals(
-            "TUN (172.19.0.1) -> HEV -> Psiphon (127.0.0.1:1821) -> Sing-box (127.0.0.1:1825) -> vless (tcp+tls)",
+            "TUN (172.19.0.1) -> HEV -> Psiphon (127.0.0.1:1821) -> Xray (127.0.0.1:1825) -> vless (tcp+tls)",
             ChainOrchestrator.formatTopology(
                 VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_TO_PSIPHON),
                 vlessProfile
             )
         )
         assertEquals(
-            "TUN (172.19.0.1) -> HEV -> Psiphon (127.0.0.1:1821) -> Aether WARP (127.0.0.1:1819) -> Sing-box (127.0.0.1:1825) -> vless (tcp+tls)",
+            "TUN (172.19.0.1) -> HEV -> Psiphon (127.0.0.1:1821) -> Aether WARP (127.0.0.1:1819) -> Xray (127.0.0.1:1825) -> vless (tcp+tls)",
             ChainOrchestrator.formatTopology(
                 VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_TO_WARP_TO_PSIPHON),
                 vlessProfile
             )
         )
         assertEquals(
-            "TUN (172.19.0.1) -> HEV -> Aether WARP (127.0.0.1:1819) -> Psiphon (127.0.0.1:1821) -> Sing-box (127.0.0.1:1825) -> vless (tcp+tls)",
+            "TUN (172.19.0.1) -> HEV -> Aether WARP (127.0.0.1:1819) -> Psiphon (127.0.0.1:1821) -> Xray (127.0.0.1:1825) -> vless (tcp+tls)",
             ChainOrchestrator.formatTopology(
                 VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_TO_PSIPHON_TO_WARP),
                 vlessProfile
             )
         )
         assertEquals(
-            "TUN (172.19.0.1) -> HEV -> Sing-box (127.0.0.1:1825) -> Aether WARP (127.0.0.1:1819) -> vless (tcp+tls)",
+            "TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> Aether WARP (127.0.0.1:1819) -> vless (tcp+tls)",
             ChainOrchestrator.formatTopology(
                 VpnConfig(singBoxEnabled = true, chainMode = ChainMode.WARP_TO_SINGBOX),
                 vlessProfile
             )
         )
         assertEquals(
-            "TUN (172.19.0.1) -> HEV -> Sing-box (127.0.0.1:1825) -> Psiphon (127.0.0.1:1821) -> vless (tcp+tls)",
+            "TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> Psiphon (127.0.0.1:1821) -> vless (tcp+tls)",
             ChainOrchestrator.formatTopology(
                 VpnConfig(singBoxEnabled = true, chainMode = ChainMode.PSIPHON_TO_SINGBOX),
                 vlessProfile

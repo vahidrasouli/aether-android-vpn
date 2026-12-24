@@ -66,7 +66,7 @@ enum class ChainMode(
     val isSingBoxFinalEgress: Boolean
 ) {
     SINGBOX_ONLY(
-        label = "Sing-box Only",
+        label = "Xray Only",
         description = "TUN → Sing-box:1825",
         tunTargetPort = 1825,
         startSingBoxFirst = true,

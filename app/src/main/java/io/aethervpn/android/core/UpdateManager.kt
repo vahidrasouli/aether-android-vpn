@@ -296,6 +296,84 @@ object UpdateManager {
         "https://github.com/vahidrasouli/aether-android-vpn/releases/download/debug-latest"
     const val GITHUB_DEBUG_MANIFEST_CDN_URL =
         "$GITHUB_DEBUG_CDN_BASE_URL/delta-manifest.json"
+    const val GITHUB_DEBUG_XRAY_MANIFEST_CDN_URL =
+        "$GITHUB_DEBUG_CDN_BASE_URL/${XrayDeltaUpdater.MANIFEST_ASSET_NAME}"
+
+    sealed class XrayDeltaResult {
+        data class AlreadyCurrent(val sha256: String) : XrayDeltaResult()
+        data class Patched(val outputFile: File, val entry: XrayDeltaUpdater.PatchEntry) : XrayDeltaResult()
+        data class FallbackToFull(val reason: String) : XrayDeltaResult()
+    }
+
+    /**
+     * Checks `xray-delta-manifest.json` for a standalone `libxray.so` binary delta patch against
+     * [baseXrayFile], downloads and applies it via [XrayDeltaUpdater.applyDeltaPatch] with full
+     * SHA-256 verification, and returns [XrayDeltaResult.FallbackToFull] on any mismatch,
+     * missing base binary, or download error.
+     */
+    suspend fun checkAndApplyXrayDelta(
+        baseXrayFile: File?,
+        outputFile: File,
+        cacheDir: File,
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        manifestUrl: String = GITHUB_DEBUG_XRAY_MANIFEST_CDN_URL,
+        manifestFetcher: suspend (String) -> String? = { url -> fetchTextSafely(url, currentVersion) },
+        patchDownloader: suspend (String, String, Long) -> Result<File> = { url, fileName, expectedSize ->
+            downloadApk(
+                downloadUrl = url,
+                fileName = fileName,
+                cacheDir = cacheDir,
+                expectedTotalBytes = expectedSize,
+                preservePartialOnCancel = false,
+                onProgress = {}
+            )
+        }
+    ): XrayDeltaResult {
+        val manifestJson = runCatching { manifestFetcher(manifestUrl) }.getOrNull()
+            ?: return XrayDeltaResult.FallbackToFull("manifest_unavailable")
+        val manifest = XrayDeltaUpdater.parseManifest(manifestJson).getOrElse {
+            return XrayDeltaResult.FallbackToFull("invalid_manifest")
+        }
+        val installedSha = withContext(Dispatchers.IO) {
+            baseXrayFile?.takeIf { it.isFile }?.let { BsPatch.sha256Hex(it) }
+        }
+        return when (val plan = XrayDeltaUpdater.selectUpdatePlan(manifest, installedSha)) {
+            is XrayDeltaUpdater.UpdatePlan.AlreadyCurrent ->
+                XrayDeltaResult.AlreadyCurrent(plan.sha256)
+            is XrayDeltaUpdater.UpdatePlan.FullDownload ->
+                XrayDeltaResult.FallbackToFull(plan.reason)
+            is XrayDeltaUpdater.UpdatePlan.DeltaPatch -> {
+                val base = baseXrayFile?.takeIf { it.isFile }
+                    ?: return XrayDeltaResult.FallbackToFull("no_base_binary")
+                val cdnBaseUrl = manifestUrl.substringBefore('?').substringBeforeLast('/')
+                val patchUrl = "$cdnBaseUrl/${plan.entry.patchAssetName}"
+                val patchRes = patchDownloader(patchUrl, plan.entry.patchAssetName, plan.entry.patchSize)
+                val patchFile = patchRes.getOrElse {
+                    return XrayDeltaResult.FallbackToFull("patch_download_failed")
+                }
+                try {
+                    val applied = withContext(Dispatchers.IO) {
+                        XrayDeltaUpdater.applyDeltaPatch(
+                            baseBinaryFile = base,
+                            patchFile = patchFile,
+                            expectedBaseSha256 = plan.entry.fromSha256,
+                            expectedPatchSha256 = plan.entry.patchSha256,
+                            expectedTargetSha256 = plan.targetSha256,
+                            outputFile = outputFile
+                        )
+                    }
+                    applied.fold(
+                        onSuccess = { out -> XrayDeltaResult.Patched(out, plan.entry) },
+                        onFailure = { err ->
+                            XrayDeltaResult.FallbackToFull("patch_apply_failed: ${err.message ?: "unknown"}")
+                        }
+                    )
+                } finally {
+                    runCatching { patchFile.delete() }
+                }
+            }
+        }
+    }
     const val PREFS_UPDATER = "aether_updater"
     const val KEY_LAST_SILENT_CDN_CHECK_MS = "last_silent_cdn_check_ms"
     const val SILENT_CHECK_INTERVAL_MS = 4L * 60L * 60L * 1000L // 4 hours
@@ -957,6 +1035,25 @@ object UpdateManager {
         val targetVersionCode = delta?.toVersionCode ?: -1
         val matchedPatch = delta?.matchedPatch
         val baseApkFile = baseApkPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+
+        if (release.tagName == "debug-latest" && baseApkFile != null) {
+            val baseXrayCandidate = baseApkFile.parentFile?.let { File(it, "lib/arm64-v8a/${XrayConfigBuilder.BINARY_NAME}") }
+                ?.takeIf { it.isFile }
+            val stagedXrayOut = File(File(cacheDir, "updates"), XrayConfigBuilder.BINARY_NAME)
+            val xrayDeltaResult = checkAndApplyXrayDelta(
+                baseXrayFile = baseXrayCandidate,
+                outputFile = stagedXrayOut,
+                cacheDir = cacheDir
+            )
+            when (xrayDeltaResult) {
+                is XrayDeltaResult.AlreadyCurrent ->
+                    DiagnosticsLog.record("Update", "libxray.so already current (sha=${xrayDeltaResult.sha256.take(12)})")
+                is XrayDeltaResult.Patched ->
+                    DiagnosticsLog.record("Update", "libxray.so delta applied (${xrayDeltaResult.entry.patchAssetName})")
+                is XrayDeltaResult.FallbackToFull ->
+                    DiagnosticsLog.record("Update", "libxray.so delta skipped (${xrayDeltaResult.reason}); using APK update")
+            }
+        }
 
         if (delta != null &&
             matchedPatch != null &&

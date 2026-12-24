@@ -86,7 +86,7 @@ object ChainOrchestrator {
         }
 
         val protoLabel = when (mode) {
-            ChainMode.SINGBOX_ONLY -> "Sing-box ($profileProtocol)"
+            ChainMode.SINGBOX_ONLY -> "Xray ($profileProtocol)"
             else -> "${mode.label} ($profileProtocol)"
         }
 
@@ -107,7 +107,7 @@ object ChainOrchestrator {
         val prefix = "TUN (${VpnConfig.TUN_IPV4_ADDRESS}) -> HEV"
         val warpHop = "Aether WARP (${VpnConfig.LOOPBACK_HOST}:${VpnConfig.DEFAULT_SOCKS_PORT})"
         val psiphonHop = "Psiphon (${VpnConfig.LOOPBACK_HOST}:${VpnConfig.PSIPHON_SOCKS_PORT})"
-        val singBoxHop = "Sing-box (${VpnConfig.LOOPBACK_HOST}:${VpnConfig.SING_BOX_SOCKS_PORT})"
+        val singBoxHop = "Xray (${VpnConfig.LOOPBACK_HOST}:${VpnConfig.SING_BOX_SOCKS_PORT})"
         val outboundDesc = activeProfile?.let {
             SingBoxConfigParser.formatOutboundDescriptor(it.rawUriOrJson, it.protocol)
         } ?: "none"

@@ -1171,12 +1171,13 @@ class SingBoxTuningTest {
         assertTrue(SingBoxEngineManager.shouldUseXray(ssUri, hasXrayBinary = true))
         assertTrue(SingBoxEngineManager.shouldUseXray(xrayRawJson, hasXrayBinary = true))
 
-        // Fallback to libsing-box.so when binary is missing
+        // Xray-only: missing binary or unsupported protocols do not route to sing-box
         assertFalse(SingBoxEngineManager.shouldUseXray(vlessXhttp, hasXrayBinary = false))
 
-        // Legacy/non-Xray protocols and raw sing-box JSON stay on libsing-box.so
+        // Legacy/non-Xray protocols and raw sing-box JSON are rejected cleanly
         for (legacy in listOf(
             "hysteria2://pass@example.com:443",
+            "hysteria://pass@example.com:443",
             "hy2://pass@example.com:443",
             "tuic://uuid:pass@example.com:443",
             "wg://example.com:51820",
@@ -1188,6 +1189,7 @@ class SingBoxTuningTest {
             assertFalse(XrayConfigBuilder.isXrayCompatible(legacy))
             assertFalse(SingBoxEngineManager.shouldUseXray(legacy, hasXrayBinary = true))
         }
+        assertTrue(SingBoxEngineManager.UNSUPPORTED_PROTOCOL_ERROR.contains("Xray-core"))
     }
 
     @Test
