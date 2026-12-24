@@ -31,6 +31,7 @@ import java.nio.file.StandardOpenOption
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicLongArray
+import java.util.zip.Deflater
 import kotlin.coroutines.coroutineContext
 
 data class SemVer(
@@ -163,13 +164,36 @@ data class DeltaPatchEntry(
     val patchDownloadUrl: String? = null
 )
 
+data class SplitDeltaPatchEntry(
+    val fromVersionCode: Int,
+    val apkNoXrayPatchAssetName: String,
+    val apkNoXrayPatchSize: Long,
+    val apkNoXrayPatchSha256: String,
+    val apkNoXrayPatchDownloadUrl: String? = null,
+    val xrayPatchAssetName: String,
+    val xrayPatchSize: Long,
+    val xrayPatchSha256: String,
+    val xrayPatchDownloadUrl: String? = null,
+    val xrayUnchanged: Boolean,
+    val combinedSize: Long,
+    val oldXrayDataOffset: Long,
+    val oldXrayCompressedSize: Long,
+    val newXrayDataOffset: Long,
+    val newXrayCompressedSize: Long,
+    val newXrayCompressedSha256: String,
+    val newXrayRawSha256: String,
+    val xrayDeflateLevel: Int,
+    val xrayDeflateMemLevel: Int = 8
+)
+
 data class DeltaManifest(
     val toVersionCode: Int,
     val toVersionName: String,
     val fullAssetName: String,
     val fullSize: Long,
     val targetApkSha256: String,
-    val matchedPatch: DeltaPatchEntry? = null
+    val matchedPatch: DeltaPatchEntry? = null,
+    val matchedSplitPatch: SplitDeltaPatchEntry? = null
 )
 
 data class ReleaseInfo(
@@ -715,13 +739,82 @@ object UpdateManager {
             }
         }
 
+        var matchedSplitPatch: SplitDeltaPatchEntry? = null
+        val splitArray = obj.optJSONArray("splitPatches")
+        if (splitArray != null && currentVersionCode in 1 until toCode) {
+            for (i in 0 until splitArray.length()) {
+                val entry = splitArray.optJSONObject(i) ?: continue
+                val fromCode = entry.optInt("fromVersionCode", -1)
+                if (fromCode != currentVersionCode) continue
+                val apkPatchName = entry.optString("apkNoXrayPatchAssetName", "").trim()
+                val apkPatchSize = entry.optLong("apkNoXrayPatchSize", -1L)
+                val apkPatchSha = entry.optString("apkNoXrayPatchSha256", "").trim().lowercase()
+                val apkPatchUrl = assetUrls[apkPatchName]?.takeIf { it.isNotBlank() }
+
+                val xrayUnchanged = entry.optBoolean("xrayUnchanged", false)
+                val xrayPatchName = entry.optString("xrayPatchAssetName", "").trim()
+                val xrayPatchSize = entry.optLong("xrayPatchSize", if (xrayUnchanged) 0L else -1L)
+                val xrayPatchSha = entry.optString("xrayPatchSha256", "").trim().lowercase()
+                val xrayPatchUrl = if (xrayUnchanged) null else assetUrls[xrayPatchName]?.takeIf { it.isNotBlank() }
+
+                val oldOffset = entry.optLong("oldXrayDataOffset", -1L)
+                val oldCompSize = entry.optLong("oldXrayCompressedSize", -1L)
+                val newOffset = entry.optLong("newXrayDataOffset", -1L)
+                val newCompSize = entry.optLong("newXrayCompressedSize", -1L)
+                val newCompSha = entry.optString("newXrayCompressedSha256", "").trim().lowercase()
+                val newRawSha = entry.optString("newXrayRawSha256", "").trim().lowercase()
+                val deflateLevel = entry.optInt("xrayDeflateLevel", -1)
+                val deflateMemLevel = entry.optInt("xrayDeflateMemLevel", 8)
+                val combinedSize = entry.optLong("combinedSize", apkPatchSize + xrayPatchSize.coerceAtLeast(0L))
+
+                val xrayOk = xrayUnchanged ||
+                    (xrayPatchName.isNotEmpty() && xrayPatchSize > 0L && xrayPatchSha.length == 64 && xrayPatchUrl != null && deflateLevel in 1..9 && deflateMemLevel == 8 && newRawSha.length == 64)
+                if (apkPatchName.isNotEmpty() &&
+                    apkPatchSize > 0L &&
+                    apkPatchSha.length == 64 &&
+                    apkPatchUrl != null &&
+                    xrayOk &&
+                    oldOffset >= 0L &&
+                    oldCompSize >= 0L &&
+                    newOffset >= 0L &&
+                    newCompSize > 0L &&
+                    newCompSha.length == 64 &&
+                    combinedSize > 0L
+                ) {
+                    matchedSplitPatch = SplitDeltaPatchEntry(
+                        fromVersionCode = fromCode,
+                        apkNoXrayPatchAssetName = apkPatchName,
+                        apkNoXrayPatchSize = apkPatchSize,
+                        apkNoXrayPatchSha256 = apkPatchSha,
+                        apkNoXrayPatchDownloadUrl = apkPatchUrl,
+                        xrayPatchAssetName = xrayPatchName,
+                        xrayPatchSize = xrayPatchSize,
+                        xrayPatchSha256 = xrayPatchSha,
+                        xrayPatchDownloadUrl = xrayPatchUrl,
+                        xrayUnchanged = xrayUnchanged,
+                        combinedSize = combinedSize,
+                        oldXrayDataOffset = oldOffset,
+                        oldXrayCompressedSize = oldCompSize,
+                        newXrayDataOffset = newOffset,
+                        newXrayCompressedSize = newCompSize,
+                        newXrayCompressedSha256 = newCompSha,
+                        newXrayRawSha256 = newRawSha,
+                        xrayDeflateLevel = deflateLevel,
+                        xrayDeflateMemLevel = deflateMemLevel
+                    )
+                    break
+                }
+            }
+        }
+
         return DeltaManifest(
             toVersionCode = toCode,
             toVersionName = toVersionName,
             fullAssetName = fullName,
             fullSize = fullSize,
             targetApkSha256 = sha256,
-            matchedPatch = matchedPatch
+            matchedPatch = matchedPatch,
+            matchedSplitPatch = matchedSplitPatch
         )
     }
 
@@ -1023,6 +1116,188 @@ object UpdateManager {
         }
     }
 
+    internal fun shouldPreferSplitDelta(
+        delta: DeltaManifest?,
+        currentVersionCode: Int
+    ): Boolean {
+        if (delta == null) return false
+        val split = delta.matchedSplitPatch ?: return false
+        if (split.fromVersionCode != currentVersionCode || delta.toVersionCode <= currentVersionCode) {
+            return false
+        }
+        val fullPatchSize = delta.matchedPatch?.patchSize
+        return if (fullPatchSize != null && fullPatchSize > 0L) {
+            split.combinedSize < fullPatchSize
+        } else {
+            split.combinedSize < delta.fullSize
+        }
+    }
+
+    internal fun deflateRaw(inputFile: File, outputFile: File, level: Int): File {
+        require(level in 1..9) { "Unsupported deflate level: $level" }
+        val deflater = Deflater(level, true)
+        try {
+            val inBuf = ByteArray(64 * 1024)
+            val outBuf = ByteArray(64 * 1024)
+            FileInputStream(inputFile).use { fis ->
+                FileOutputStream(outputFile).use { fos ->
+                    while (true) {
+                        val read = fis.read(inBuf)
+                        if (read < 0) break
+                        if (read == 0) continue
+                        deflater.setInput(inBuf, 0, read)
+                        while (!deflater.needsInput()) {
+                            val count = deflater.deflate(outBuf)
+                            if (count > 0) fos.write(outBuf, 0, count)
+                        }
+                    }
+                    deflater.finish()
+                    while (!deflater.finished()) {
+                        val count = deflater.deflate(outBuf)
+                        if (count > 0) fos.write(outBuf, 0, count)
+                    }
+                }
+            }
+        } finally {
+            deflater.end()
+        }
+        return outputFile
+    }
+
+    private fun copyFileRange(src: File, startOffset: Long, length: Long, dst: FileOutputStream) {
+        if (length <= 0L) return
+        RandomAccessFile(src, "r").use { raf ->
+            raf.seek(startOffset)
+            var remaining = length
+            val buf = ByteArray(64 * 1024)
+            while (remaining > 0L) {
+                val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                val read = raf.read(buf, 0, toRead)
+                if (read < 0) {
+                    throw IllegalStateException("Unexpected EOF reading ${src.name} at offset $startOffset")
+                }
+                dst.write(buf, 0, read)
+                remaining -= read.toLong()
+            }
+        }
+    }
+
+    /**
+     * Reconstructs the exact bit-for-bit signed target APK from:
+     * 1. [baseApkFile] with `lib/arm64-v8a/libxray.so` raw data slice removed + [apkNoXrayPatchFile]
+     * 2. Either unchanged raw `libxray.so` bytes from [baseApkFile] OR patched+re-deflated [baseXrayFile]
+     *    via [xrayPatchFile]
+     *
+     * Verifies SHA-256 of every patch input, the compressed `libxray.so` slice, and the final
+     * reassembled APK against [targetApkSha256]. On any failure, deletes temp artifacts and leaves
+     * [outputApkFile] untouched.
+     */
+    internal fun applySplitDeltaPatch(
+        baseApkFile: File,
+        baseXrayFile: File?,
+        apkNoXrayPatchFile: File,
+        xrayPatchFile: File?,
+        split: SplitDeltaPatchEntry,
+        targetApkSha256: String,
+        outputApkFile: File,
+        workDir: File
+    ): Result<File> = runCatching {
+        require(baseApkFile.isFile) { "Base APK missing: ${baseApkFile.name}" }
+        require(apkNoXrayPatchFile.isFile) { "APK-no-xray patch missing: ${apkNoXrayPatchFile.name}" }
+        require(split.oldXrayDataOffset >= 0L && split.oldXrayCompressedSize >= 0L) {
+            "Invalid old libxray slice bounds"
+        }
+        val baseLen = baseApkFile.length()
+        require(split.oldXrayDataOffset + split.oldXrayCompressedSize <= baseLen) {
+            "Base APK shorter than old libxray slice bounds"
+        }
+
+        val actualApkPatchSha = BsPatch.sha256Hex(apkNoXrayPatchFile)
+        require(actualApkPatchSha.equals(split.apkNoXrayPatchSha256, ignoreCase = true)) {
+            "apk-no-xray patch SHA-256 mismatch (expected ${split.apkNoXrayPatchSha256}, got $actualApkPatchSha)"
+        }
+
+        workDir.mkdirs()
+        val oldStripped = File(workDir, "old_stripped.bin")
+        val newStripped = File(workDir, "new_stripped.bin")
+        val newXrayRaw = File(workDir, "new_libxray.so")
+        val newXrayComp = File(workDir, "new_libxray.deflate")
+        val tmpApk = File(workDir, "${outputApkFile.name}.split.tmp")
+
+        try {
+            // 1. Strip old libxray.so raw data slice from baseApkFile -> oldStripped
+            FileOutputStream(oldStripped).use { out ->
+                copyFileRange(baseApkFile, 0L, split.oldXrayDataOffset, out)
+                val suffixStart = split.oldXrayDataOffset + split.oldXrayCompressedSize
+                copyFileRange(baseApkFile, suffixStart, baseLen - suffixStart, out)
+            }
+
+            // 2. Patch oldStripped -> newStripped
+            BsPatch.patch(oldStripped, apkNoXrayPatchFile, newStripped)
+            val newStrippedLen = newStripped.length()
+            require(split.newXrayDataOffset in 0L..newStrippedLen) {
+                "newXrayDataOffset ${split.newXrayDataOffset} out of range (0..$newStrippedLen)"
+            }
+
+            // 3. Obtain exact compressed bytes of target libxray.so
+            if (split.xrayUnchanged) {
+                FileOutputStream(newXrayComp).use { out ->
+                    copyFileRange(baseApkFile, split.oldXrayDataOffset, split.oldXrayCompressedSize, out)
+                }
+            } else {
+                val baseXray = baseXrayFile?.takeIf { it.isFile }
+                    ?: throw IllegalStateException("Base libxray.so missing for split delta")
+                val xPatch = xrayPatchFile?.takeIf { it.isFile }
+                    ?: throw IllegalStateException("xray-delta patch missing")
+                val actualXrayPatchSha = BsPatch.sha256Hex(xPatch)
+                require(actualXrayPatchSha.equals(split.xrayPatchSha256, ignoreCase = true)) {
+                    "xray-delta patch SHA-256 mismatch (expected ${split.xrayPatchSha256}, got $actualXrayPatchSha)"
+                }
+                BsPatch.patch(baseXray, xPatch, newXrayRaw)
+                val actualRawSha = BsPatch.sha256Hex(newXrayRaw)
+                require(actualRawSha.equals(split.newXrayRawSha256, ignoreCase = true)) {
+                    "Patched libxray.so SHA-256 mismatch (expected ${split.newXrayRawSha256}, got $actualRawSha)"
+                }
+                deflateRaw(newXrayRaw, newXrayComp, split.xrayDeflateLevel)
+            }
+
+            require(newXrayComp.length() == split.newXrayCompressedSize) {
+                "Compressed libxray.so size mismatch (expected ${split.newXrayCompressedSize}, got ${newXrayComp.length()})"
+            }
+            val actualCompSha = BsPatch.sha256Hex(newXrayComp)
+            require(actualCompSha.equals(split.newXrayCompressedSha256, ignoreCase = true)) {
+                "Compressed libxray.so SHA-256 mismatch (expected ${split.newXrayCompressedSha256}, got $actualCompSha)"
+            }
+
+            // 4. Splice newXrayComp into newStripped at newXrayDataOffset -> tmpApk
+            FileOutputStream(tmpApk).use { out ->
+                copyFileRange(newStripped, 0L, split.newXrayDataOffset, out)
+                FileInputStream(newXrayComp).use { it.copyTo(out) }
+                copyFileRange(newStripped, split.newXrayDataOffset, newStrippedLen - split.newXrayDataOffset, out)
+            }
+
+            // 5. Verify bit-exact final signed APK SHA-256
+            val actualApkSha = BsPatch.sha256Hex(tmpApk)
+            require(actualApkSha.equals(targetApkSha256, ignoreCase = true)) {
+                "Reassembled APK SHA-256 mismatch (expected $targetApkSha256, got $actualApkSha)"
+            }
+
+            outputApkFile.parentFile?.mkdirs()
+            if (outputApkFile.exists()) outputApkFile.delete()
+            if (!tmpApk.renameTo(outputApkFile)) {
+                tmpApk.copyTo(outputApkFile, overwrite = true)
+                tmpApk.delete()
+            }
+            outputApkFile
+        } finally {
+            runCatching { oldStripped.delete() }
+            runCatching { newStripped.delete() }
+            runCatching { newXrayRaw.delete() }
+            runCatching { newXrayComp.delete() }
+            runCatching { tmpApk.delete() }
+        }
+    }
+
     suspend fun downloadUpdate(
         release: ReleaseInfo,
         baseApkPath: String?,
@@ -1034,11 +1309,102 @@ object UpdateManager {
         val delta = release.deltaManifest
         val targetVersionCode = delta?.toVersionCode ?: -1
         val matchedPatch = delta?.matchedPatch
+        val matchedSplit = delta?.matchedSplitPatch
         val baseApkFile = baseApkPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+        val baseXrayCandidate = baseApkFile?.parentFile?.let { File(it, "lib/arm64-v8a/${XrayConfigBuilder.BINARY_NAME}") }
+            ?.takeIf { it.isFile }
+
+        // 1. Prefer split delta (apk-no-xray-delta + xray-delta) when smaller and verifiable.
+        if (delta != null &&
+            matchedSplit != null &&
+            shouldPreferSplitDelta(delta, currentVersionCode) &&
+            baseApkFile != null &&
+            baseApkFile.isFile &&
+            (matchedSplit.xrayUnchanged || baseXrayCandidate != null) &&
+            !matchedSplit.apkNoXrayPatchDownloadUrl.isNullOrBlank() &&
+            (matchedSplit.xrayUnchanged || !matchedSplit.xrayPatchDownloadUrl.isNullOrBlank())
+        ) {
+            onStatus("Downloading split patch...")
+            val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+            val splitWorkDir = File(updatesDir, "split-work-$targetVersionCode")
+            val totalSplitBytes = matchedSplit.combinedSize
+            var apkPatchFile: File? = null
+            var xrayPatchFile: File? = null
+            try {
+                val apkPatchRes = downloadApk(
+                    downloadUrl = matchedSplit.apkNoXrayPatchDownloadUrl,
+                    fileName = matchedSplit.apkNoXrayPatchAssetName,
+                    cacheDir = cacheDir,
+                    expectedTotalBytes = matchedSplit.apkNoXrayPatchSize,
+                    preservePartialOnCancel = false,
+                    onProgress = { p ->
+                        val pct = if (totalSplitBytes > 0L) ((p.downloadedBytes * 100L) / totalSplitBytes).toInt().coerceIn(0, 99) else p.percent
+                        onProgress(DownloadProgress(p.downloadedBytes, totalSplitBytes, pct, p.speedBytesPerSec))
+                    }
+                )
+                if (apkPatchRes.isFailure) {
+                    throw apkPatchRes.exceptionOrNull() ?: IllegalStateException("apk-no-xray download failed")
+                }
+                apkPatchFile = apkPatchRes.getOrThrow()
+
+                if (!matchedSplit.xrayUnchanged) {
+                    val xrayUrl = matchedSplit.xrayPatchDownloadUrl!!
+                    val baseOffset = matchedSplit.apkNoXrayPatchSize
+                    val xrayPatchRes = downloadApk(
+                        downloadUrl = xrayUrl,
+                        fileName = matchedSplit.xrayPatchAssetName,
+                        cacheDir = cacheDir,
+                        expectedTotalBytes = matchedSplit.xrayPatchSize,
+                        preservePartialOnCancel = false,
+                        onProgress = { p ->
+                            val combinedDown = baseOffset + p.downloadedBytes
+                            val pct = if (totalSplitBytes > 0L) ((combinedDown * 100L) / totalSplitBytes).toInt().coerceIn(0, 100) else p.percent
+                            onProgress(DownloadProgress(combinedDown, totalSplitBytes, pct, p.speedBytesPerSec))
+                        }
+                    )
+                    if (xrayPatchRes.isFailure) {
+                        throw xrayPatchRes.exceptionOrNull() ?: IllegalStateException("xray-delta download failed")
+                    }
+                    xrayPatchFile = xrayPatchRes.getOrThrow()
+                }
+
+                onStatus("Reassembling signed APK...")
+                val safeTargetName = sanitizeFileName(delta.fullAssetName)
+                val targetFile = File(updatesDir, safeTargetName)
+                val splitRes = withContext(Dispatchers.IO) {
+                    applySplitDeltaPatch(
+                        baseApkFile = baseApkFile,
+                        baseXrayFile = baseXrayCandidate,
+                        apkNoXrayPatchFile = apkPatchFile!!,
+                        xrayPatchFile = xrayPatchFile,
+                        split = matchedSplit,
+                        targetApkSha256 = delta.targetApkSha256,
+                        outputApkFile = targetFile,
+                        workDir = splitWorkDir
+                    )
+                }
+                if (splitRes.isSuccess) {
+                    DiagnosticsLog.record(
+                        "Update",
+                        "Split delta applied: ${matchedSplit.apkNoXrayPatchAssetName} (${matchedSplit.apkNoXrayPatchSize} B) + ${if (matchedSplit.xrayUnchanged) "xray unchanged" else "${matchedSplit.xrayPatchAssetName} (${matchedSplit.xrayPatchSize} B)"}"
+                    )
+                    onStatus("Ready to install")
+                    return Result.success(splitRes.getOrThrow())
+                }
+                throw splitRes.exceptionOrNull() ?: IllegalStateException("Split delta reconstruction failed")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DiagnosticsLog.record("Update", "Split delta failed (${e.message}); falling back to full-APK delta")
+                onStatus("Split delta failed, trying full delta...")
+            } finally {
+                runCatching { apkPatchFile?.delete() }
+                runCatching { xrayPatchFile?.delete() }
+                runCatching { splitWorkDir.deleteRecursively() }
+            }
+        }
 
         if (release.tagName == "debug-latest" && baseApkFile != null) {
-            val baseXrayCandidate = baseApkFile.parentFile?.let { File(it, "lib/arm64-v8a/${XrayConfigBuilder.BINARY_NAME}") }
-                ?.takeIf { it.isFile }
             val stagedXrayOut = File(File(cacheDir, "updates"), XrayConfigBuilder.BINARY_NAME)
             val xrayDeltaResult = checkAndApplyXrayDelta(
                 baseXrayFile = baseXrayCandidate,

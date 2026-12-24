@@ -1922,3 +1922,57 @@ func TestDpiEvasionInterleavedEOFAndUnverifiedRxEscalatesToIpopt(t *testing.T) {
 	}
 }
 
+func TestDpiEvasionVerifiedTTLIpoptEOFCoolDownRecoversWithoutLoop(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+	}()
+
+	host := "104.18.32.47"
+	sni := "chatgpt.com"
+
+	// 1. Verify ttl=12 via tls_server_hello.
+	dpiEvasionDropCache.recordMeasuredForSNI(host, sni, 14)
+	dpiEvasionDropCache.workedWithReason(host, "ttl", 12, "tls_server_hello")
+
+	// 2. Repeated transient EOFs on ttl escalate to ipopt (first attempt).
+	dpiEvasionDropCache.recordEOF(host, 12)
+	dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+	dpiEvasionDropCache.recordEOF(host, 13)
+	nextDrop, fellBack, forgiven := dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+	if !fellBack || forgiven || nextDrop != "ipopt" {
+		t.Fatalf("expected escalation to ipopt before cooldown, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+
+	// 3. ipopt fails immediately with rx_bytes=0 EOF -> cools down ipopt and recovers to verified ttl=12.
+	c := &decoySniConn{
+		Conn:          &fakeFastPathConn{},
+		allowFallback: true,
+		ipv6:          false,
+	}
+	c.emitSSLFail(&decoyAttempt{
+		host: host,
+		sni:  sni,
+		drop: "ipopt",
+		ttl:  12,
+	}, io.EOF, false)
+
+	drop, effTtl := dpiEvasionDropCache.pickDropForSNI(host, sni, "auto", 10, false, false)
+	if drop != "ttl" || effTtl != 12 {
+		t.Fatalf("expected immediate recovery to verified (ttl, 12), got (%s, %d)", drop, effTtl)
+	}
+
+	// 4. Subsequent transient EOFs on ttl must NOT loop back into ipopt while cooldown is active.
+	for i := 0; i < 4; i++ {
+		nextDrop, fellBack, forgiven = dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+		if nextDrop == "ipopt" || fellBack {
+			t.Fatalf("iter %d: looped back into ipopt during cooldown (next=%s fellBack=%t forgiven=%t)", i, nextDrop, fellBack, forgiven)
+		}
+	}
+	drop, effTtl = dpiEvasionDropCache.pickDropForSNI(host, sni, "auto", 10, false, false)
+	if drop != "ttl" || effTtl != 12 {
+		t.Fatalf("expected to stay on verified (ttl, 12) during ipopt cooldown, got (%s, %d)", drop, effTtl)
+	}
+}
+

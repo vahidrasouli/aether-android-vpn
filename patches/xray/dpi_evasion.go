@@ -1788,14 +1788,23 @@ type dropCacheEntry struct {
 	expiresAt    time.Time
 	retryAt      time.Time
 	busy         chan struct{}
-	ttlFails     int
-	ipoptFails   int
-	md5Fails     int
-	eofFails     int
-	reachedCount int
-	lastUsed     time.Time
-	srcPrefix    netip.Prefix
+	ttlFails           int
+	ipoptFails         int
+	md5Fails           int
+	eofFails           int
+	ttlVerified        bool
+	verifiedTtl        int
+	ipoptCooldownUntil time.Time
+	ipoptCooldownCount int
+	reachedCount       int
+	lastUsed           time.Time
+	srcPrefix          netip.Prefix
 }
+
+const (
+	ipoptCooldownBase = 60 * time.Second
+	ipoptCooldownMax  = 5 * time.Minute
+)
 
 type ttlCache struct {
 	mu        sync.RWMutex
@@ -1861,6 +1870,23 @@ func (dc *ttlCache) isStruckLocked(e *dropCacheEntry, drop string) bool {
 		return false
 	}
 	return e.struck[drop]
+}
+
+func (dc *ttlCache) isIPOptInCooldownLocked(e *dropCacheEntry, now time.Time) bool {
+	return !e.ipoptCooldownUntil.IsZero() && now.Before(e.ipoptCooldownUntil)
+}
+
+func (dc *ttlCache) setIPOptCooldownLocked(e *dropCacheEntry, now time.Time) {
+	shift := e.ipoptCooldownCount
+	if shift > 3 {
+		shift = 3
+	}
+	d := ipoptCooldownBase << shift
+	if d > ipoptCooldownMax {
+		d = ipoptCooldownMax
+	}
+	e.ipoptCooldownCount++
+	e.ipoptCooldownUntil = now.Add(d)
 }
 
 func (dc *ttlCache) recordNeighborLocked(host string, e *dropCacheEntry) {
@@ -2094,7 +2120,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 			return "ttl", effTtl, hops
 		}
 	}
-	if !ipv6 && !dc.isStruckLocked(e, "ipopt") {
+	if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
 		return "ipopt", effTtl, hops
 	}
 	if md5OK && !dc.isStruckLocked(e, "md5") {
@@ -2166,6 +2192,12 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 	switch drop {
 	case "ttl":
 		e.ttlFails = 0
+		e.ttlVerified = true
+		if usedTtl >= 1 && usedTtl <= 255 {
+			e.verifiedTtl = usedTtl
+		} else if e.ttl >= 1 && e.ttl <= 255 {
+			e.verifiedTtl = e.ttl
+		}
 		if e.eofFails > 0 && (e.ttl == 0 || usedTtl == 0 || usedTtl == e.ttl) {
 			oldEOF := e.eofFails
 			e.eofFails = 0
@@ -2178,6 +2210,8 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 		}
 	case "ipopt":
 		e.ipoptFails = 0
+		e.ipoptCooldownUntil = time.Time{}
+		e.ipoptCooldownCount = 0
 	case "md5":
 		e.md5Fails = 0
 	}
@@ -2195,6 +2229,7 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 	if host == "" {
 		return drop, false, false
 	}
+	now := time.Now()
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	e := dc.getOrCreateLocked(host)
@@ -2208,8 +2243,27 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 			if e.busy != nil && e.hops == 0 && e.eofFails < ttlStrikeLimit {
 				return drop, false, false
 			}
+			// If ipopt is in cooldown after failing with rx_bytes=0, recover back to verified ttl
+			// instead of dead-looping into ipopt.
+			if !ipv6 && dc.isIPOptInCooldownLocked(e, now) {
+				if e.ttlVerified && e.verifiedTtl >= 1 {
+					delete(e.struck, "ttl")
+					e.ttlFails = 0
+					e.eofFails = 0
+					e.ttl = e.verifiedTtl
+					e.drop = "ttl"
+					return "ttl", false, false
+				}
+				if md5OK && !dc.isStruckLocked(e, "md5") {
+					e.struck["ttl"] = true
+					e.drop = "md5"
+					return "md5", true, false
+				}
+				dc.forgiveLocked(host)
+				return "ttl", false, true
+			}
 			e.struck["ttl"] = true
-			if !ipv6 && !dc.isStruckLocked(e, "ipopt") {
+			if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
 				e.drop = "ipopt"
 				return "ipopt", true, false
 			}
@@ -2224,6 +2278,15 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 		e.ipoptFails++
 		if allowFallback && e.ipoptFails >= ttlStrikeLimit {
 			e.struck["ipopt"] = true
+			dc.setIPOptCooldownLocked(e, now)
+			if e.ttlVerified && e.verifiedTtl >= 1 {
+				delete(e.struck, "ttl")
+				e.ttlFails = 0
+				e.eofFails = 0
+				e.ttl = e.verifiedTtl
+				e.drop = "ttl"
+				return "ttl", true, false
+			}
 			if md5OK && !dc.isStruckLocked(e, "md5") {
 				e.drop = "md5"
 				return "md5", true, false
@@ -2243,7 +2306,7 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 				e.drop = "ttl"
 				return "ttl", true, false
 			}
-			if !ipv6 && !dc.isStruckLocked(e, "ipopt") {
+			if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
 				e.drop = "ipopt"
 				return "ipopt", true, false
 			}
@@ -2252,6 +2315,40 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 		}
 	}
 	return drop, false, false
+}
+
+// recordIPOptEOF immediately cools down ipopt when it fails with rx_bytes=0 EOF (for example
+// right after switching from a verified ttl drop), recovering directly back to the last verified
+// ttl without looping ipopt -> forgive -> ttl -> ipopt.
+func (dc *ttlCache) recordIPOptEOF(host string, allowFallback, md5OK bool) (nextDrop string, fellBack bool, forgiven bool) {
+	if host == "" {
+		return "ipopt", false, false
+	}
+	now := time.Now()
+	dc.mu.Lock()
+	defer dc.mu.Unlock()
+	e := dc.getOrCreateLocked(host)
+	e.bad++
+	e.ipoptFails++
+	if !allowFallback {
+		return "ipopt", false, false
+	}
+	e.struck["ipopt"] = true
+	dc.setIPOptCooldownLocked(e, now)
+	if e.ttlVerified && e.verifiedTtl >= 1 {
+		delete(e.struck, "ttl")
+		e.ttlFails = 0
+		e.eofFails = 0
+		e.ttl = e.verifiedTtl
+		e.drop = "ttl"
+		return "ttl", true, false
+	}
+	if md5OK && !dc.isStruckLocked(e, "md5") {
+		e.drop = "md5"
+		return "md5", true, false
+	}
+	dc.forgiveLocked(host)
+	return "ttl", false, true
 }
 
 // recordEOF handles err_class=eof with rx_bytes=0 and rst=false on a TTL-drop attempt.
@@ -2317,7 +2414,9 @@ func (dc *ttlCache) forgiveLocked(host string) {
 			host, e.drop, oldEOF, e.ttl)
 	}
 	e.drop = "ttl"
-	if e.ttl > 1 {
+	if e.ttlVerified && e.verifiedTtl >= 1 {
+		e.ttl = e.verifiedTtl
+	} else if e.ttl > 1 {
 		e.ttl--
 	} else {
 		e.ttl = 0
@@ -2970,7 +3069,13 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 				logDpiEvasionThrottled("fallback-drop", "fallback-drop tcp=%v sni=%s from=ttl to=%s forgiven=%t reason=eof",
 					c.RemoteAddr(), att.sni, nextDrop, forgiven)
 			}
-		case "ipopt", "md5":
+		case "ipopt":
+			nextDrop, fellBack, forgiven := dpiEvasionDropCache.recordIPOptEOF(att.host, true, dpiEvasionMD5Supported())
+			if fellBack || forgiven {
+				logDpiEvasionThrottled("fallback-drop", "fallback-drop tcp=%v sni=%s from=ipopt to=%s forgiven=%t reason=eof_cooldown",
+					c.RemoteAddr(), att.sni, nextDrop, forgiven)
+			}
+		case "md5":
 			nextDrop, fellBack, forgiven := dpiEvasionDropCache.failedWithCaps(att.host, att.drop, true, c.ipv6, dpiEvasionMD5Supported())
 			if fellBack || forgiven {
 				logDpiEvasionThrottled("fallback-drop", "fallback-drop tcp=%v sni=%s from=%s to=%s forgiven=%t reason=eof",

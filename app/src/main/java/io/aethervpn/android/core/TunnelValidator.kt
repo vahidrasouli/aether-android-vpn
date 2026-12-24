@@ -34,7 +34,8 @@ object TunnelValidator {
     private const val TRANSIENT_SOCKS_MAX_ATTEMPTS = 5
     private const val DEFAULT_RETRY_BACKOFF_MS = 600L
     private const val TRANSIENT_SOCKS_BASE_BACKOFF_MS = 1_000L
-    private const val TRANSIENT_SSL_BASE_BACKOFF_MS = 1_200L
+    private const val TRANSIENT_SSL_BASE_BACKOFF_MS = 350L
+    private const val TRANSIENT_SSL_MAX_BACKOFF_MS = 2_000L
 
     internal class Socks5ReplyException(
         val repCode: Int,
@@ -126,7 +127,7 @@ object TunnelValidator {
                     } else {
                         retryDelayMs
                     }
-                    baseDelay shl (attempt - 1)
+                    (baseDelay shl (attempt - 1)).coerceAtMost(TRANSIENT_SSL_MAX_BACKOFF_MS)
                 } else if (isTransientSocks01) {
                     val baseDelay = if (retryDelayMs == DEFAULT_RETRY_BACKOFF_MS) {
                         TRANSIENT_SOCKS_BASE_BACKOFF_MS

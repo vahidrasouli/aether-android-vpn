@@ -1,11 +1,17 @@
 package io.aethervpn.android.core
 
 import kotlinx.coroutines.runBlocking
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 class XrayDeltaUpdaterTest {
@@ -140,5 +146,193 @@ class XrayDeltaUpdaterTest {
         )
         assertTrue(mismatchRes is UpdateManager.XrayDeltaResult.FallbackToFull)
         assertTrue((mismatchRes as UpdateManager.XrayDeltaResult.FallbackToFull).reason.startsWith("patch_apply_failed:"))
+    }
+
+    private fun writeOfft(out: ByteArrayOutputStream, value: Long) {
+        var y = if (value < 0) -value else value
+        val buf = ByteArray(8)
+        for (i in 0..7) {
+            buf[i] = (y and 0xFFL).toByte()
+            y = y ushr 8
+        }
+        if (value < 0) buf[7] = (buf[7].toInt() or 0x80).toByte()
+        out.write(buf)
+    }
+
+    private fun makeBsdiffReplacePatch(targetBytes: ByteArray): ByteArray {
+        val ctrlRaw = ByteArrayOutputStream()
+        writeOfft(ctrlRaw, 0L) // diff len
+        writeOfft(ctrlRaw, targetBytes.size.toLong()) // extra len
+        writeOfft(ctrlRaw, 0L) // seek
+
+        val ctrlBz = ByteArrayOutputStream().also { baos ->
+            BZip2CompressorOutputStream(baos).use { it.write(ctrlRaw.toByteArray()) }
+        }.toByteArray()
+        val diffBz = ByteArrayOutputStream().also { baos ->
+            BZip2CompressorOutputStream(baos).use { it.write(ByteArray(0)) }
+        }.toByteArray()
+        val extraBz = ByteArrayOutputStream().also { baos ->
+            BZip2CompressorOutputStream(baos).use { it.write(targetBytes) }
+        }.toByteArray()
+
+        val out = ByteArrayOutputStream()
+        out.write("BSDIFF40".toByteArray(Charsets.US_ASCII))
+        writeOfft(out, ctrlBz.size.toLong())
+        writeOfft(out, diffBz.size.toLong())
+        writeOfft(out, targetBytes.size.toLong())
+        out.write(ctrlBz)
+        out.write(diffBz)
+        out.write(extraBz)
+        return out.toByteArray()
+    }
+
+    @Test
+    fun splitDeltaManifestSelectionPrefersSmallerSplitOverFullDelta() {
+        val shaA = "a".repeat(64)
+        val shaB = "b".repeat(64)
+        val shaC = "c".repeat(64)
+        val shaD = "d".repeat(64)
+        val shaE = "e".repeat(64)
+        val shaF = "f".repeat(64)
+
+        val json = """
+            {
+              "toVersionCode": 182,
+              "toVersionName": "1.1.0-debug-b182",
+              "fullAssetName": "aether-android-arm64-v1.1.0-debug-b182.apk",
+              "fullSize": 35000000,
+              "targetApkSha256": "$shaA",
+              "patches": [
+                {
+                  "fromVersionCode": 181,
+                  "patchAssetName": "delta-b181-to-b182.patch",
+                  "patchSize": 13900000,
+                  "patchSha256": "$shaB"
+                }
+              ],
+              "splitPatches": [
+                {
+                  "fromVersionCode": 181,
+                  "apkNoXrayPatchAssetName": "apk-no-xray-b181-to-b182.patch",
+                  "apkNoXrayPatchSize": 750000,
+                  "apkNoXrayPatchSha256": "$shaC",
+                  "xrayPatchAssetName": "xray-delta-b181-to-b182.patch",
+                  "xrayPatchSize": 546000,
+                  "xrayPatchSha256": "$shaD",
+                  "xrayUnchanged": false,
+                  "combinedSize": 1296000,
+                  "oldXrayDataOffset": 100,
+                  "oldXrayCompressedSize": 200,
+                  "newXrayDataOffset": 110,
+                  "newXrayCompressedSize": 210,
+                  "newXrayCompressedSha256": "$shaE",
+                  "newXrayRawSha256": "$shaF",
+                  "xrayDeflateLevel": 6,
+                  "xrayDeflateMemLevel": 8
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val fullAssets = mapOf(
+            "delta-b181-to-b182.patch" to "https://example.com/full.patch",
+            "apk-no-xray-b181-to-b182.patch" to "https://example.com/no-xray.patch",
+            "xray-delta-b181-to-b182.patch" to "https://example.com/xray.patch"
+        )
+        val manifest = UpdateManager.parseDeltaManifest(json, 181, fullAssets)
+        assertNotNull(manifest)
+        assertNotNull(manifest!!.matchedSplitPatch)
+        assertTrue(UpdateManager.shouldPreferSplitDelta(manifest, 181))
+
+        // Missing xray-delta asset URL must cleanly disable split delta so full delta is used.
+        val missingXrayAssets = mapOf(
+            "delta-b181-to-b182.patch" to "https://example.com/full.patch",
+            "apk-no-xray-b181-to-b182.patch" to "https://example.com/no-xray.patch"
+        )
+        val fallbackManifest = UpdateManager.parseDeltaManifest(json, 181, missingXrayAssets)
+        assertNotNull(fallbackManifest)
+        assertNull(fallbackManifest!!.matchedSplitPatch)
+        assertFalse(UpdateManager.shouldPreferSplitDelta(fallbackManifest, 181))
+    }
+
+    @Test
+    fun splitDeltaReassemblyBitExactAndRejectsHashMismatch() {
+        val oldPrefix = "OLD-PREFIX-DEX-RES-".toByteArray(Charsets.US_ASCII)
+        val oldXrayRaw = "OLD-LIBXRAY-UNCOMPRESSED-PAYLOAD-1234567890".repeat(16).toByteArray(Charsets.US_ASCII)
+        val oldSuffix = "-OLD-SUFFIX-SIGBLOCK-EOCD".toByteArray(Charsets.US_ASCII)
+
+        val newPrefix = "NEW-PREFIX-DEX-RES-V2-".toByteArray(Charsets.US_ASCII)
+        val newXrayRaw = "NEW-LIBXRAY-UNCOMPRESSED-PAYLOAD-ABCDEFGHIJ".repeat(16).toByteArray(Charsets.US_ASCII)
+        val newSuffix = "-NEW-SUFFIX-SIGBLOCK-EOCD-V2".toByteArray(Charsets.US_ASCII)
+
+        val oldXrayFile = tmpDir.newFile("old-xray.so").apply { writeBytes(oldXrayRaw) }
+        val oldXrayDefl = tmpDir.newFile("old-xray.deflate")
+        UpdateManager.deflateRaw(oldXrayFile, oldXrayDefl, 6)
+        val oldApkBytes = oldPrefix + oldXrayDefl.readBytes() + oldSuffix
+        val baseApkFile = tmpDir.newFile("base.apk").apply { writeBytes(oldApkBytes) }
+
+        val newXrayFile = tmpDir.newFile("new-xray.so").apply { writeBytes(newXrayRaw) }
+        val newXrayDefl = tmpDir.newFile("new-xray.deflate")
+        UpdateManager.deflateRaw(newXrayFile, newXrayDefl, 6)
+        val newXrayDeflBytes = newXrayDefl.readBytes()
+        val targetApkBytes = newPrefix + newXrayDeflBytes + newSuffix
+        val targetApkSha = BsPatch.sha256Hex(tmpDir.newFile("ref-target.apk").apply { writeBytes(targetApkBytes) })
+
+        val apkNoXrayPatchFile = tmpDir.newFile("apk-no-xray.patch").apply {
+            writeBytes(makeBsdiffReplacePatch(newPrefix + newSuffix))
+        }
+        val xrayPatchFile = tmpDir.newFile("xray.patch").apply {
+            writeBytes(makeBsdiffReplacePatch(newXrayRaw))
+        }
+
+        val split = SplitDeltaPatchEntry(
+            fromVersionCode = 181,
+            apkNoXrayPatchAssetName = "apk-no-xray.patch",
+            apkNoXrayPatchSize = apkNoXrayPatchFile.length(),
+            apkNoXrayPatchSha256 = BsPatch.sha256Hex(apkNoXrayPatchFile),
+            xrayPatchAssetName = "xray.patch",
+            xrayPatchSize = xrayPatchFile.length(),
+            xrayPatchSha256 = BsPatch.sha256Hex(xrayPatchFile),
+            xrayUnchanged = false,
+            combinedSize = apkNoXrayPatchFile.length() + xrayPatchFile.length(),
+            oldXrayDataOffset = oldPrefix.size.toLong(),
+            oldXrayCompressedSize = oldXrayDefl.length(),
+            newXrayDataOffset = newPrefix.size.toLong(),
+            newXrayCompressedSize = newXrayDeflBytes.size.toLong(),
+            newXrayCompressedSha256 = BsPatch.sha256Hex(newXrayDefl),
+            newXrayRawSha256 = BsPatch.sha256Hex(newXrayFile),
+            xrayDeflateLevel = 6,
+            xrayDeflateMemLevel = 8
+        )
+
+        val outputApk = File(tmpDir.root, "out/target.apk")
+        val workDir = tmpDir.newFolder("split-work")
+        val okRes = UpdateManager.applySplitDeltaPatch(
+            baseApkFile = baseApkFile,
+            baseXrayFile = oldXrayFile,
+            apkNoXrayPatchFile = apkNoXrayPatchFile,
+            xrayPatchFile = xrayPatchFile,
+            split = split,
+            targetApkSha256 = targetApkSha,
+            outputApkFile = outputApk,
+            workDir = workDir
+        )
+        assertTrue("Expected split reassembly to succeed: ${okRes.exceptionOrNull()}", okRes.isSuccess)
+        assertArrayEquals(targetApkBytes, outputApk.readBytes())
+
+        // Wrong target APK SHA must fail and leave existing output untouched.
+        outputApk.writeText("keep-me")
+        val badRes = UpdateManager.applySplitDeltaPatch(
+            baseApkFile = baseApkFile,
+            baseXrayFile = oldXrayFile,
+            apkNoXrayPatchFile = apkNoXrayPatchFile,
+            xrayPatchFile = xrayPatchFile,
+            split = split,
+            targetApkSha256 = "0".repeat(64),
+            outputApkFile = outputApk,
+            workDir = workDir
+        )
+        assertTrue(badRes.isFailure)
+        assertEquals("keep-me", outputApk.readText())
     }
 }

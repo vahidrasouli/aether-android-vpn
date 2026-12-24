@@ -631,17 +631,71 @@ jobs:
             fi
           done
 
-          # Generate standalone libxray.so binary delta patch (with round-trip bspatch verification)
+          # Generate standalone libxray.so binary delta patch AND split apk-no-xray delta patch
+          # (with round-trip bspatch + bit-exact signed APK SHA-256 verification).
           XRAY_MANIFEST_PATH="release-artifacts/xray-delta-manifest.json"
           CURR_XRAY_SO="app/src/main/jniLibs/arm64-v8a/libxray.so"
           XRAY_PATCH_FILES=()
+          SPLIT_PATCH_FILES=()
           XRAY_RECORDS_FILE=$(mktemp)
+          SPLIT_RECORDS_FILE=$(mktemp)
           XRAY_FULL_SIZE=$(stat -c%s "$CURR_XRAY_SO")
           XRAY_TARGET_SHA=$(sha256sum "$CURR_XRAY_SO" | awk '{print $1}')
           XRAY_THRESHOLD=$((XRAY_FULL_SIZE * 65 / 100))
           XRAY_FULL_ASSET="libxray-arm64-b${CURR_VERSION_CODE}.so"
           if ls .apk-history/b*.apk >/dev/null 2>&1; then
             XRAY_WORK=$(mktemp -d)
+            # Detect exact ZIP local-header raw data offset & deflate level for libxray.so in current APK
+            NEW_XRAY_META=$(python3 - "$APK_PATH" "$CURR_XRAY_SO" <<'METAEF'
+          import hashlib, struct, sys, zlib
+          apk_path, xray_path = sys.argv[1], sys.argv[2]
+          ENTRY = b"lib/arm64-v8a/libxray.so"
+          def find_entry(path):
+              with open(path, "rb") as f:
+                  data = f.read()
+              pos = 0
+              while True:
+                  sig = data.find(b"PK\x03\x04", pos)
+                  if sig < 0 or sig + 30 > len(data):
+                      return None
+                  _, _, _, method, _, _, _, comp_sz, uncomp_sz, fn_len, ex_len = struct.unpack("<IHHHHHIIIHH", data[sig:sig+30])
+                  name = data[sig+30:sig+30+fn_len]
+                  data_off = sig + 30 + fn_len + ex_len
+                  if name == ENTRY:
+                      return data_off, comp_sz, uncomp_sz, method, data[data_off:data_off+comp_sz]
+                  pos = data_off + comp_sz
+          res = find_entry(apk_path)
+          if res is None:
+              print("MISSING")
+              sys.exit(0)
+          off, comp_sz, uncomp_sz, method, raw_comp = res
+          comp_sha = hashlib.sha256(raw_comp).hexdigest()
+          raw_bytes = open(xray_path, "rb").read()
+          raw_sha = hashlib.sha256(raw_bytes).hexdigest()
+          matched_lvl = -1
+          if method == 8:
+              for lvl in (6, 9, 5, 4, 3, 2, 1, 7, 8):
+                  c = zlib.compressobj(lvl, zlib.DEFLATED, -15, 8)
+                  trial = c.compress(raw_bytes) + c.flush()
+                  if trial == raw_comp:
+                      matched_lvl = lvl
+                      break
+          print(f"OK|{off}|{comp_sz}|{uncomp_sz}|{method}|{comp_sha}|{raw_sha}|{matched_lvl}")
+          METAEF
+            )
+            echo "Target APK libxray.so slice meta: ${NEW_XRAY_META}"
+            NEW_META_STATUS=$(echo "$NEW_XRAY_META" | cut -d'|' -f1)
+            if [ "$NEW_META_STATUS" = "OK" ]; then
+              NEW_XRAY_OFF=$(echo "$NEW_XRAY_META" | cut -d'|' -f2)
+              NEW_XRAY_COMP_SZ=$(echo "$NEW_XRAY_META" | cut -d'|' -f3)
+              NEW_XRAY_METHOD=$(echo "$NEW_XRAY_META" | cut -d'|' -f5)
+              NEW_XRAY_COMP_SHA=$(echo "$NEW_XRAY_META" | cut -d'|' -f6)
+              NEW_XRAY_RAW_SHA=$(echo "$NEW_XRAY_META" | cut -d'|' -f7)
+              NEW_XRAY_LVL=$(echo "$NEW_XRAY_META" | cut -d'|' -f8)
+            else
+              NEW_XRAY_LVL="-1"
+            fi
+
             XRAY_COUNT=0
             for PREV_APK in $(ls -1 .apk-history/b*.apk | sort -t'b' -k2 -nr); do
               PREV_VC=$(basename "$PREV_APK" .apk | sed 's/^b//')
@@ -655,36 +709,200 @@ jobs:
               if python3 -c "import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[2],'wb').write(z.read('lib/arm64-v8a/libxray.so'))" "$PREV_APK" "$PREV_XRAY_SO" 2>/dev/null; then
                 XRAY_COUNT=$((XRAY_COUNT + 1))
                 PREV_XRAY_SHA=$(sha256sum "$PREV_XRAY_SO" | awk '{print $1}')
+                XRAY_UNCHANGED=false
+                XRAY_PATCH_NAME=""
+                XRAY_PATCH_SIZE=0
+                XRAY_PATCH_SHA=""
                 if [ "$PREV_XRAY_SHA" = "$XRAY_TARGET_SHA" ]; then
                   echo "libxray.so unchanged vs b${PREV_VC} (0 B diff)"
-                  continue
-                fi
-                XRAY_PATCH_NAME="xray-delta-b${PREV_VC}-to-b${CURR_VERSION_CODE}.patch"
-                XRAY_PATCH_PATH="release-artifacts/${XRAY_PATCH_NAME}"
-                bsdiff "$PREV_XRAY_SO" "$CURR_XRAY_SO" "$XRAY_PATCH_PATH"
-                XRAY_PATCH_SIZE=$(stat -c%s "$XRAY_PATCH_PATH")
-                echo "  libxray delta b${PREV_VC} -> b${CURR_VERSION_CODE}: ${XRAY_PATCH_SIZE} bytes (full: ${XRAY_FULL_SIZE} bytes)"
-                if command -v bspatch >/dev/null 2>&1; then
-                  REBUILT_XRAY="${XRAY_WORK}/rebuilt-b${PREV_VC}.so"
-                  bspatch "$PREV_XRAY_SO" "$REBUILT_XRAY" "$XRAY_PATCH_PATH"
-                  REBUILT_SHA=$(sha256sum "$REBUILT_XRAY" | awk '{print $1}')
-                  if [ "$REBUILT_SHA" != "$XRAY_TARGET_SHA" ]; then
-                    echo "::error::bspatch round-trip SHA-256 mismatch for ${XRAY_PATCH_NAME}"
-                    exit 1
-                  fi
-                  rm -f "$REBUILT_XRAY"
-                fi
-                if [ "$XRAY_PATCH_SIZE" -lt "$XRAY_THRESHOLD" ]; then
-                  XRAY_PATCH_SHA=$(sha256sum "$XRAY_PATCH_PATH" | awk '{print $1}')
-                  echo "${PREV_VC}|${PREV_XRAY_SHA}|${XRAY_PATCH_NAME}|${XRAY_PATCH_SIZE}|${XRAY_PATCH_SHA}" >> "$XRAY_RECORDS_FILE"
-                  XRAY_PATCH_FILES+=("$XRAY_PATCH_PATH")
+                  XRAY_UNCHANGED=true
                 else
-                  rm -f "$XRAY_PATCH_PATH"
+                  XRAY_PATCH_NAME="xray-delta-b${PREV_VC}-to-b${CURR_VERSION_CODE}.patch"
+                  XRAY_PATCH_PATH="release-artifacts/${XRAY_PATCH_NAME}"
+                  bsdiff "$PREV_XRAY_SO" "$CURR_XRAY_SO" "$XRAY_PATCH_PATH"
+                  XRAY_PATCH_SIZE=$(stat -c%s "$XRAY_PATCH_PATH")
+                  echo "  libxray delta b${PREV_VC} -> b${CURR_VERSION_CODE}: ${XRAY_PATCH_SIZE} bytes (full: ${XRAY_FULL_SIZE} bytes)"
+                  if command -v bspatch >/dev/null 2>&1; then
+                    REBUILT_XRAY="${XRAY_WORK}/rebuilt-b${PREV_VC}.so"
+                    bspatch "$PREV_XRAY_SO" "$REBUILT_XRAY" "$XRAY_PATCH_PATH"
+                    REBUILT_SHA=$(sha256sum "$REBUILT_XRAY" | awk '{print $1}')
+                    if [ "$REBUILT_SHA" != "$XRAY_TARGET_SHA" ]; then
+                      echo "::error::bspatch round-trip SHA-256 mismatch for ${XRAY_PATCH_NAME}"
+                      exit 1
+                    fi
+                    rm -f "$REBUILT_XRAY"
+                  fi
+                  if [ "$XRAY_PATCH_SIZE" -lt "$XRAY_THRESHOLD" ]; then
+                    XRAY_PATCH_SHA=$(sha256sum "$XRAY_PATCH_PATH" | awk '{print $1}')
+                    echo "${PREV_VC}|${PREV_XRAY_SHA}|${XRAY_PATCH_NAME}|${XRAY_PATCH_SIZE}|${XRAY_PATCH_SHA}" >> "$XRAY_RECORDS_FILE"
+                    XRAY_PATCH_FILES+=("$XRAY_PATCH_PATH")
+                  else
+                    rm -f "$XRAY_PATCH_PATH"
+                    XRAY_PATCH_NAME=""
+                    XRAY_PATCH_SIZE=0
+                  fi
+                fi
+
+                # Build split apk-no-xray delta when slice metadata is known and either xray is unchanged
+                # or exact zlib(level, memLevel=8) deflate matched the signed APK bytes.
+                CAN_SPLIT=false
+                if [ "$NEW_META_STATUS" = "OK" ]; then
+                  if [ "$XRAY_UNCHANGED" = true ]; then
+                    CAN_SPLIT=true
+                  elif [ -n "$XRAY_PATCH_NAME" ] && [ "$NEW_XRAY_LVL" -ge 1 ] 2>/dev/null; then
+                    CAN_SPLIT=true
+                  fi
+                fi
+                if [ "$CAN_SPLIT" = true ]; then
+                  OLD_XRAY_META=$(python3 - "$PREV_APK" <<'OMETA'
+          import struct, sys
+          ENTRY = b"lib/arm64-v8a/libxray.so"
+          with open(sys.argv[1], "rb") as f:
+              data = f.read()
+          pos = 0
+          while True:
+              sig = data.find(b"PK\x03\x04", pos)
+              if sig < 0 or sig + 30 > len(data):
+                  print("MISSING")
+                  break
+              _, _, _, method, _, _, _, comp_sz, uncomp_sz, fn_len, ex_len = struct.unpack("<IHHHHHIIIHH", data[sig:sig+30])
+              name = data[sig+30:sig+30+fn_len]
+              data_off = sig + 30 + fn_len + ex_len
+              if name == ENTRY:
+                  print(f"OK|{data_off}|{comp_sz}")
+                  break
+              pos = data_off + comp_sz
+          OMETA
+                  )
+                  OLD_META_STATUS=$(echo "$OLD_XRAY_META" | cut -d'|' -f1)
+                  if [ "$OLD_META_STATUS" = "OK" ]; then
+                    OLD_XRAY_OFF=$(echo "$OLD_XRAY_META" | cut -d'|' -f2)
+                    OLD_XRAY_COMP_SZ=$(echo "$OLD_XRAY_META" | cut -d'|' -f3)
+                    OLD_STRIPPED="${XRAY_WORK}/old_stripped_b${PREV_VC}.bin"
+                    NEW_STRIPPED="${XRAY_WORK}/new_stripped.bin"
+                    python3 -c "import sys; d=open(sys.argv[1],'rb').read(); off=int(sys.argv[2]); sz=int(sys.argv[3]); open(sys.argv[4],'wb').write(d[:off]+d[off+sz:])" "$PREV_APK" "$OLD_XRAY_OFF" "$OLD_XRAY_COMP_SZ" "$OLD_STRIPPED"
+                    if [ ! -f "$NEW_STRIPPED" ]; then
+                      python3 -c "import sys; d=open(sys.argv[1],'rb').read(); off=int(sys.argv[2]); sz=int(sys.argv[3]); open(sys.argv[4],'wb').write(d[:off]+d[off+sz:])" "$APK_PATH" "$NEW_XRAY_OFF" "$NEW_XRAY_COMP_SZ" "$NEW_STRIPPED"
+                    fi
+                    SPLIT_PATCH_NAME="apk-no-xray-b${PREV_VC}-to-b${CURR_VERSION_CODE}.patch"
+                    SPLIT_PATCH_PATH="release-artifacts/${SPLIT_PATCH_NAME}"
+                    bsdiff "$OLD_STRIPPED" "$NEW_STRIPPED" "$SPLIT_PATCH_PATH"
+                    SPLIT_PATCH_SIZE=$(stat -c%s "$SPLIT_PATCH_PATH")
+                    COMBINED_SIZE=$((SPLIT_PATCH_SIZE + XRAY_PATCH_SIZE))
+                    if command -v bspatch >/dev/null 2>&1; then
+                      REBUILT_STRIPPED="${XRAY_WORK}/rebuilt_stripped_b${PREV_VC}.bin"
+                      REBUILT_APK="${XRAY_WORK}/rebuilt_apk_b${PREV_VC}.apk"
+                      bspatch "$OLD_STRIPPED" "$REBUILT_STRIPPED" "$SPLIT_PATCH_PATH"
+                      python3 - "$PREV_APK" "$OLD_XRAY_OFF" "$OLD_XRAY_COMP_SZ" "$PREV_XRAY_SO" "${XRAY_PATCH_PATH:-}" "$XRAY_UNCHANGED" "$REBUILT_STRIPPED" "$NEW_XRAY_OFF" "$NEW_XRAY_COMP_SHA" "$NEW_XRAY_LVL" "$TARGET_SHA256" "$REBUILT_APK" <<'VERIFYEOF'
+          import hashlib, subprocess, sys, zlib
+          prev_apk, old_off, old_sz, prev_xray, xray_patch, unchanged, rebuilt_stripped, new_off, new_comp_sha, lvl, target_sha, out_apk = sys.argv[1:13]
+          old_off, old_sz, new_off, lvl = int(old_off), int(old_sz), int(new_off), int(lvl)
+          if unchanged == "true":
+              with open(prev_apk, "rb") as f:
+                  f.seek(old_off)
+                  comp_bytes = f.read(old_sz)
+          else:
+              tmp_xray = out_apk + ".xray"
+              subprocess.check_call(["bspatch", prev_xray, tmp_xray, xray_patch])
+              raw = open(tmp_xray, "rb").read()
+              c = zlib.compressobj(lvl, zlib.DEFLATED, -15, 8)
+              comp_bytes = c.compress(raw) + c.flush()
+          got_comp_sha = hashlib.sha256(comp_bytes).hexdigest()
+          if got_comp_sha != new_comp_sha:
+              raise SystemExit(f"Compressed libxray SHA mismatch: expected {new_comp_sha}, got {got_comp_sha}")
+          ns = open(rebuilt_stripped, "rb").read()
+          reassembled = ns[:new_off] + comp_bytes + ns[new_off:]
+          got_apk_sha = hashlib.sha256(reassembled).hexdigest()
+          if got_apk_sha != target_sha:
+              raise SystemExit(f"Reassembled APK SHA mismatch: expected {target_sha}, got {got_apk_sha}")
+          open(out_apk, "wb").write(reassembled)
+          VERIFYEOF
+                      rm -f "$REBUILT_STRIPPED" "$REBUILT_APK" "${REBUILT_APK}.xray"
+                    fi
+                    if [ "$COMBINED_SIZE" -lt "$THRESHOLD" ]; then
+                      SPLIT_PATCH_SHA=$(sha256sum "$SPLIT_PATCH_PATH" | awk '{print $1}')
+                      echo "${PREV_VC}|${SPLIT_PATCH_NAME}|${SPLIT_PATCH_SIZE}|${SPLIT_PATCH_SHA}|${XRAY_PATCH_NAME}|${XRAY_PATCH_SIZE}|${XRAY_PATCH_SHA}|${XRAY_UNCHANGED}|${COMBINED_SIZE}|${OLD_XRAY_OFF}|${OLD_XRAY_COMP_SZ}|${NEW_XRAY_OFF}|${NEW_XRAY_COMP_SZ}|${NEW_XRAY_COMP_SHA}|${NEW_XRAY_RAW_SHA}|${NEW_XRAY_LVL}|8" >> "$SPLIT_RECORDS_FILE"
+                      SPLIT_PATCH_FILES+=("$SPLIT_PATCH_PATH")
+                      echo "  split delta b${PREV_VC} -> b${CURR_VERSION_CODE}: apk-no-xray=${SPLIT_PATCH_SIZE} B + xray=${XRAY_PATCH_SIZE} B = ${COMBINED_SIZE} B (deflate level=${NEW_XRAY_LVL})"
+                    else
+                      rm -f "$SPLIT_PATCH_PATH"
+                    fi
+                    rm -f "$OLD_STRIPPED"
+                  fi
                 fi
               fi
             done
             rm -rf "$XRAY_WORK"
           fi
+
+          # Merge splitPatches into delta-manifest.json and print comparison table
+          python3 - "$MANIFEST_PATH" "$SPLIT_RECORDS_FILE" <<'SPLITEOF'
+          import json, os, sys
+          manifest_path, records_path = sys.argv[1], sys.argv[2]
+          with open(manifest_path, "r", encoding="utf-8") as mf:
+              manifest = json.load(mf)
+          split_patches = []
+          with open(records_path, "r", encoding="utf-8") as rf:
+              for line in rf:
+                  line = line.strip()
+                  if not line:
+                      continue
+                  parts = line.split("|")
+                  split_patches.append({
+                      "fromVersionCode": int(parts[0]),
+                      "apkNoXrayPatchAssetName": parts[1],
+                      "apkNoXrayPatchSize": int(parts[2]),
+                      "apkNoXrayPatchSha256": parts[3],
+                      "xrayPatchAssetName": parts[4],
+                      "xrayPatchSize": int(parts[5]),
+                      "xrayPatchSha256": parts[6],
+                      "xrayUnchanged": parts[7] == "true",
+                      "combinedSize": int(parts[8]),
+                      "oldXrayDataOffset": int(parts[9]),
+                      "oldXrayCompressedSize": int(parts[10]),
+                      "newXrayDataOffset": int(parts[11]),
+                      "newXrayCompressedSize": int(parts[12]),
+                      "newXrayCompressedSha256": parts[13],
+                      "newXrayRawSha256": parts[14],
+                      "xrayDeflateLevel": int(parts[15]),
+                      "xrayDeflateMemLevel": int(parts[16]),
+                  })
+          manifest["splitPatches"] = split_patches
+          with open(manifest_path, "w", encoding="utf-8") as mf:
+              json.dump(manifest, mf, indent=2)
+              mf.write("\n")
+
+          def fmt_sz(b):
+              if b >= 1024 * 1024:
+                  return f"{b / (1024 * 1024):.2f} MB ({b:,} B)"
+              return f"{b / 1024:.1f} KB ({b:,} B)"
+
+          if split_patches:
+              full_by_vc = {p["fromVersionCode"]: p["patchSize"] for p in manifest.get("patches", [])}
+              lines = [
+                  "### Split Delta vs Full-APK Delta",
+                  "",
+                  "| Transition | `xray-delta` | `apk-no-xray-delta` | Combined Split | Full-APK `delta-*.patch` | Savings |",
+                  "| --- | --- | --- | --- | --- | --- |",
+              ]
+              for sp in split_patches:
+                  vc = sp["fromVersionCode"]
+                  fsize = full_by_vc.get(vc)
+                  f_str = fmt_sz(fsize) if fsize else "N/A"
+                  sav_str = f"{(1.0 - sp['combinedSize'] / fsize) * 100.0:.1f}%" if fsize else "N/A"
+                  x_str = "0 B (unchanged)" if sp["xrayUnchanged"] else fmt_sz(sp["xrayPatchSize"])
+                  lines.append(f"| `b{vc} -> b{manifest['toVersionCode']}` | {x_str} | {fmt_sz(sp['apkNoXrayPatchSize'])} | **{fmt_sz(sp['combinedSize'])}** | {f_str} | **{sav_str}** |")
+              table = "\n".join(lines)
+              print("")
+              print(table)
+              print("")
+              summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as sf:
+                      sf.write(table + "\n")
+          SPLITEOF
+          rm -f "$SPLIT_RECORDS_FILE"
+
           python3 - "$CURR_VERSION_CODE" "$XRAY_FULL_ASSET" "$XRAY_FULL_SIZE" "$XRAY_TARGET_SHA" "$XRAY_RECORDS_FILE" "$XRAY_MANIFEST_PATH" <<'XRAYEOF'
           import json, sys
           to_vc = int(sys.argv[1])
@@ -725,6 +943,9 @@ jobs:
           fi
           if [ "${#XRAY_PATCH_FILES[@]}" -gt 0 ]; then
             UPLOAD_FILES+=("${XRAY_PATCH_FILES[@]}")
+          fi
+          if [ "${#SPLIT_PATCH_FILES[@]}" -gt 0 ]; then
+            UPLOAD_FILES+=("${SPLIT_PATCH_FILES[@]}")
           fi
 
           if [ "$RELEASE_EXISTS" = true ]; then
