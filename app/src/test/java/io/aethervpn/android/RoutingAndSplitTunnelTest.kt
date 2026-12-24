@@ -213,11 +213,14 @@ class RoutingAndSplitTunnelTest {
         )
         assertTrue(singBoxOnly.useMapDns)
         assertEquals(1500, singBoxOnly.effectiveTunMtu)
+        assertEquals(1500, singBoxOnly.effectiveTunMtuForNetwork(isCellular = false))
+        assertEquals(VpnConfig.CELLULAR_TUN_MTU, singBoxOnly.effectiveTunMtuForNetwork(isCellular = true))
         assertEquals(listOf(VpnConfig.SING_BOX_MAPDNS_ADDRESS), AetherVpnService.resolveIpv4DnsServers(singBoxOnly))
 
         val defaultWarp = VpnConfig()
         assertTrue(defaultWarp.useMapDns)
         assertEquals(1280, defaultWarp.effectiveTunMtu)
+        assertEquals(1280, defaultWarp.effectiveTunMtuForNetwork(isCellular = true))
         assertEquals(listOf(VpnConfig.DNS_IPV4_MAPDNS), AetherVpnService.resolveIpv4DnsServers(defaultWarp))
     }
 }

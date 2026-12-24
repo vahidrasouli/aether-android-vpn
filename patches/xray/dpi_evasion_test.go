@@ -1749,3 +1749,51 @@ func TestDpiEvasionRecordEOFStepsTTL(t *testing.T) {
 		t.Fatalf("expected shouldMeasure=false after worked() resets eofFails")
 	}
 }
+
+func TestDpiEvasionPickWithHopsAtomicAfterMeasured(t *testing.T) {
+	dc := newTTLCache(16)
+	host := "104.18.32.47"
+	sni := "chatgpt.com"
+
+	// Before measurement, pickWithHopsForSNI returns default ttl=10, hops=0.
+	drop, ttl, hops := dc.pickWithHopsForSNI(host, sni, "auto", 10, false, true)
+	if drop != "ttl" || ttl != 10 || hops != 0 {
+		t.Fatalf("expected initial (ttl, 10, 0), got (%s, %d, %d)", drop, ttl, hops)
+	}
+
+	// Simulate hops-measured recording hops=14 -> eff_ttl=12.
+	if eff := dc.recordMeasuredForSNI(host, sni, 14); eff != 12 {
+		t.Fatalf("expected eff_ttl=12, got %d", eff)
+	}
+
+	// Subsequent atomic pick must immediately return (ttl, 12, 14), never stale eff_ttl=10.
+	drop, ttl, hops = dc.pickWithHopsForSNI(host, sni, "auto", 10, false, true)
+	if drop != "ttl" || ttl != 12 || hops != 14 {
+		t.Fatalf("expected atomic (ttl, 12, 14), got (%s, %d, %d)", drop, ttl, hops)
+	}
+}
+
+func TestDpiEvasionFallbackDropNotRevertedByHopsMeasured(t *testing.T) {
+	dc := newTTLCache(16)
+	host := "104.18.32.47"
+	sni := "chatgpt.com"
+
+	// Initial measurement: hops=13 -> eff_ttl=11.
+	dc.recordMeasuredForSNI(host, sni, 13)
+
+	// Repeated EOF/no-answer failures strike ttl and trigger fallback to ipopt.
+	dc.recordEOF(host, 11)
+	dc.failedWithCaps(host, "ttl", true, false, true)
+	dc.recordEOF(host, 12)
+	nextDrop, fellBack, forgiven := dc.failedWithCaps(host, "ttl", true, false, true)
+	if nextDrop != "ipopt" || !fellBack || forgiven {
+		t.Fatalf("expected fallback to ipopt after repeated failures, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+
+	// A subsequent hops-measured sample with a different hop count (14) must NOT revert ipopt back to ttl.
+	dc.recordMeasuredForSNI(host, sni, 14)
+	drop, ttl, hops := dc.pickWithHopsForSNI(host, sni, "auto", 10, false, true)
+	if drop != "ipopt" || ttl != 12 || hops != 14 {
+		t.Fatalf("expected fallback drop=ipopt preserved with updated (ttl=12, hops=14), got (%s, %d, %d)", drop, ttl, hops)
+	}
+}

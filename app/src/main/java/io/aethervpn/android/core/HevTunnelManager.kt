@@ -23,8 +23,10 @@ class HevTunnelManager(private val cacheDir: File) {
         mapDnsAddress: String = config.effectiveMapDnsAddress,
         mapDnsNetwork: String = config.effectiveMapDnsNetwork,
         mapDnsNetmask: String = config.effectiveMapDnsNetmask,
-        forceMapDns: Boolean = false
+        forceMapDns: Boolean = false,
+        mtuOverride: Int? = null
     ): String {
+        val effectiveMtu = mtuOverride ?: config.effectiveTunMtu
         val ipv6Line = if (config.ipv6Enabled) {
             "  ipv6: '${VpnConfig.TUN_IPV6_ADDRESS}'\n"
         } else {
@@ -32,7 +34,7 @@ class HevTunnelManager(private val cacheDir: File) {
         }
         return buildString {
             append("tunnel:\n")
-            append("  mtu: ").append(config.effectiveTunMtu).append('\n')
+            append("  mtu: ").append(effectiveMtu).append('\n')
             append("  ipv4: '").append(tunIpv4).append("'\n")
             append(ipv6Line)
             append("\n")
@@ -82,7 +84,8 @@ class HevTunnelManager(private val cacheDir: File) {
         mapDnsAddress: String = config.effectiveMapDnsAddress,
         mapDnsNetwork: String = config.effectiveMapDnsNetwork,
         mapDnsNetmask: String = config.effectiveMapDnsNetmask,
-        forceMapDns: Boolean = false
+        forceMapDns: Boolean = false,
+        mtuOverride: Int? = null
     ): Result<Unit> {
         if (!TProxyService.ensureLoaded()) {
             val errDetails = TProxyService.loadError?.message
@@ -95,7 +98,7 @@ class HevTunnelManager(private val cacheDir: File) {
 
         val yamlFile = File(cacheDir, "hev-tunnel.yml")
         yamlFile.writeText(
-            generateYamlConfig(config, tunIpv4, socksPort, mapDnsAddress, mapDnsNetwork, mapDnsNetmask, forceMapDns),
+            generateYamlConfig(config, tunIpv4, socksPort, mapDnsAddress, mapDnsNetwork, mapDnsNetmask, forceMapDns, mtuOverride),
             Charsets.UTF_8
         )
         activeConfigFile = yamlFile

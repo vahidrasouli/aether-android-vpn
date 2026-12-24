@@ -659,9 +659,100 @@ jobs:
             fi
           done
 
-          UPLOAD_FILES=("$APK_PATH" "$SUMS_PATH" "$MANIFEST_PATH")
+          # Generate standalone libxray.so binary delta patch (with round-trip bspatch verification)
+          XRAY_MANIFEST_PATH="release-artifacts/xray-delta-manifest.json"
+          CURR_XRAY_SO="app/src/main/jniLibs/arm64-v8a/libxray.so"
+          XRAY_PATCH_FILES=()
+          XRAY_RECORDS_FILE=$(mktemp)
+          XRAY_FULL_SIZE=$(stat -c%s "$CURR_XRAY_SO")
+          XRAY_TARGET_SHA=$(sha256sum "$CURR_XRAY_SO" | awk '{print $1}')
+          XRAY_THRESHOLD=$((XRAY_FULL_SIZE * 65 / 100))
+          XRAY_FULL_ASSET="libxray-arm64-b${CURR_VERSION_CODE}.so"
+          if ls .apk-history/b*.apk >/dev/null 2>&1; then
+            XRAY_WORK=$(mktemp -d)
+            XRAY_COUNT=0
+            for PREV_APK in $(ls -1 .apk-history/b*.apk | sort -t'b' -k2 -nr); do
+              PREV_VC=$(basename "$PREV_APK" .apk | sed 's/^b//')
+              if [ -z "$PREV_VC" ] || [ "$PREV_VC" = "$CURR_VERSION_CODE" ]; then
+                continue
+              fi
+              if [ "$XRAY_COUNT" -ge 3 ]; then
+                break
+              fi
+              PREV_XRAY_SO="${XRAY_WORK}/libxray-b${PREV_VC}.so"
+              if python3 -c "import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[2],'wb').write(z.read('lib/arm64-v8a/libxray.so'))" "$PREV_APK" "$PREV_XRAY_SO" 2>/dev/null; then
+                XRAY_COUNT=$((XRAY_COUNT + 1))
+                PREV_XRAY_SHA=$(sha256sum "$PREV_XRAY_SO" | awk '{print $1}')
+                if [ "$PREV_XRAY_SHA" = "$XRAY_TARGET_SHA" ]; then
+                  echo "libxray.so unchanged vs b${PREV_VC} (0 B diff)"
+                  continue
+                fi
+                XRAY_PATCH_NAME="xray-delta-b${PREV_VC}-to-b${CURR_VERSION_CODE}.patch"
+                XRAY_PATCH_PATH="release-artifacts/${XRAY_PATCH_NAME}"
+                bsdiff "$PREV_XRAY_SO" "$CURR_XRAY_SO" "$XRAY_PATCH_PATH"
+                XRAY_PATCH_SIZE=$(stat -c%s "$XRAY_PATCH_PATH")
+                echo "  libxray delta b${PREV_VC} -> b${CURR_VERSION_CODE}: ${XRAY_PATCH_SIZE} bytes (full: ${XRAY_FULL_SIZE} bytes)"
+                if command -v bspatch >/dev/null 2>&1; then
+                  REBUILT_XRAY="${XRAY_WORK}/rebuilt-b${PREV_VC}.so"
+                  bspatch "$PREV_XRAY_SO" "$REBUILT_XRAY" "$XRAY_PATCH_PATH"
+                  REBUILT_SHA=$(sha256sum "$REBUILT_XRAY" | awk '{print $1}')
+                  if [ "$REBUILT_SHA" != "$XRAY_TARGET_SHA" ]; then
+                    echo "::error::bspatch round-trip SHA-256 mismatch for ${XRAY_PATCH_NAME}"
+                    exit 1
+                  fi
+                  rm -f "$REBUILT_XRAY"
+                fi
+                if [ "$XRAY_PATCH_SIZE" -lt "$XRAY_THRESHOLD" ]; then
+                  XRAY_PATCH_SHA=$(sha256sum "$XRAY_PATCH_PATH" | awk '{print $1}')
+                  echo "${PREV_VC}|${PREV_XRAY_SHA}|${XRAY_PATCH_NAME}|${XRAY_PATCH_SIZE}|${XRAY_PATCH_SHA}" >> "$XRAY_RECORDS_FILE"
+                  XRAY_PATCH_FILES+=("$XRAY_PATCH_PATH")
+                else
+                  rm -f "$XRAY_PATCH_PATH"
+                fi
+              fi
+            done
+            rm -rf "$XRAY_WORK"
+          fi
+          python3 - "$CURR_VERSION_CODE" "$XRAY_FULL_ASSET" "$XRAY_FULL_SIZE" "$XRAY_TARGET_SHA" "$XRAY_RECORDS_FILE" "$XRAY_MANIFEST_PATH" <<'XRAYEOF'
+          import json, sys
+          to_vc = int(sys.argv[1])
+          full_name = sys.argv[2]
+          full_size = int(sys.argv[3])
+          target_sha = sys.argv[4]
+          records_path = sys.argv[5]
+          manifest_path = sys.argv[6]
+          patches = []
+          with open(records_path, "r", encoding="utf-8") as rf:
+              for line in rf:
+                  line = line.strip()
+                  if not line:
+                      continue
+                  from_vc, from_sha, name, size, sha = line.split("|")
+                  patches.append({
+                      "fromVersionCode": int(from_vc),
+                      "fromSha256": from_sha,
+                      "patchAssetName": name,
+                      "patchSize": int(size),
+                      "patchSha256": sha,
+                  })
+          with open(manifest_path, "w", encoding="utf-8") as mf:
+              json.dump({
+                  "toVersionCode": to_vc,
+                  "fullAssetName": full_name,
+                  "fullSize": full_size,
+                  "targetSha256": target_sha,
+                  "patches": patches,
+              }, mf, indent=2)
+              mf.write("\n")
+          XRAYEOF
+          rm -f "$XRAY_RECORDS_FILE"
+
+          UPLOAD_FILES=("$APK_PATH" "$SUMS_PATH" "$MANIFEST_PATH" "$XRAY_MANIFEST_PATH")
           if [ "${#PATCH_FILES[@]}" -gt 0 ]; then
             UPLOAD_FILES+=("${PATCH_FILES[@]}")
+          fi
+          if [ "${#XRAY_PATCH_FILES[@]}" -gt 0 ]; then
+            UPLOAD_FILES+=("${XRAY_PATCH_FILES[@]}")
           fi
 
           if [ "$RELEASE_EXISTS" = true ]; then

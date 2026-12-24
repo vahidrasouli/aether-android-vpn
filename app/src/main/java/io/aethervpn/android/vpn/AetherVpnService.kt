@@ -690,11 +690,13 @@ class AetherVpnService : VpnService() {
                 )
             tunInterface = pfd
 
+            val isCellular = activeNetworkType == "cellular"
+            val tunMtu = config.effectiveTunMtuForNetwork(isCellular)
             DiagnosticsLog.record(
                 "Tunnel",
-                "HEV config (${plan.chainMode.label}): mtu=${config.effectiveTunMtu}, tcpBuf=${HevTunnelManager.TCP_BUFFER_SIZE_BYTES}, socks=127.0.0.1:${plan.tunTargetPort}, mapdns=${config.useMapDns}"
+                "HEV config (${plan.chainMode.label}): mtu=$tunMtu (cellular=$isCellular), tcpBuf=${HevTunnelManager.TCP_BUFFER_SIZE_BYTES}, socks=127.0.0.1:${plan.tunTargetPort}, mapdns=${config.useMapDns}"
             )
-            val hevResult = hevManager.start(config, pfd.fd)
+            val hevResult = hevManager.start(config, pfd.fd, mtuOverride = tunMtu)
             if (hevResult.isFailure) {
                 return@withLock Result.failure(
                     hevResult.exceptionOrNull() ?: IllegalStateException("HEV tunnel failed")
@@ -873,11 +875,13 @@ class AetherVpnService : VpnService() {
             tunInterface = pfd
 
             // 3. Start single managed HEV SOCKS5 Tunnel bridging TUN fd -> egress SOCKS5 port (1819 or 1821)
+            val isCellular = activeNetworkType == "cellular"
+            val tunMtu = config.effectiveTunMtuForNetwork(isCellular)
             DiagnosticsLog.record(
                 "Tunnel",
-                "HEV config: mtu=${config.effectiveTunMtu}, tcpBuf=${HevTunnelManager.TCP_BUFFER_SIZE_BYTES}, stack=${config.taskStackSize}, udpTimeout=${config.udpTimeoutMs}ms, mapdns=${config.useMapDns}"
+                "HEV config: mtu=$tunMtu (cellular=$isCellular), tcpBuf=${HevTunnelManager.TCP_BUFFER_SIZE_BYTES}, stack=${config.taskStackSize}, udpTimeout=${config.udpTimeoutMs}ms, mapdns=${config.useMapDns}"
             )
-            val hevResult = hevManager.start(config, pfd.fd)
+            val hevResult = hevManager.start(config, pfd.fd, mtuOverride = tunMtu)
             if (hevResult.isFailure) {
                 return@withLock Result.failure(
                     hevResult.exceptionOrNull() ?: IllegalStateException("HEV tunnel failed")
@@ -1212,9 +1216,10 @@ class AetherVpnService : VpnService() {
     }
 
     private fun establishTun(config: VpnConfig): ParcelFileDescriptor? {
+        val tunMtu = config.effectiveTunMtuForNetwork(activeNetworkType == "cellular")
         val builder = Builder()
             .setSession("DISCOVERED VPN")
-            .setMtu(config.effectiveTunMtu)
+            .setMtu(tunMtu)
             .addAddress(VpnConfig.TUN_IPV4_ADDRESS, VpnConfig.TUN_IPV4_PREFIX)
             .setBlocking(false)
 

@@ -1943,7 +1943,7 @@ func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
 		eff = 1
 	}
 	e.ttl = eff
-	if !hadMeasured || eff != prevTtl {
+	if !hadMeasured || (eff != prevTtl && !e.struck["ttl"] && e.eofFails < ttlStrikeLimit) {
 		delete(e.struck, "ttl")
 		e.ttlFails = 0
 		e.bad = 0
@@ -1951,7 +1951,9 @@ func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
 			e.drop = "ttl"
 		}
 	}
-	e.eofFails = 0
+	if !hadMeasured && e.eofFails == 0 {
+		e.eofFails = 0
+	}
 	now := time.Now()
 	e.expiresAt = now.Add(ttlLifetime)
 	dc.recordNeighborLocked(host, e)
@@ -2021,8 +2023,20 @@ func (dc *ttlCache) pickDrop(host, cfgDrop string, cfgTtl int, ipv6, md5OK bool)
 // pickDropForSNI behaves like pickDrop and additionally seeds unmeasured hosts from
 // the session/network-scoped sniHints map (cleared on network switch).
 func (dc *ttlCache) pickDropForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6, md5OK bool) (drop string, ttl int) {
+	drop, ttl, _ = dc.pickDropWithHopsForSNI(host, sni, cfgDrop, cfgTtl, ipv6, md5OK)
+	return drop, ttl
+}
+
+// pickDropWithHopsForSNI atomically resolves (drop, ttl, hops) under one lock so callers
+// never pair a stale eff_ttl with a newer hops count from a separate cache lookup.
+func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6, md5OK bool) (drop string, ttl int, hops int) {
 	if cfgDrop != "auto" {
-		return cfgDrop, cfgTtl
+		dc.mu.Lock()
+		if e, ok := dc.entries[host]; ok {
+			hops = e.hops
+		}
+		dc.mu.Unlock()
+		return cfgDrop, cfgTtl, hops
 	}
 	now := time.Now()
 	dc.mu.Lock()
@@ -2044,6 +2058,7 @@ func (dc *ttlCache) pickDropForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6, 
 			e.guessed = true
 		}
 	}
+	hops = e.hops
 	effTtl := cfgTtl
 	if e.ttl >= 1 && e.ttl <= 255 {
 		effTtl = e.ttl
@@ -2056,23 +2071,28 @@ func (dc *ttlCache) pickDropForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6, 
 	}
 	if !dc.isStruckLocked(e, "ttl") {
 		if e.drop == "" || e.drop == "ttl" {
-			return "ttl", effTtl
+			return "ttl", effTtl, hops
 		}
 	}
 	if !ipv6 && !dc.isStruckLocked(e, "ipopt") {
-		return "ipopt", effTtl
+		return "ipopt", effTtl, hops
 	}
 	if md5OK && !dc.isStruckLocked(e, "md5") {
-		return "md5", effTtl
+		return "md5", effTtl, hops
 	}
 	// All eligible methods struck: forgive() and restart at ttl.
 	dc.forgiveLocked(host)
-	return "ttl", effTtl
+	return "ttl", effTtl, e.hops
 }
 
 // pick preserves the 4-argument helper using live md5Supported probe.
 func (dc *ttlCache) pick(host, cfgDrop string, cfgTtl int, ipv6 bool) (drop string, ttl int) {
 	return dc.pickDropForSNI(host, "", cfgDrop, cfgTtl, ipv6, dpiEvasionMD5Supported())
+}
+
+// pickWithHopsForSNI atomically resolves (drop, ttl, hops) using live md5Supported probe.
+func (dc *ttlCache) pickWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6 bool) (drop string, ttl int, hops int) {
+	return dc.pickDropWithHopsForSNI(host, sni, cfgDrop, cfgTtl, ipv6, dpiEvasionMD5Supported())
 }
 
 // pickForSNI resolves the effective drop mode and TTL using optional SNI-scoped hints.
@@ -2894,11 +2914,27 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 	logDpiEvasionThrottled("ssl-fail",
 		"ssl_fail conn_id=%d net_epoch=%d iface=%s net_type=%s dst_ip=%s real_sni=%s decoy_sni=%s path=%s eff_ttl=%d hops=%d swap_ms=%d settle_ms=%d rx_bytes=%d rst=%t match=%s err_class=%s",
 		c.connID, epoch, iface, netType, att.host, realSni, att.sni, path, att.ttl, att.hops, att.swapMs, att.settleMs, rx, rst, match, errClass)
-	if errClass == "eof" && rx == 0 && !rst && att.drop == "ttl" && c.allowFallback {
-		if nextTtl, stepped, eofCount := dpiEvasionDropCache.recordEOF(att.host, att.ttl); stepped {
-			logDpiEvasionThrottled("eof-step",
-				"eof-step host=%s old_ttl=%d new_ttl=%d eof_fails=%d",
-				att.host, att.ttl, nextTtl, eofCount)
+	if errClass == "eof" && rx == 0 && !rst && c.allowFallback {
+		switch att.drop {
+		case "ttl":
+			nextTtl, stepped, eofCount := dpiEvasionDropCache.recordEOF(att.host, att.ttl)
+			if stepped {
+				logDpiEvasionThrottled("eof-step",
+					"eof-step host=%s old_ttl=%d new_ttl=%d eof_fails=%d",
+					att.host, att.ttl, nextTtl, eofCount)
+			}
+			// Escalate away from memfd+ttl on repeated EOF with rx_bytes=0 (or when TTL cannot step further).
+			nextDrop, fellBack, forgiven := dpiEvasionDropCache.failedWithCaps(att.host, "ttl", true, c.ipv6, dpiEvasionMD5Supported())
+			if fellBack || forgiven {
+				logDpiEvasionThrottled("fallback-drop", "fallback-drop tcp=%v sni=%s from=ttl to=%s forgiven=%t reason=eof",
+					c.RemoteAddr(), att.sni, nextDrop, forgiven)
+			}
+		case "ipopt", "md5":
+			nextDrop, fellBack, forgiven := dpiEvasionDropCache.failedWithCaps(att.host, att.drop, true, c.ipv6, dpiEvasionMD5Supported())
+			if fellBack || forgiven {
+				logDpiEvasionThrottled("fallback-drop", "fallback-drop tcp=%v sni=%s from=%s to=%s forgiven=%t reason=eof",
+					c.RemoteAddr(), att.sni, att.drop, nextDrop, forgiven)
+			}
 		}
 	}
 	recordDpiEvasionIPStats(att.host, 0, att.swapMs, 0, true)
@@ -3275,16 +3311,18 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 		return c.fallback(p, "embed requires TLS-layer decoy insertion")
 	}
 
-	// Refresh effective drop/ttl right before spoofing so connections opened before hops-measured
-	// finished immediately pick up the newly measured eff_ttl.
+	// Refresh effective drop/ttl/hops atomically right before spoofing so connections opened
+	// before hops-measured or fallback-drop immediately use the latest drop mode and eff_ttl.
+	cachedHops := 0
 	if c.allowFallback {
-		effDrop, effTtl := dpiEvasionDropCache.pickForSNI(c.host, c.sni, "auto", c.ttl, c.ipv6)
+		effDrop, effTtl, effHops := dpiEvasionDropCache.pickWithHopsForSNI(c.host, c.sni, "auto", c.ttl, c.ipv6)
 		if effDrop != "" {
 			c.drop = effDrop
 		}
 		if effTtl >= 1 && effTtl <= 255 {
 			c.ttl = effTtl
 		}
+		cachedHops = effHops
 	}
 
 	// Trigger async hop measurement in auto mode when cache needs a fresh sample.
@@ -3302,14 +3340,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 					if ok {
 						statHopsMeasured.Add(1)
 						eff := dpiEvasionDropCache.recordMeasuredForSNI(host, sni, hops)
-						logIface := iface
-						if logIface == "" {
-							_, logIface, _ = currentNetContext()
-						}
-						if logIface == "" {
-							logIface = "-"
-						}
-						logDpiEvasionThrottled("hops-measured", "hops host=%s measured=%d eff_ttl=%d mark=%d iface=%s", host, hops, eff, mark, logIface)
+						logDpiEvasionThrottled("hops-measured", "hops host=%s measured=%d eff_ttl=%d mark=%d", host, hops, eff, mark)
 					} else {
 						statHopsFailed.Add(1)
 						dpiEvasionDropCache.recordMeasureFailed(host)
@@ -3354,12 +3385,13 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 	if s, e, ok := findTlsSniSpan(p[skip:]); ok && s < e && e <= len(p[skip:]) {
 		realSni = string(p[skip:][s:e])
 	}
-	cachedHops := 0
-	dpiEvasionDropCache.mu.Lock()
-	if e, ok := dpiEvasionDropCache.entries[c.host]; ok {
-		cachedHops = e.hops
+	if !c.allowFallback {
+		dpiEvasionDropCache.mu.Lock()
+		if e, ok := dpiEvasionDropCache.entries[c.host]; ok {
+			cachedHops = e.hops
+		}
+		dpiEvasionDropCache.mu.Unlock()
 	}
-	dpiEvasionDropCache.mu.Unlock()
 	att := &decoyAttempt{
 		host:     c.host,
 		sni:      c.sni,

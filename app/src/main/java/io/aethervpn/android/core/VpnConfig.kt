@@ -322,6 +322,12 @@ data class VpnConfig(
     val effectiveTunMtu: Int
         get() = if (isSingBoxOnlyActive) SING_BOX_ONLY_TUN_MTU else tunMtu
 
+    /** Caps TUN/HEV MTU on cellular interfaces (e.g. rmnet0) to avoid silent fragmentation/PMTU drops. */
+    fun effectiveTunMtuForNetwork(isCellular: Boolean): Int {
+        val base = effectiveTunMtu
+        return if (isCellular) minOf(base, CELLULAR_TUN_MTU) else base
+    }
+
     val socksBindAddress: String
         get() = "$LOOPBACK_HOST:$socksPort"
 
@@ -733,6 +739,7 @@ data class VpnConfig(
         const val PSIPHON_SOCKS_PORT = 1821
         const val SING_BOX_SOCKS_PORT = 1825
         const val DEFAULT_TUN_MTU = 1280
+        const val CELLULAR_TUN_MTU = 1400
         const val SING_BOX_ONLY_TUN_MTU = 1500
         const val TUN_IPV4_ADDRESS = "172.19.0.1"
         const val TUN_IPV4_PREFIX = 30
