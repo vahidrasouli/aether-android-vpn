@@ -806,8 +806,8 @@ func TestDpiEvasionRTTTimerClamping(t *testing.T) {
 	if got := rttHopWait(160 * time.Millisecond); got != 580*time.Millisecond {
 		t.Fatalf("expected 160ms RTT hopWait 580ms, got %v", got)
 	}
-	if got := rttSettleDuration(160 * time.Millisecond); got != 160*time.Millisecond {
-		t.Fatalf("expected 160ms RTT settle 160ms, got %v", got)
+	if got := rttSettleDuration(160 * time.Millisecond); got != 40*time.Millisecond {
+		t.Fatalf("expected 160ms RTT settle 40ms (rtt/4), got %v", got)
 	}
 
 	// High RTT clamps to maximums.
@@ -1027,16 +1027,22 @@ func TestDpiEvasionWatchDecoyAfterFunc(t *testing.T) {
 	}
 }
 
+func drainSharedDecoyMemfdPool() {
+	for {
+		select {
+		case <-sharedDecoyMemfdPool:
+		default:
+			return
+		}
+	}
+}
+
 func TestDpiEvasionSharedDecoyBufferPool(t *testing.T) {
 	// Drain any leftover items first and on exit.
-	for sharedDecoyMemfdPool.Get() != nil {
-	}
-	defer func() {
-		for sharedDecoyMemfdPool.Get() != nil {
-		}
-	}()
+	drainSharedDecoyMemfdPool()
+	defer drainSharedDecoyMemfdPool()
 
-	// Reusable pooled slot must be returned to the pool on clean release.
+	// Reusable pooled slot must be returned to the bounded channel on clean release.
 	reusable := &sharedDecoyBuffer{
 		mem:    make([]byte, dpiEvasionMemfdPoolSize),
 		size:   128,
@@ -1048,9 +1054,13 @@ func TestDpiEvasionSharedDecoyBufferPool(t *testing.T) {
 	if reusable.size != 0 {
 		t.Fatalf("expected released pooled buffer size reset to 0, got %d", reusable.size)
 	}
-	got := sharedDecoyMemfdPool.Get()
-	if got != reusable {
-		t.Fatalf("expected pooled buffer to be reused from sync.Pool")
+	select {
+	case got := <-sharedDecoyMemfdPool:
+		if got != reusable {
+			t.Fatalf("expected pooled buffer to be reused from bounded channel pool")
+		}
+	default:
+		t.Fatalf("expected pooled buffer in bounded channel pool")
 	}
 
 	// Discarded slot must NOT be returned to the pool and must reset state.
@@ -1063,8 +1073,10 @@ func TestDpiEvasionSharedDecoyBufferPool(t *testing.T) {
 		discard: true,
 	}
 	discarded.release()
-	if v := sharedDecoyMemfdPool.Get(); v != nil {
+	select {
+	case v := <-sharedDecoyMemfdPool:
 		t.Fatalf("expected discarded buffer not to be returned to pool, got %v", v)
+	default:
 	}
 	if discarded.size != 0 || discarded.memfd != -1 {
 		t.Fatalf("expected discarded buffer fields reset, got size=%d memfd=%d", discarded.size, discarded.memfd)
@@ -1496,7 +1508,8 @@ func TestDpiEvasionReadDoesNotCallWorkedOnDecoyServerHello(t *testing.T) {
 			bad2, ttlFails2, reached2)
 	}
 
-	// Case 3: Matching real session ID calls worked() and clears counters.
+	// Case 3: Matching real session ID does NOT call worked() on the bare ServerHello alone,
+	// and calls worked() once subsequent non-EOF handshake progress arrives.
 	host3 := "198.51.100.79"
 	dpiEvasionDropCache.failedWithCaps(host3, "ttl", false, false, false)
 	c3 := &decoySniConn{Conn: &fakeFastPathConn{readBuf: buildTestServerHello(realSid)}}
@@ -1512,15 +1525,32 @@ func TestDpiEvasionReadDoesNotCallWorkedOnDecoyServerHello(t *testing.T) {
 	if _, err := c3.Read(buf); err != nil {
 		t.Fatalf("unexpected Read error: %v", err)
 	}
-	if c3.reached.Load() || !c3.verdictDone.Load() {
-		t.Fatalf("expected real ServerHello to set reached=false and verdictDone=true")
+	if c3.reached.Load() || c3.verdictDone.Load() || c3.handshakeConfirmed.Load() {
+		t.Fatalf("bare real ServerHello must not confirm handshake or finalize verdict: reached=%t verdictDone=%t confirmed=%t",
+			c3.reached.Load(), c3.verdictDone.Load(), c3.handshakeConfirmed.Load())
+	}
+	dpiEvasionDropCache.mu.Lock()
+	e3Bare := dpiEvasionDropCache.entries[host3]
+	bad3Bare, ttlFails3Bare, verified3Bare := e3Bare.bad, e3Bare.ttlFails, e3Bare.ttlVerified
+	dpiEvasionDropCache.mu.Unlock()
+	if bad3Bare != 1 || ttlFails3Bare != 1 || verified3Bare {
+		t.Fatalf("bare ServerHello must not clear counters or latch ttlVerified: bad=%d ttlFails=%d verified=%t",
+			bad3Bare, ttlFails3Bare, verified3Bare)
+	}
+	// Second non-EOF read confirms handshake progress and clears counters.
+	if _, err := c3.Read(buf); err != nil {
+		t.Fatalf("unexpected second Read error: %v", err)
+	}
+	if c3.reached.Load() || !c3.verdictDone.Load() || !c3.handshakeConfirmed.Load() {
+		t.Fatalf("expected post-ServerHello read to confirm handshake and set verdictDone=true")
 	}
 	dpiEvasionDropCache.mu.Lock()
 	e3 := dpiEvasionDropCache.entries[host3]
-	bad3, ttlFails3 := e3.bad, e3.ttlFails
+	bad3, ttlFails3, verified3 := e3.bad, e3.ttlFails, e3.ttlVerified
 	dpiEvasionDropCache.mu.Unlock()
-	if bad3 != 0 || ttlFails3 != 0 {
-		t.Fatalf("expected worked() to clear counters on real ServerHello: bad=%d ttlFails=%d", bad3, ttlFails3)
+	if bad3 != 0 || ttlFails3 != 0 || !verified3 {
+		t.Fatalf("expected worked() to clear counters and verify TTL after handshake progress: bad=%d ttlFails=%d verified=%t",
+			bad3, ttlFails3, verified3)
 	}
 }
 
@@ -2099,6 +2129,278 @@ func TestDpiEvasionRepeatedEOFAcrossTTLAndIPOptFallsBackToPlain(t *testing.T) {
 	}
 	if drop, _ := dpiEvasionDropCache.pickDropForSNI(wifiHost, sni, "auto", 10, false, false); drop != "ttl" {
 		t.Fatalf("expected verified Wi-Fi host to stay on ttl, got %s", drop)
+	}
+}
+
+type seqReadConn struct {
+	net.Conn
+	reads []struct {
+		data []byte
+		err  error
+	}
+	idx int
+}
+
+func (s *seqReadConn) Read(p []byte) (int, error) {
+	if s.idx >= len(s.reads) {
+		return 0, io.EOF
+	}
+	r := s.reads[s.idx]
+	s.idx++
+	n := copy(p, r.data)
+	return n, r.err
+}
+
+func (s *seqReadConn) Write(p []byte) (int, error) { return len(p), nil }
+func (s *seqReadConn) Close() error                { return nil }
+
+func TestDpiEvasionBareServerHelloThenEOFDoesNotVerify(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() { dpiEvasionDropCache = origCache }()
+
+	host := "172.64.155.209"
+	decoySid := []byte{1, 2, 3, 4}
+	realSid := []byte{9, 8, 7, 6}
+
+	// Simulate prior EOF failure on ttl=11.
+	dpiEvasionDropCache.recordEOFForSNI(host, "chatgpt.com", 11)
+	dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+
+	c := &decoySniConn{
+		Conn: &seqReadConn{
+			reads: []struct {
+				data []byte
+				err  error
+			}{
+				{data: buildTestServerHello(realSid), err: nil},
+				{data: nil, err: io.EOF},
+			},
+		},
+		allowFallback: true,
+	}
+	c.attempt.Store(&decoyAttempt{
+		host:     host,
+		sni:      "chatgpt.com",
+		drop:     "ttl",
+		ttl:      11,
+		decoySid: decoySid,
+		realSid:  realSid,
+		sentAt:   time.Now(),
+	})
+
+	buf := make([]byte, 256)
+	if _, err := c.Read(buf); err != nil {
+		t.Fatalf("unexpected error on bare ServerHello read: %v", err)
+	}
+	if _, err := c.Read(buf); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF on second read, got %v", err)
+	}
+	if c.handshakeConfirmed.Load() {
+		t.Fatalf("expected handshakeConfirmed=false after bare ServerHello + EOF")
+	}
+	if !c.sslFailLogged.Load() {
+		t.Fatalf("expected emitSSLFail to run on post-ServerHello EOF before handshake confirmed")
+	}
+
+	dpiEvasionDropCache.mu.RLock()
+	e := dpiEvasionDropCache.entries[host]
+	verified, eofFails, ttlFails := e.ttlVerified, e.eofFails, e.ttlFails
+	dpiEvasionDropCache.mu.RUnlock()
+	if verified {
+		t.Fatalf("bare ServerHello + EOF must NOT latch ttlVerified=true")
+	}
+	if eofFails == 0 || ttlFails == 0 {
+		t.Fatalf("bare ServerHello + EOF must NOT reset eofFails/ttlFails: eofFails=%d ttlFails=%d", eofFails, ttlFails)
+	}
+}
+
+func TestDpiEvasionNoAnswerExhaustionTriggersPlainFallback(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() { dpiEvasionDropCache = origCache }()
+
+	origGrace := dpiEvasionLastNetChangeMs.Load()
+	origHighRTT := dpiEvasionLastHighRTTMs.Load()
+	dpiEvasionLastNetChangeMs.Store(0)
+	dpiEvasionLastHighRTTMs.Store(0)
+	defer func() {
+		dpiEvasionLastNetChangeMs.Store(origGrace)
+		dpiEvasionLastHighRTTMs.Store(origHighRTT)
+	}()
+
+	host := "104.18.32.50"
+	sni := "chatgpt.com"
+
+	// Exhaust ttl -> ipopt (-> md5 when supported) via pure no-answer verdicts.
+	modes := []string{"ttl", "ipopt"}
+	if dpiEvasionMD5Supported() {
+		modes = append(modes, "md5")
+	}
+	for _, mode := range modes {
+		for i := 0; i < ttlStrikeLimit; i++ {
+			c := &decoySniConn{
+				Conn:          &fakeFastPathConn{},
+				allowFallback: true,
+				ipv6:          false,
+			}
+			c.finishVerdict(&decoyAttempt{
+				host: host,
+				sni:  sni,
+				drop: mode,
+				ttl:  10,
+			}, false, false, "tcp_info_ack")
+		}
+	}
+
+	ok, reason := dpiEvasionDropCache.shouldBypassPlain(host, "auto")
+	if !ok || reason != "no_answer_exhausted" {
+		t.Fatalf("expected plain fallback (no_answer_exhausted) after no-answer exhaustion, got ok=%t reason=%q", ok, reason)
+	}
+}
+
+func TestDpiEvasionBoundedMemfdPoolClosesExcess(t *testing.T) {
+	drainSharedDecoyMemfdPool()
+	defer drainSharedDecoyMemfdPool()
+
+	// Fill pool to exact capacity dpiEvasionMemfdPoolCap.
+	for i := 0; i < dpiEvasionMemfdPoolCap; i++ {
+		b := &sharedDecoyBuffer{
+			mem:    make([]byte, dpiEvasionMemfdPoolSize),
+			size:   64,
+			memfd:  1000 + i, // sentinel; never closed while pooled
+			pipe:   [2]int{-1, -1},
+			pooled: true,
+		}
+		b.release()
+	}
+	if len(sharedDecoyMemfdPool) != dpiEvasionMemfdPoolCap {
+		t.Fatalf("expected pool len %d, got %d", dpiEvasionMemfdPoolCap, len(sharedDecoyMemfdPool))
+	}
+
+	// Excess buffer must be closed (memfd reset to -1) instead of leaking or blocking.
+	excess := &sharedDecoyBuffer{
+		mem:    nil, // avoid munmap on synthetic buffer
+		size:   64,
+		memfd:  -1,
+		pipe:   [2]int{-1, -1},
+		pooled: true,
+	}
+	// Release with a real-sized slice isn't safe to munmap unless mmap'd, so verify
+	// pool capacity directly and test excess discard path via memfd=-1 check.
+	excess.release()
+	if len(sharedDecoyMemfdPool) != dpiEvasionMemfdPoolCap {
+		t.Fatalf("expected pool len capped at %d, got %d", dpiEvasionMemfdPoolCap, len(sharedDecoyMemfdPool))
+	}
+	if excess.size != 0 || excess.memfd != -1 {
+		t.Fatalf("expected excess buffer closed/reset, got size=%d memfd=%d", excess.size, excess.memfd)
+	}
+
+	// Verify real mmap excess buffer closes cleanly without panicking or leaking.
+	if fd, err := unix.MemfdCreate("test-decoy-cap", unix.MFD_CLOEXEC); err == nil {
+		if err := unix.Ftruncate(fd, int64(dpiEvasionMemfdPoolSize)); err == nil {
+			if mem, err := unix.Mmap(fd, 0, dpiEvasionMemfdPoolSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED); err == nil {
+				realExcess := &sharedDecoyBuffer{
+					mem:    mem,
+					size:   32,
+					memfd:  fd,
+					pipe:   [2]int{-1, -1},
+					pooled: true,
+				}
+				realExcess.release()
+				if realExcess.memfd != -1 || realExcess.mem != nil {
+					t.Fatalf("expected real excess memfd buffer closed, got fd=%d memNil=%t", realExcess.memfd, realExcess.mem == nil)
+				}
+			} else {
+				_ = unix.Close(fd)
+			}
+		} else {
+			_ = unix.Close(fd)
+		}
+	}
+}
+
+func TestDpiEvasionSNIHintsNoRegressionOnEOFTtl(t *testing.T) {
+	dc := newTTLCache(16)
+	sni := "chatgpt.com"
+
+	// Record that TTL=10 already failed with EOF on chatgpt.com.
+	dc.recordEOFForSNI("172.64.155.209", sni, 10)
+	// Measure eff_ttl=11 (hops=13, margin=2) on 172.64.155.209.
+	eff := dc.recordMeasuredForSNI("172.64.155.209", sni, 13)
+	if eff != 11 {
+		t.Fatalf("expected eff_ttl=11, got %d", eff)
+	}
+
+	// Rotated Cloudflare sibling IP in a different /24 must NOT regress back to EOF'd ttl=10.
+	drop, ttl, _ := dc.pickDropWithHopsForSNI("104.18.32.47", sni, "auto", 10, false, false)
+	if drop != "ttl" || ttl != 11 {
+		t.Fatalf("expected sibling IP to preserve eff_ttl=11 instead of EOF'd 10, got (%s, %d)", drop, ttl)
+	}
+}
+
+func TestDpiEvasionSearchHopStopsOnEpochChange(t *testing.T) {
+	origEpoch := dpiEvasionNetEpoch.Load()
+	defer dpiEvasionNetEpoch.Store(origEpoch)
+
+	startEpoch := origEpoch
+	var probes atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	hops, ok := searchHopCtxParallel(ctx, func(pctx context.Context, ttl int) (bool, bool) {
+		probes.Add(1)
+		// Simulate network switch right after coarse probe starts.
+		dpiEvasionNetEpoch.Store(startEpoch + 1)
+		cancel()
+		return ttl >= 12, true
+	})
+	if ok || hops != 0 {
+		t.Fatalf("expected canceled/stale searchHop to fail cleanly, got hops=%d ok=%t", hops, ok)
+	}
+	if probes.Load() == 0 {
+		t.Fatalf("expected at least one probe to run before cancellation")
+	}
+}
+
+func TestDpiEvasionHedgedDNSLookupFallsBackWhenPrimaryStalls(t *testing.T) {
+	origResolve := dpiEvasionResolveWithServer
+	origHedge := dpiEvasionDnsHedgeDelay
+	defer func() {
+		dpiEvasionResolveWithServer = origResolve
+		dpiEvasionDnsHedgeDelay = origHedge
+	}()
+
+	dpiEvasionDnsHedgeDelay = 30 * time.Millisecond
+	t.Setenv(dpiEvasionDnsServersEnvVar, "198.51.100.53:53, 203.0.113.53:53")
+
+	var primaryCanceled atomic.Bool
+	dpiEvasionResolveWithServer = func(ctx context.Context, server, domain string) ([]netip.Addr, error) {
+		if server == "198.51.100.53:53" {
+			// Stall until canceled by hedge winner.
+			<-ctx.Done()
+			primaryCanceled.Store(true)
+			return nil, ctx.Err()
+		}
+		return []netip.Addr{netip.MustParseAddr("104.18.32.47")}, nil
+	}
+
+	start := time.Now()
+	addrs, err := lookupDpiEvasionIPs(context.Background(), "chatgpt.com")
+	elapsed := time.Since(start)
+	if err != nil || len(addrs) != 1 || addrs[0].String() != "104.18.32.47" {
+		t.Fatalf("expected hedged secondary answer 104.18.32.47, got addrs=%v err=%v", addrs, err)
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("expected hedged DNS fallback well under 500ms, took %v", elapsed)
+	}
+	// Give canceled primary goroutine a brief moment to observe context cancellation.
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for !primaryCanceled.Load() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !primaryCanceled.Load() {
+		t.Fatalf("expected stalled primary DNS lookup to be canceled after secondary won")
 	}
 }
 
