@@ -2279,6 +2279,10 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 		if allowFallback && e.ipoptFails >= ttlStrikeLimit {
 			e.struck["ipopt"] = true
 			dc.setIPOptCooldownLocked(e, now)
+			if md5OK && !dc.isStruckLocked(e, "md5") {
+				e.drop = "md5"
+				return "md5", true, false
+			}
 			if e.ttlVerified && e.verifiedTtl >= 1 {
 				delete(e.struck, "ttl")
 				e.ttlFails = 0
@@ -2286,10 +2290,6 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 				e.ttl = e.verifiedTtl
 				e.drop = "ttl"
 				return "ttl", true, false
-			}
-			if md5OK && !dc.isStruckLocked(e, "md5") {
-				e.drop = "md5"
-				return "md5", true, false
 			}
 			if !dc.isStruckLocked(e, "ttl") {
 				e.drop = "ttl"
@@ -2414,9 +2414,7 @@ func (dc *ttlCache) forgiveLocked(host string) {
 			host, e.drop, oldEOF, e.ttl)
 	}
 	e.drop = "ttl"
-	if e.ttlVerified && e.verifiedTtl >= 1 {
-		e.ttl = e.verifiedTtl
-	} else if e.ttl > 1 {
+	if e.ttl > 1 {
 		e.ttl--
 	} else {
 		e.ttl = 0
