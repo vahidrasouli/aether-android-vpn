@@ -1791,9 +1791,10 @@ func TestDpiEvasionFallbackDropNotRevertedByHopsMeasured(t *testing.T) {
 	}
 
 	// A subsequent hops-measured sample with a different hop count (14) must NOT revert ipopt back to ttl.
+	// Note: recordEOF stepped margin down to 1, so eff_ttl = 14 - 1 = 13.
 	dc.recordMeasuredForSNI(host, sni, 14)
 	drop, ttl, hops := dc.pickDropWithHopsForSNI(host, sni, "auto", 10, false, true)
-	if drop != "ipopt" || ttl != 12 || hops != 14 {
-		t.Fatalf("expected fallback drop=ipopt preserved with updated (ttl=12, hops=14), got (%s, %d, %d)", drop, ttl, hops)
+	if drop != "ipopt" || ttl != 13 || hops != 14 {
+		t.Fatalf("expected fallback drop=ipopt preserved with updated (ttl=13, hops=14), got (%s, %d, %d)", drop, ttl, hops)
 	}
 }

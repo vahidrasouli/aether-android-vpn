@@ -1943,7 +1943,7 @@ func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
 		eff = 1
 	}
 	e.ttl = eff
-	if !hadMeasured || (eff != prevTtl && !e.struck["ttl"] && e.eofFails < ttlStrikeLimit) {
+	if !hadMeasured || (eff != prevTtl && e.eofFails < ttlStrikeLimit) {
 		delete(e.struck, "ttl")
 		e.ttlFails = 0
 		e.bad = 0
