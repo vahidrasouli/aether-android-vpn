@@ -2049,7 +2049,10 @@ func TestDpiEvasionRepeatedEOFAcrossTTLAndIPOptFallsBackToPlain(t *testing.T) {
 		t.Fatalf("expected ttl -> ipopt on repeated EOF, got next=%s fellBack=%t", nextDrop, fellBack)
 	}
 
-	// ipopt also fails with rx_bytes=0 EOF -> falls back to plain TLS for this host/epoch.
+	// ipopt also fails with rx_bytes=0 EOF:
+	// - When MD5 is unsupported (Android), it falls back directly to plain TLS (eof_ttl_ipopt).
+	// - When MD5 is supported (Linux CI host), it preserves ipopt -> md5 order first, and
+	//   repeated md5 EOFs then fall back to plain TLS (eof_ttl_ipopt_md5).
 	c := &decoySniConn{
 		Conn:          &fakeFastPathConn{},
 		allowFallback: true,
@@ -2062,8 +2065,29 @@ func TestDpiEvasionRepeatedEOFAcrossTTLAndIPOptFallsBackToPlain(t *testing.T) {
 		ttl:  11,
 	}, io.EOF, false)
 
-	if ok, reason := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); !ok || reason != "eof_ttl_ipopt" {
-		t.Fatalf("expected plain fallback (eof_ttl_ipopt) for failing host, got ok=%t reason=%q", ok, reason)
+	expectedReason := "eof_ttl_ipopt"
+	if dpiEvasionMD5Supported() {
+		expectedReason = "eof_ttl_ipopt_md5"
+		if drop, _ := dpiEvasionDropCache.pickDropForSNI(host, sni, "auto", 10, false, true); drop != "md5" {
+			t.Fatalf("expected ipopt -> md5 when MD5 is supported, got %s", drop)
+		}
+		for i := 0; i < ttlStrikeLimit; i++ {
+			cm := &decoySniConn{
+				Conn:          &fakeFastPathConn{},
+				allowFallback: true,
+				ipv6:          false,
+			}
+			cm.emitSSLFail(&decoyAttempt{
+				host: host,
+				sni:  sni,
+				drop: "md5",
+				ttl:  11,
+			}, io.EOF, false)
+		}
+	}
+
+	if ok, reason := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); !ok || reason != expectedReason {
+		t.Fatalf("expected plain fallback (%s) for failing host, got ok=%t reason=%q", expectedReason, ok, reason)
 	}
 	if drop, _ := dpiEvasionDropCache.pickDropForSNI(host, sni, "auto", 10, false, false); drop != "plain" {
 		t.Fatalf("expected pickDropForSNI=plain for failing host, got %s", drop)
