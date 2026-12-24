@@ -1758,13 +1758,13 @@ func TestDpiEvasionRecordEOFStepsTTL(t *testing.T) {
 		t.Fatalf("expected cache eff_ttl=12 after first EOF, got %d", ttl)
 	}
 
-	// Second EOF steps toward cap (measured hops=13) and triggers shouldMeasure().
+	// Second EOF steps toward cap (measured hops=13) but skips redundant re-probe in same netEpoch.
 	next, stepped, count = dc.recordEOF(host, 12)
 	if !stepped || next != 13 || count != 2 {
 		t.Fatalf("second EOF: expected (13, true, 2), got (%d, %t, %d)", next, stepped, count)
 	}
-	if !dc.shouldMeasure(host) {
-		t.Fatalf("expected shouldMeasure=true after repeated EOFs")
+	if dc.shouldMeasure(host) {
+		t.Fatalf("expected shouldMeasure=false in same netEpoch when hops already measured")
 	}
 
 	// Third EOF at cap (13 == hops) does not overshoot hops.
