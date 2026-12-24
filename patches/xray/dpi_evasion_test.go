@@ -1839,3 +1839,86 @@ func TestDpiEvasionConsecutiveEOFsTriggerFallbackDrop(t *testing.T) {
 	}
 }
 
+func TestDpiEvasionInterleavedEOFAndUnverifiedRxEscalatesToIpopt(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+	}()
+
+	host := "104.18.32.47"
+	sni := "chatgpt.com"
+	decoySid := []byte{1, 2, 3, 4}
+	realSid := []byte{9, 8, 7, 6}
+	otherSid := []byte{5, 5, 5, 5}
+
+	// 1. First EOF steps 10 -> 11 and sets eofFails=1, staying on ttl.
+	next, stepped, count := dpiEvasionDropCache.recordEOF(host, 10)
+	if !stepped || next != 11 || count != 1 {
+		t.Fatalf("first EOF: expected (11, true, 1), got (%d, %t, %d)", next, stepped, count)
+	}
+	nextDrop, fellBack, forgiven := dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+	if fellBack || forgiven || nextDrop != "ttl" {
+		t.Fatalf("first EOF should stay on ttl, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+
+	// 2a. Interleaved non-TLS / unverified RX bytes on a parallel connection must NOT reset eofFails.
+	buf := make([]byte, 128)
+	cRaw := &decoySniConn{Conn: &fakeFastPathConn{readBuf: []byte("HTTP/1.1 400 Bad Request\r\n\r\n")}}
+	cRaw.attempt.Store(&decoyAttempt{
+		host:     host,
+		sni:      sni,
+		drop:     "ttl",
+		ttl:      11,
+		decoySid: decoySid,
+		realSid:  realSid,
+		sentAt:   time.Now(),
+	})
+	if _, err := cRaw.Read(buf); err != nil {
+		t.Fatalf("unexpected Read error on raw RX: %v", err)
+	}
+	dpiEvasionDropCache.mu.RLock()
+	eofAfterRaw := dpiEvasionDropCache.entries[host].eofFails
+	dpiEvasionDropCache.mu.RUnlock()
+	if eofAfterRaw != 1 {
+		t.Fatalf("unverified raw RX must not reset eofFails, got %d", eofAfterRaw)
+	}
+
+	// 2b. Interleaved ServerHello with mismatched session_id (match="neither") must NOT reset eofFails.
+	cMismatch := &decoySniConn{Conn: &fakeFastPathConn{readBuf: buildTestServerHello(otherSid)}}
+	cMismatch.attempt.Store(&decoyAttempt{
+		host:     host,
+		sni:      sni,
+		drop:     "ttl",
+		ttl:      11,
+		decoySid: decoySid,
+		realSid:  realSid,
+		sentAt:   time.Now(),
+	})
+	if _, err := cMismatch.Read(buf); err != nil {
+		t.Fatalf("unexpected Read error on mismatched ServerHello: %v", err)
+	}
+
+	// 2c. Parallel in-flight connection with stale TTL (10 != cur_ttl 11) completing worked() must NOT reset eofFails.
+	dpiEvasionDropCache.worked(host, "ttl", 10)
+	dpiEvasionDropCache.mu.RLock()
+	eofAfterStale := dpiEvasionDropCache.entries[host].eofFails
+	dpiEvasionDropCache.mu.RUnlock()
+	if eofAfterStale != 1 {
+		t.Fatalf("stale-TTL worked() must not reset eofFails, got %d", eofAfterStale)
+	}
+
+	// 3. Second EOF reaches eofFails=2 and escalates drop from ttl to ipopt.
+	_, _, count = dpiEvasionDropCache.recordEOF(host, 11)
+	if count != 2 {
+		t.Fatalf("second EOF: expected eofFails=2, got %d", count)
+	}
+	nextDrop, fellBack, forgiven = dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+	if !fellBack || forgiven || nextDrop != "ipopt" {
+		t.Fatalf("second EOF must escalate ttl -> ipopt, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+	if drop, _ := dpiEvasionDropCache.pickDropForSNI(host, sni, "auto", 10, false, false); drop != "ipopt" {
+		t.Fatalf("expected active drop=ipopt after escalation, got %s", drop)
+	}
+}
+

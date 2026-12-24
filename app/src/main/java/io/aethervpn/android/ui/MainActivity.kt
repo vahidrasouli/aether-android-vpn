@@ -718,6 +718,7 @@ class MainActivity : AppCompatActivity() {
             sb.switchAutoH2Fallback,
             sb.switchQuickReconnect,
             sb.switchBypassIran,
+            sb.switchBypassLan,
             sb.switchTlsFragment,
             sb.switchSbTlsFragment,
             sb.switchEch,
@@ -917,6 +918,7 @@ class MainActivity : AppCompatActivity() {
                 sb.spinnerPsiphonProtocol.selectedItemPosition.coerceIn(0, PsiphonProtocol.entries.lastIndex)
             ],
             bypassIran = sb.switchBypassIran.isChecked,
+            bypassLan = sb.switchBypassLan.isChecked,
             splitTunnelMode = SplitTunnelMode.entries[sb.spinnerSplitMode.selectedItemPosition],
             exitLocation = sb.etExitLocation.text.toString().trim(),
             ipFamily = IpFamily.entries[sb.spinnerIpFamily.selectedItemPosition],
@@ -1028,6 +1030,7 @@ class MainActivity : AppCompatActivity() {
             sb.spinnerPsiphonProtocol.setSelection(cfg.psiphonProtocol.ordinal, false)
 
             sb.switchBypassIran.isChecked = cfg.bypassIran
+            sb.switchBypassLan.isChecked = cfg.bypassLan
             sb.spinnerSplitMode.setSelection(cfg.splitTunnelMode.ordinal, false)
             updateSplitButtonLabel(sb, cfg)
             sb.etExitLocation.setText(cfg.exitLocation)

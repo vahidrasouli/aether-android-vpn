@@ -1112,164 +1112,296 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         val density = resources.displayMetrics.density
         val padH = (20 * density).toInt()
         val padV = (8 * density).toInt()
-        val gap = (8 * density).toInt()
+        val gap = (10 * density).toInt()
+        val smallGap = (4 * density).toInt()
+        val colorPrimaryText = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSurface = ContextCompat.getColor(this, R.color.surface_elevated)
 
+        val scroll = android.widget.ScrollView(this)
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(padH, padV, padH, 0)
+            setPadding(padH, padV, padH, (4 * density).toInt())
         }
-        val tvSubtitle = android.widget.TextView(this).apply {
-            text = subtitle
-            setTextColor(colorTextSecondary)
-            textSize = 12f
-        }
-        container.addView(tvSubtitle)
+        scroll.addView(container)
 
-        val tvModeLabel = android.widget.TextView(this).apply {
-            text = "Mode"
-            setTextColor(colorTextSecondary)
-            textSize = 11f
-            setPadding(0, gap, 0, 0)
+        if (subtitle.isNotBlank()) {
+            container.addView(android.widget.TextView(this).apply {
+                text = subtitle
+                setTextColor(colorTextSecondary)
+                textSize = 11.5f
+            })
         }
-        container.addView(tvModeLabel)
 
-        val modeGroup = ChipGroup(this).apply {
+        // Parse initial state
+        val parsedInitial = initial.parsedDecoySpec()
+        var selectedMode = when (initial.mode) {
+            DialDesyncMode.INHERIT -> DialDesyncMode.OFF
+            else -> initial.mode
+        }
+        var selectedMethod = parsedInitial.method.takeIf { it in DialDesyncConfig.DECOY_METHODS } ?: "swap"
+        var selectedDnsRedirect = parsedInitial.dnsRedirect
+        var selectedStrict = parsedInitial.strict
+        var selectedFixedTtl = if (parsedInitial.drop == "ttl") parsedInitial.ttl else ""
+        var selectedDomain = parsedInitial.sni.ifBlank { DialDesyncConfig.DEFAULT_DECOY_SNI }
+
+        fun makeInfoIcon(tooltip: String): android.widget.TextView {
+            return android.widget.TextView(this).apply {
+                text = " ⓘ"
+                setTextColor(colorTextSecondary)
+                textSize = 13f
+                setPadding((4 * density).toInt(), (4 * density).toInt(), (6 * density).toInt(), (4 * density).toInt())
+                contentDescription = tooltip
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    tooltipText = tooltip
+                }
+                setOnClickListener {
+                    android.widget.Toast.makeText(this@SingBoxProfilesActivity, tooltip, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        fun formatDecoySpec(
+            domain: String,
+            dnsRedirect: Boolean,
+            method: String,
+            fixedTtl: String,
+            strict: Boolean
+        ): String {
+            val cleanDomain = domain.trim().ifBlank { DialDesyncConfig.DEFAULT_DECOY_SNI }
+            val ttlNum = fixedTtl.trim().toIntOrNull()?.takeIf { it in 1..255 }
+            return buildString {
+                if (strict) append("strict.")
+                if (dnsRedirect) append("dns.")
+                if (method != "swap") append(method).append('.')
+                if (ttlNum != null) append(ttlNum).append('.') else append("auto.")
+                append(cleanDomain)
+            }
+        }
+
+        // 1. One-tap Presets row: Cloudflare (DNS) | Direct | Off
+        val presetGroup = ChipGroup(this).apply {
             isSingleSelection = true
-            isSelectionRequired = true
+            isSelectionRequired = false
             chipSpacingHorizontal = (6 * density).toInt()
+            setPadding(0, (8 * density).toInt(), 0, 0)
+        }
+        val chipCloudflare = Chip(this).apply {
+            id = View.generateViewId()
+            text = "Cloudflare (DNS)"
+            isCheckable = true
+        }
+        val chipDirect = Chip(this).apply {
+            id = View.generateViewId()
+            text = "Direct"
+            isCheckable = true
+        }
+        val chipOff = Chip(this).apply {
+            id = View.generateViewId()
+            text = "Off"
+            isCheckable = true
+        }
+        presetGroup.addView(chipCloudflare)
+        presetGroup.addView(chipDirect)
+        presetGroup.addView(chipOff)
+        container.addView(presetGroup)
+
+        // 2. Thin live Spec Pill
+        val tvSpecPill = android.widget.TextView(this).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 12f
+            setTextColor(colorAccentPrimary)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding((12 * density).toInt(), (7 * density).toInt(), (12 * density).toInt(), (7 * density).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = 8f * density
+                setColor(colorSurface)
+                setStroke((1 * density).toInt(), colorAccentPrimary and 0x55FFFFFF)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = gap }
+        }
+        container.addView(tvSpecPill)
+
+        // 3. Main view: Domain input + DNS Redirect switch
+        val mainSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = smallGap }
+        }
+        val tilDomain = TextInputLayout(this).apply {
+            hint = "Domain (e.g. chatgpt.com)"
+            setPadding(0, smallGap, 0, 0)
+        }
+        val etDomain = TextInputEditText(this).apply {
+            maxLines = 1
+            setText(selectedDomain)
+        }
+        tilDomain.addView(etDomain)
+        mainSection.addView(tilDomain)
+
+        val dnsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(0, (4 * density).toInt(), 0, 0)
         }
+        val switchDnsRedirect = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = "DNS Redirect"
+            setTextColor(colorPrimaryText)
+            isChecked = selectedDnsRedirect
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        dnsRow.addView(switchDnsRedirect)
+        dnsRow.addView(makeInfoIcon("Dial resolved IP of domain (for CDN/Cloudflare)"))
+        mainSection.addView(dnsRow)
+        container.addView(mainSection)
 
-        var selectedMode = initial.mode
-        var selectedMethod = initial.parsedDecoySpec().method.takeIf { it in DialDesyncConfig.DECOY_METHODS } ?: "swap"
-        var updatingSpecFromChip = false
+        // Legacy raw spec input only when editing an existing OOB / TTL profile
+        val tilLegacyParam = TextInputLayout(this).apply {
+            hint = if (initial.mode == DialDesyncMode.TCP_OOB) "OOB offsets (e.g. 0)" else "TTL sequence (e.g. 10)"
+            visibility = if (selectedMode == DialDesyncMode.TCP_OOB || selectedMode == DialDesyncMode.TTL_DESYNC) View.VISIBLE else View.GONE
+            setPadding(0, smallGap, 0, 0)
+        }
+        val etLegacyParam = TextInputEditText(this).apply {
+            maxLines = 1
+            setText(initial.param)
+        }
+        tilLegacyParam.addView(etLegacyParam)
+        container.addView(tilLegacyParam)
 
-        val tvMethodLabel = android.widget.TextView(this).apply {
-            text = "Decoy method"
+        // 4. Collapsible Advanced section: Method, Fixed TTL, Strict
+        var advancedExpanded = false
+        val tvAdvancedToggle = android.widget.TextView(this).apply {
+            text = "▸ Advanced"
+            setTextColor(colorTextSecondary)
+            textSize = 12f
+            setPadding(0, gap, 0, (4 * density).toInt())
+        }
+        val advancedContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, 0, 0, (4 * density).toInt())
+        }
+
+        val methodHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        methodHeader.addView(android.widget.TextView(this).apply {
+            text = "Method"
             setTextColor(colorTextSecondary)
             textSize = 11f
-            setPadding(0, gap, 0, 0)
-        }
+        })
+        methodHeader.addView(makeInfoIcon("Decoy framing method: swap, hello, get, post, or hex"))
+        advancedContainer.addView(methodHeader)
+
         val methodGroup = ChipGroup(this).apply {
             isSingleSelection = true
             isSelectionRequired = true
             chipSpacingHorizontal = (6 * density).toInt()
-            setPadding(0, (4 * density).toInt(), 0, 0)
-        }
-        val methodChips = mutableMapOf<String, Chip>()
-        val tvMethodHelper = android.widget.TextView(this).apply {
-            text = DialDesyncConfig.DECOY_METHOD_HELPER
-            setTextColor(colorTextSecondary)
-            textSize = 10.5f
             setPadding(0, (2 * density).toInt(), 0, 0)
         }
-
-        val tilParam = TextInputLayout(this).apply {
-            setPadding(0, gap, 0, 0)
-        }
-        val etParam = TextInputEditText(this).apply {
-            maxLines = 1
-            setText(initial.param)
-        }
-        tilParam.addView(etParam)
+        val methodChips = mutableMapOf<String, Chip>()
+        advancedContainer.addView(methodGroup)
 
         val tilTtl = TextInputLayout(this).apply {
-            hint = "Fallback TTL (1–255, default 10)"
-            setPadding(0, gap, 0, 0)
+            hint = "Fixed TTL (optional, 1–255)"
+            setPadding(0, smallGap, 0, 0)
         }
         val etTtl = TextInputEditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             maxLines = 1
-            setText(initial.decoyTtl.ifBlank { DialDesyncConfig.DEFAULT_TTL_VALUE })
+            setText(selectedFixedTtl)
         }
         tilTtl.addView(etTtl)
+        advancedContainer.addView(tilTtl)
 
-        val tvPreview = android.widget.TextView(this).apply {
-            setTextColor(colorTextSecondary)
-            textSize = 11f
-            setPadding(0, (6 * density).toInt(), 0, 0)
+        val strictRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, (4 * density).toInt(), 0, 0)
+        }
+        val switchStrict = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = "Strict"
+            setTextColor(colorPrimaryText)
+            isChecked = selectedStrict
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        strictRow.addView(switchStrict)
+        strictRow.addView(makeInfoIcon("Fail handshake if decoy send fails"))
+        advancedContainer.addView(strictRow)
+
+        tvAdvancedToggle.setOnClickListener {
+            advancedExpanded = !advancedExpanded
+            tvAdvancedToggle.text = if (advancedExpanded) "▾ Advanced" else "▸ Advanced"
+            advancedContainer.visibility = if (advancedExpanded) View.VISIBLE else View.GONE
         }
 
+        container.addView(tvAdvancedToggle)
+        container.addView(advancedContainer)
+
         fun buildCurrentConfig(): DialDesyncConfig {
-            val rawParam = etParam.text?.toString()?.trim().orEmpty()
-            val rawTtl = etTtl.text?.toString()?.trim().orEmpty()
-                .ifBlank { DialDesyncConfig.DEFAULT_TTL_VALUE }
             return when (selectedMode) {
                 DialDesyncMode.INHERIT -> DialDesyncConfig.INHERIT
                 DialDesyncMode.OFF -> DialDesyncConfig.DEFAULT_OFF
-                DialDesyncMode.DECOY_SNI -> DialDesyncConfig(
-                    mode = DialDesyncMode.DECOY_SNI,
-                    param = rawParam.ifBlank { DialDesyncConfig.DEFAULT_DECOY_SNI },
-                    decoyTtl = rawTtl
-                )
+                DialDesyncMode.DECOY_SNI -> {
+                    val rawDomain = etDomain.text?.toString()?.trim().orEmpty()
+                        .ifBlank { DialDesyncConfig.DEFAULT_DECOY_SNI }
+                    val rawTtl = etTtl.text?.toString()?.trim().orEmpty()
+                    val spec = formatDecoySpec(
+                        domain = rawDomain,
+                        dnsRedirect = switchDnsRedirect.isChecked,
+                        method = selectedMethod,
+                        fixedTtl = rawTtl,
+                        strict = switchStrict.isChecked
+                    )
+                    DialDesyncConfig(
+                        mode = DialDesyncMode.DECOY_SNI,
+                        param = spec,
+                        decoyTtl = rawTtl.ifBlank { DialDesyncConfig.DEFAULT_TTL_VALUE }
+                    )
+                }
                 DialDesyncMode.TCP_OOB -> DialDesyncConfig(
                     mode = DialDesyncMode.TCP_OOB,
-                    param = rawParam.ifBlank { DialDesyncConfig.DEFAULT_OOB_SPEC }
+                    param = etLegacyParam.text?.toString()?.trim().orEmpty()
+                        .ifBlank { DialDesyncConfig.DEFAULT_OOB_SPEC }
                 )
                 DialDesyncMode.TTL_DESYNC -> DialDesyncConfig(
                     mode = DialDesyncMode.TTL_DESYNC,
-                    param = rawParam.ifBlank { DialDesyncConfig.DEFAULT_TTL_VALUE }
+                    param = etLegacyParam.text?.toString()?.trim().orEmpty()
+                        .ifBlank { DialDesyncConfig.DEFAULT_TTL_VALUE }
                 )
             }
         }
 
-        fun syncMethodChipsFromText() {
-            if (selectedMode != DialDesyncMode.DECOY_SNI) return
-            val parsedMethod = DialDesyncConfig.parseDecoySpec(
-                etParam.text?.toString().orEmpty()
-            ).method
-            val target = parsedMethod.takeIf { it in methodChips } ?: "swap"
-            selectedMethod = target
-            val chip = methodChips[target]
-            if (chip != null && !chip.isChecked) {
-                chip.isChecked = true
+        var updatingUi = false
+        fun refreshUi() {
+            val isDecoy = selectedMode == DialDesyncMode.DECOY_SNI
+            val isLegacy = selectedMode == DialDesyncMode.TCP_OOB || selectedMode == DialDesyncMode.TTL_DESYNC
+            mainSection.visibility = if (isDecoy) View.VISIBLE else View.GONE
+            tilLegacyParam.visibility = if (isLegacy) View.VISIBLE else View.GONE
+            tvAdvancedToggle.visibility = if (isDecoy) View.VISIBLE else View.GONE
+            if (!isDecoy) {
+                advancedContainer.visibility = View.GONE
+            } else if (advancedExpanded) {
+                advancedContainer.visibility = View.VISIBLE
             }
-        }
-
-        fun refreshPreview() {
-            tvPreview.text = buildCurrentConfig().effectiveHelperText()
-        }
-
-        fun refreshParamUi(mode: DialDesyncMode) {
-            val isDecoy = mode == DialDesyncMode.DECOY_SNI
-            val methodVis = if (isDecoy) View.VISIBLE else View.GONE
-            tvMethodLabel.visibility = methodVis
-            methodGroup.visibility = methodVis
-            tvMethodHelper.visibility = methodVis
-
-            when (mode) {
-                DialDesyncMode.INHERIT, DialDesyncMode.OFF -> {
-                    tilParam.visibility = View.GONE
-                    tilTtl.visibility = View.GONE
-                }
-                DialDesyncMode.DECOY_SNI -> {
-                    tilParam.visibility = View.VISIBLE
-                    tilTtl.visibility = View.VISIBLE
-                    tilParam.hint = if (selectedMethod == "hex") {
-                        "Hex payload (e.g. hex.1603010004aabbccdd)"
-                    } else {
-                        "Decoy spec or domain (e.g. dns.auto.chatgpt.com)"
-                    }
-                    tilParam.helperText = "auto.<domain>: keep server IP, send decoy SNI · dns.auto.<domain>: dial resolved IP of <domain> (for CDN/Cloudflare), send decoy SNI"
-                    if (etParam.text.isNullOrBlank()) etParam.setText(DialDesyncConfig.DEFAULT_DECOY_SPEC)
-                    syncMethodChipsFromText()
-                }
-                DialDesyncMode.TCP_OOB -> {
-                    tilParam.visibility = View.VISIBLE
-                    tilTtl.visibility = View.GONE
-                    tilParam.hint = "OOB urgent byte offsets (e.g. 0 or 0,_,0)"
-                    tilParam.helperText = "Comma-separated bytes (0–255) or _ to skip a write."
-                    if (etParam.text.isNullOrBlank()) etParam.setText(DialDesyncConfig.DEFAULT_OOB_SPEC)
-                }
-                DialDesyncMode.TTL_DESYNC -> {
-                    tilParam.visibility = View.VISIBLE
-                    tilTtl.visibility = View.GONE
-                    tilParam.hint = "TTL sequence (e.g. 10 or 1,10)"
-                    tilParam.helperText = "Comma-separated hop limits (1–255) or _ to skip a write."
-                    if (etParam.text.isNullOrBlank()) etParam.setText(DialDesyncConfig.DEFAULT_TTL_VALUE)
-                }
+            val cfg = buildCurrentConfig()
+            val specText = cfg.toDpiEvasionSpec() ?: "off"
+            tvSpecPill.text = specText
+            tvSpecPill.setTextColor(if (cfg.isActive) colorAccentPrimary else colorTextSecondary)
+            updatingUi = true
+            when {
+                selectedMode == DialDesyncMode.OFF -> chipOff.isChecked = true
+                isDecoy && switchDnsRedirect.isChecked -> chipCloudflare.isChecked = true
+                isDecoy && !switchDnsRedirect.isChecked -> chipDirect.isChecked = true
+                else -> presetGroup.clearCheck()
             }
-            refreshPreview()
+            updatingUi = false
         }
 
         for (method in DialDesyncConfig.DECOY_METHODS) {
@@ -1280,59 +1412,63 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 isChecked = method == selectedMethod
                 setOnClickListener {
                     selectedMethod = method
-                    updatingSpecFromChip = true
-                    val updated = DialDesyncConfig.replaceDecoyMethod(
-                        etParam.text?.toString().orEmpty(),
-                        method
-                    )
-                    etParam.setText(updated)
-                    etParam.setSelection(updated.length)
-                    updatingSpecFromChip = false
-                    refreshParamUi(selectedMode)
+                    refreshUi()
                 }
             }
             methodChips[method] = chip
             methodGroup.addView(chip)
         }
 
-        val previewWatcher = object : android.text.TextWatcher {
+        chipCloudflare.setOnClickListener {
+            if (updatingUi) return@setOnClickListener
+            selectedMode = DialDesyncMode.DECOY_SNI
+            selectedDnsRedirect = true
+            switchDnsRedirect.isChecked = true
+            if (etDomain.text.isNullOrBlank()) etDomain.setText(DialDesyncConfig.DEFAULT_DECOY_SNI)
+            refreshUi()
+        }
+        chipDirect.setOnClickListener {
+            if (updatingUi) return@setOnClickListener
+            selectedMode = DialDesyncMode.DECOY_SNI
+            selectedDnsRedirect = false
+            switchDnsRedirect.isChecked = false
+            if (etDomain.text.isNullOrBlank()) etDomain.setText(DialDesyncConfig.DEFAULT_DECOY_SNI)
+            refreshUi()
+        }
+        chipOff.setOnClickListener {
+            if (updatingUi) return@setOnClickListener
+            selectedMode = DialDesyncMode.OFF
+            refreshUi()
+        }
+
+        switchDnsRedirect.setOnCheckedChangeListener { _, isChecked ->
+            selectedDnsRedirect = isChecked
+            if (!updatingUi) refreshUi()
+        }
+        switchStrict.setOnCheckedChangeListener { _, isChecked ->
+            selectedStrict = isChecked
+            if (!updatingUi) refreshUi()
+        }
+
+        val watcher = object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
-                if (!updatingSpecFromChip) {
-                    syncMethodChipsFromText()
-                }
-                refreshPreview()
+                if (!updatingUi) refreshUi()
             }
         }
-        etParam.addTextChangedListener(previewWatcher)
-        etTtl.addTextChangedListener(previewWatcher)
+        etDomain.addTextChangedListener(watcher)
+        etTtl.addTextChangedListener(watcher)
+        etLegacyParam.addTextChangedListener(watcher)
 
-        for (mode in DialDesyncMode.entries) {
-            modeGroup.addView(Chip(this).apply {
-                id = View.generateViewId()
-                text = mode.label
-                isCheckable = true
-                isChecked = mode == selectedMode
-                setOnClickListener {
-                    selectedMode = mode
-                    refreshParamUi(mode)
-                }
-            })
-        }
-
-        container.addView(modeGroup)
-        container.addView(tvMethodLabel)
-        container.addView(methodGroup)
-        container.addView(tvMethodHelper)
-        container.addView(tilParam)
-        container.addView(tilTtl)
-        container.addView(tvPreview)
-        refreshParamUi(selectedMode)
+        refreshUi()
 
         MaterialAlertDialogBuilder(this)
             .setTitle(title)
-            .setView(container)
+            .setView(scroll)
+            .setNeutralButton("Inherit") { _, _ ->
+                onSave(DialDesyncConfig.INHERIT)
+            }
             .setNegativeButton(R.string.action_cancel, null)
             .setPositiveButton(R.string.action_save) { _, _ ->
                 onSave(buildCurrentConfig())

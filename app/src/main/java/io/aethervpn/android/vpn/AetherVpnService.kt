@@ -19,6 +19,7 @@ import io.aethervpn.android.core.CidrRoutePlanner
 import io.aethervpn.android.core.DiagnosticsLog
 import io.aethervpn.android.core.HevTunnelManager
 import io.aethervpn.android.core.IdentityRepository
+import io.aethervpn.android.core.LanBypassPlanner
 import io.aethervpn.android.core.PsiphonMode
 import io.aethervpn.android.core.SingBoxEngineManager
 import io.aethervpn.android.core.SingBoxProfileRepository
@@ -1245,25 +1246,36 @@ class AetherVpnService : VpnService() {
             .addAddress(VpnConfig.TUN_IPV4_ADDRESS, VpnConfig.TUN_IPV4_PREFIX)
             .setBlocking(false)
 
-        if (config.bypassIran) {
-            val iranCidrs = runCatching {
+        val iranCidrs = if (config.bypassIran) {
+            runCatching {
                 resources.openRawResource(R.raw.iran_cidrs).use { CidrRoutePlanner.parseCidrs(it) }
             }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val excludedIpv4 = LanBypassPlanner.excludedIpv4Cidrs(config.bypassLan, iranCidrs)
 
-            if (iranCidrs.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                builder.addRoute("0.0.0.0", 0)
-                iranCidrs.forEach { cidr ->
-                    runCatching { builder.excludeRoute(IpPrefix(cidr.toInetAddress(), cidr.prefix)) }
-                }
+        if (excludedIpv4.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            builder.addRoute("0.0.0.0", 0)
+            excludedIpv4.forEach { cidr ->
+                runCatching { builder.excludeRoute(IpPrefix(cidr.toInetAddress(), cidr.prefix)) }
+            }
+            if (iranCidrs.isNotEmpty()) {
                 DiagnosticsLog.record("Tunnel", "Iran Direct active (API 33+ excludeRoute: ${iranCidrs.size} CIDRs)")
-            } else if (iranCidrs.isNotEmpty()) {
-                val allowedRoutes = CidrRoutePlanner.invertCidrs(iranCidrs)
-                allowedRoutes.forEach { block ->
-                    builder.addRoute(block.addressString, block.prefix)
-                }
+            }
+            if (config.bypassLan) {
+                DiagnosticsLog.record("Tunnel", "Bypass LAN active (API 33+ excludeRoute: ${LanBypassPlanner.IPV4_LAN_CIDRS.size} IPv4 + ${LanBypassPlanner.IPV6_LAN_CIDRS.size} IPv6 CIDRs, 172.16/12 kept intact)")
+            }
+        } else if (excludedIpv4.isNotEmpty()) {
+            val allowedRoutes = CidrRoutePlanner.invertCidrs(excludedIpv4)
+            allowedRoutes.forEach { block ->
+                builder.addRoute(block.addressString, block.prefix)
+            }
+            if (iranCidrs.isNotEmpty()) {
                 DiagnosticsLog.record("Tunnel", "Iran Direct active (inverted IPv4 routes: ${allowedRoutes.size} blocks)")
-            } else {
-                builder.addRoute("0.0.0.0", 0)
+            }
+            if (config.bypassLan) {
+                DiagnosticsLog.record("Tunnel", "Bypass LAN active (inverted IPv4 routes: ${allowedRoutes.size} blocks, 172.16/12 kept intact)")
             }
         } else {
             builder.addRoute("0.0.0.0", 0)
@@ -1296,6 +1308,14 @@ class AetherVpnService : VpnService() {
         builder
             .addAddress(VpnConfig.TUN_IPV6_ADDRESS, VpnConfig.TUN_IPV6_PREFIX)
             .addRoute("::", 0)
+        if (config.bypassLan && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            LanBypassPlanner.excludedIpv6Cidrs(true).forEach { (addr, prefix) ->
+                runCatching {
+                    val inet = java.net.InetAddress.getByName(addr)
+                    builder.excludeRoute(IpPrefix(inet, prefix))
+                }
+            }
+        }
         if (config.ipv6Enabled) {
             builder.addDnsServer(VpnConfig.DNS_IPV6_PRIMARY)
         }
@@ -1469,6 +1489,25 @@ class AetherVpnService : VpnService() {
             val res = runCatching { builder.addDisallowedApplication(pkg) }
             if (res.isFailure && pkg == packageName) {
                 DiagnosticsLog.record("Tunnel", "Warning: could not exclude $pkg: ${res.exceptionOrNull()?.message}")
+            }
+        }
+
+        if (config.bypassLan && config.splitTunnelMode != SplitTunnelMode.ONLY_SELECTED) {
+            val installedSmartView = LanBypassPlanner.SMART_VIEW_PACKAGES.filter { pkg ->
+                runCatching { packageManager.getPackageInfo(pkg, 0) }.isSuccess
+            }.toSet()
+            val toExclude = LanBypassPlanner.smartViewPackagesToExclude(
+                bypassLan = true,
+                splitTunnelMode = config.splitTunnelMode,
+                installedPackages = installedSmartView
+            )
+            toExclude.forEach { pkg ->
+                if (pkg !in plan.disallowedPackages) {
+                    runCatching { builder.addDisallowedApplication(pkg) }
+                }
+            }
+            if (toExclude.isNotEmpty()) {
+                DiagnosticsLog.record("Tunnel", "Smart View bypass excluded: ${toExclude.joinToString(", ")}")
             }
         }
 

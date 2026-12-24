@@ -188,9 +188,12 @@ object XrayConfigBuilder {
                                             .put("172.16.0.0/12")
                                             .put("127.0.0.0/8")
                                             .put("169.254.0.0/16")
+                                            .put("224.0.0.0/4")
+                                            .put("255.255.255.255/32")
                                             .put("::1/128")
                                             .put("fc00::/7")
                                             .put("fe80::/10")
+                                            .put("ff00::/8")
                                     )
                                     put("outboundTag", "direct")
                                 }

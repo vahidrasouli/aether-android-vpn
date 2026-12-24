@@ -274,6 +274,7 @@ data class VpnConfig(
     val selectedPackages: Set<String> = emptySet(),
     val proxyBypassApps: Set<String> = emptySet(),
     val bypassIran: Boolean = false,
+    val bypassLan: Boolean = true,
     val statsRefreshIntervalMs: Long = 5_000L,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val languageTag: String = "system",
@@ -661,6 +662,7 @@ data class VpnConfig(
             put("selectedPackages", JSONArray(selectedPackages.sorted()))
             put("proxyBypassApps", JSONArray(proxyBypassApps.sorted()))
             put("bypassIran", bypassIran)
+            put("bypassLan", bypassLan)
             put("statsRefreshIntervalMs", statsRefreshIntervalMs)
             put("themeMode", themeMode.name)
             put("languageTag", languageTag)
@@ -853,6 +855,7 @@ data class VpnConfig(
                 selectedPackages = pkgs,
                 proxyBypassApps = proxyBypass,
                 bypassIran = o.optBoolean("bypassIran", false),
+                bypassLan = o.optBoolean("bypassLan", true),
                 statsRefreshIntervalMs = o.optLong("statsRefreshIntervalMs", 5_000L).coerceIn(2_000L, 15_000L),
                 themeMode = enumOrDefault(o.optString("themeMode"), AppThemeMode.DARK),
                 languageTag = o.optString("languageTag", "system"),
@@ -936,6 +939,7 @@ data class VpnConfig(
                 selectedPackages = p.getStringSet("selected_packages", emptySet())?.toSet() ?: emptySet(),
                 proxyBypassApps = p.getStringSet("proxy_bypass_apps", emptySet())?.toSet() ?: emptySet(),
                 bypassIran = p.getBoolean("bypass_iran", false),
+                bypassLan = p.getBoolean("bypass_lan", true),
                 statsRefreshIntervalMs = p.getLong("stats_refresh_ms", 5_000L),
                 themeMode = enumOrDefault(p.getString("theme_mode", null), AppThemeMode.DARK),
                 languageTag = p.getString("language_tag", "system").orEmpty(),
@@ -1026,6 +1030,7 @@ data class VpnConfig(
                 .putStringSet("selected_packages", config.selectedPackages)
                 .putStringSet("proxy_bypass_apps", config.proxyBypassApps)
                 .putBoolean("bypass_iran", config.bypassIran)
+                .putBoolean("bypass_lan", config.bypassLan)
                 .putLong("stats_refresh_ms", config.statsRefreshIntervalMs)
                 .putString("theme_mode", config.themeMode.name)
                 .putString("language_tag", config.languageTag)

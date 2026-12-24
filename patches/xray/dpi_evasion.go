@@ -3,6 +3,7 @@
 package internet
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -400,7 +401,7 @@ func isValidDecoyDomain(name string) bool {
 var (
 	dpiEvasionOnce        sync.Once
 	dpiEvasionGlobal      *dpiEvasionConfig
-	dpiEvasionSpecMu      sync.Mutex
+	dpiEvasionSpecMu      sync.RWMutex
 	dpiEvasionSpecCache   = make(map[string]*dpiEvasionConfig)
 	dpiEvasionNoMemfd     atomic.Bool
 	dpiEvasionNoOutqnsd   atomic.Bool
@@ -410,7 +411,7 @@ var (
 	dpiEvasionResolveWithServer = func(ctx context.Context, server, domain string) ([]netip.Addr, error) {
 		return newDpiEvasionResolver(server).LookupNetIP(ctx, "ip", domain)
 	}
-	dpiEvasionDnsCacheMu  sync.Mutex
+	dpiEvasionDnsCacheMu  sync.RWMutex
 	dpiEvasionDnsCache    = make(map[string]dpiEvasionDnsCacheEntry)
 	dpiEvasionDnsFlightMu sync.Mutex
 	dpiEvasionDnsFlights  = make(map[string]*dpiEvasionDnsFlight)
@@ -421,8 +422,21 @@ var (
 	dpiEvasionDropCache    = newTTLCache(dpiEvasionDropCacheMax)
 	dpiEvasionWarnInflight atomic.Bool
 	// Upstream own.go foreignSeen cache (cap 1024).
-	foreignSeenMu sync.Mutex
+	foreignSeenMu sync.RWMutex
 	foreignSeen   = make(map[string]time.Time)
+	// Pooled buffered CSPRNG reader to reduce repeated getrandom syscalls in hot paths.
+	dpiEvasionRandPool = sync.Pool{
+		New: func() any {
+			return bufio.NewReaderSize(rand.Reader, 256)
+		},
+	}
+	// Pooled scratch byte buffers for ClientHello decoy construction / swap framing.
+	dpiEvasionScratchPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, 0, 1024)
+			return &b
+		},
+	}
 	// Network-change tracking for automatic cache invalidation.
 	dpiEvasionNetMu           sync.Mutex
 	dpiEvasionLastLocalIP     netip.Addr
@@ -609,7 +623,7 @@ func bucketDefaultLevel(bucket string) int32 {
 	switch bucket {
 	case "invalid-spec", "strict-close", "close-decoy":
 		return dpiLogError
-	case "fallback-drop", "no-answer", "net-reset", "ssl-fail", "churn", "dns-redirect-fail", "settle-cap", "fallback-decoy", "unrelated-target", "eof-step":
+	case "fallback-drop", "no-answer", "net-reset", "ssl-fail", "churn", "dns-redirect-fail", "settle-cap", "fallback-decoy", "unrelated-target", "eof-step", "eof-reset":
 		return dpiLogWarn
 	case "wrap-decoy", "fire-decoy", "sh-classify", "swap-timing", "wrap-step":
 		return dpiLogDebug
@@ -751,12 +765,12 @@ func loadDpiEvasionConfig(spec string) *dpiEvasionConfig {
 	if strings.EqualFold(raw, "off") {
 		return nil
 	}
-	dpiEvasionSpecMu.Lock()
+	dpiEvasionSpecMu.RLock()
 	if cfg, ok := dpiEvasionSpecCache[raw]; ok {
-		dpiEvasionSpecMu.Unlock()
+		dpiEvasionSpecMu.RUnlock()
 		return cfg
 	}
-	dpiEvasionSpecMu.Unlock()
+	dpiEvasionSpecMu.RUnlock()
 
 	cfg, err := parseDpiEvasionSpec(raw)
 	if err != nil {
@@ -1167,14 +1181,14 @@ func lookupDpiEvasionIPs(ctx context.Context, domain string) ([]netip.Addr, erro
 
 func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr, error) {
 	now := time.Now()
-	dpiEvasionDnsCacheMu.Lock()
+	dpiEvasionDnsCacheMu.RLock()
 	if entry, ok := dpiEvasionDnsCache[domain]; ok && now.Before(entry.expiresAt) {
 		cached := entry.addrs
 		cachedErr := entry.err
-		dpiEvasionDnsCacheMu.Unlock()
+		dpiEvasionDnsCacheMu.RUnlock()
 		return cached, cachedErr
 	}
-	dpiEvasionDnsCacheMu.Unlock()
+	dpiEvasionDnsCacheMu.RUnlock()
 
 	if ctx == nil {
 		ctx = context.Background()
@@ -1484,6 +1498,12 @@ func foreignAddress(ctx context.Context, sni string, target netip.Addr) bool {
 	target = target.Unmap()
 	key := sni + "|" + target.String()
 	now := time.Now()
+	foreignSeenMu.RLock()
+	if exp, ok := foreignSeen[key]; ok && now.Before(exp) {
+		foreignSeenMu.RUnlock()
+		return false
+	}
+	foreignSeenMu.RUnlock()
 	foreignSeenMu.Lock()
 	if exp, ok := foreignSeen[key]; ok && now.Before(exp) {
 		foreignSeenMu.Unlock()
@@ -1531,9 +1551,9 @@ func warnIfUnrelatedDecoyTarget(sni string, target netip.Addr) {
 		return
 	}
 	now := time.Now()
-	dpiEvasionDnsCacheMu.Lock()
+	dpiEvasionDnsCacheMu.RLock()
 	entry, ok := dpiEvasionDnsCache[sni]
-	dpiEvasionDnsCacheMu.Unlock()
+	dpiEvasionDnsCacheMu.RUnlock()
 	if ok && now.Before(entry.expiresAt) {
 		if !isLikelySameNetwork(target, entry.addrs) {
 			logDpiEvasionThrottled("unrelated-target", "warning target=%s looks unrelated to decoy sni=%s (dns_redirect=off)", target.String(), sni)
@@ -1778,7 +1798,7 @@ type dropCacheEntry struct {
 }
 
 type ttlCache struct {
-	mu        sync.Mutex
+	mu        sync.RWMutex
 	max       int
 	entries   map[string]*dropCacheEntry
 	neighbors map[netip.Prefix]*dropCacheEntry
@@ -1993,8 +2013,8 @@ func (dc *ttlCache) shouldMeasure(host string) bool {
 		return false
 	}
 	now := time.Now()
-	dc.mu.Lock()
-	defer dc.mu.Unlock()
+	dc.mu.RLock()
+	defer dc.mu.RUnlock()
 	e, ok := dc.entries[host]
 	if !ok {
 		return true
@@ -2031,11 +2051,11 @@ func (dc *ttlCache) pickDropForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6, 
 // never pair a stale eff_ttl with a newer hops count from a separate cache lookup.
 func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6, md5OK bool) (drop string, ttl int, hops int) {
 	if cfgDrop != "auto" {
-		dc.mu.Lock()
+		dc.mu.RLock()
 		if e, ok := dc.entries[host]; ok {
 			hops = e.hops
 		}
-		dc.mu.Unlock()
+		dc.mu.RUnlock()
 		return cfgDrop, cfgTtl, hops
 	}
 	now := time.Now()
@@ -2127,8 +2147,15 @@ func (dc *ttlCache) reached(host, drop string, usedTtl int) (newTtl int, adjuste
 	return next, adjusted
 }
 
-// worked clears the no-answer failure counter for the drop mode that received a reply.
+// worked clears the no-answer failure counter for the drop mode that received a verified reply.
 func (dc *ttlCache) worked(host, drop string, usedTtl int) {
+	dc.workedWithReason(host, drop, usedTtl, "verified_reply")
+}
+
+// workedWithReason clears failure counters for the drop mode that completed a verified TLS handshake.
+// For drop="ttl", eofFails is only cleared when usedTtl matches the current entry TTL (or either is 0),
+// preventing an in-flight connection with a stale TTL from resetting EOF tracking after eof-step.
+func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason string) {
 	if host == "" {
 		return
 	}
@@ -2139,7 +2166,13 @@ func (dc *ttlCache) worked(host, drop string, usedTtl int) {
 	switch drop {
 	case "ttl":
 		e.ttlFails = 0
-		e.eofFails = 0
+		if e.eofFails > 0 && (e.ttl == 0 || usedTtl == 0 || usedTtl == e.ttl) {
+			oldEOF := e.eofFails
+			e.eofFails = 0
+			logDpiEvasionThrottled("eof-reset",
+				"eof-reset host=%s drop=%s old_eof_fails=%d used_ttl=%d cur_ttl=%d reason=%s",
+				host, drop, oldEOF, usedTtl, e.ttl, reason)
+		}
 		if e.ttl == 0 && usedTtl >= 1 && usedTtl <= 255 {
 			e.ttl = usedTtl
 		}
@@ -2276,7 +2309,13 @@ func (dc *ttlCache) forgiveLocked(host string) {
 	e.ttlFails = 0
 	e.ipoptFails = 0
 	e.md5Fails = 0
-	e.eofFails = 0
+	if e.eofFails > 0 {
+		oldEOF := e.eofFails
+		e.eofFails = 0
+		logDpiEvasionThrottled("eof-reset",
+			"eof-reset host=%s drop=%s old_eof_fails=%d used_ttl=0 cur_ttl=%d reason=forgive",
+			host, e.drop, oldEOF, e.ttl)
+	}
 	e.drop = "ttl"
 	if e.ttl > 1 {
 		e.ttl--
@@ -2850,10 +2889,11 @@ type decoySniConn struct {
 	closing       atomic.Pointer[unix.TCPInfo]
 	presetHello   atomic.Pointer[[]byte]
 	reached       atomic.Bool
-	answered      atomic.Bool
-	verdictDone   atomic.Bool
-	respChecked   atomic.Bool
-	respMu        sync.Mutex
+	answered          atomic.Bool
+	verdictDone       atomic.Bool
+	respChecked       atomic.Bool
+	realHelloVerified atomic.Bool
+	respMu            sync.Mutex
 	respHead      []byte
 	verdictTimer  atomic.Pointer[time.Timer]
 }
@@ -3002,8 +3042,8 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 				}
 			} else if c.verdictDone.CompareAndSwap(false, true) {
 				c.stopVerdictTimer()
-				if !c.sawAlert.Load() {
-					dpiEvasionDropCache.worked(att.host, att.drop, att.ttl)
+				if c.realHelloVerified.Load() && !c.sawAlert.Load() {
+					dpiEvasionDropCache.workedWithReason(att.host, att.drop, att.ttl, "tls_server_hello")
 				}
 			}
 		}
@@ -3083,6 +3123,7 @@ func (c *decoySniConn) inspectServerHello(chunk []byte, att *decoyAttempt) {
 			return
 		}
 		c.lastMatch.Store("real")
+		c.realHelloVerified.Store(true)
 		recordDpiEvasionIPStats(att.host, 0, att.swapMs, firstRxMs, false)
 		logDpiEvasionThrottled("sh-classify", "first_rx_ms=%d srv_sid_len=%d decoy_sid_len=%d real_sid_len=%d match=%s",
 			firstRxMs, sidLen, len(att.decoySid), len(att.realSid), "real")
@@ -3116,6 +3157,7 @@ func (c *decoySniConn) inspectServerHello(chunk []byte, att *decoyAttempt) {
 	}
 	if ok && len(att.realSid) > 0 && bytes.Equal(serverSid, att.realSid) {
 		match = "real"
+		c.realHelloVerified.Store(true)
 		recordDpiEvasionIPStats(att.host, 0, att.swapMs, firstRxMs, false)
 	} else if len(att.realSid) > 0 && sidLen != len(att.realSid) {
 		match = "decoy"
@@ -3183,9 +3225,9 @@ func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, 
 	if answered {
 		c.answered.Store(true)
 		if c.verdictDone.CompareAndSwap(false, true) {
-			if !c.reached.Load() && c.respChecked.Load() && !c.sawAlert.Load() {
+			if !c.reached.Load() && c.realHelloVerified.Load() && !c.sawAlert.Load() {
 				statAnswered.Add(1)
-				dpiEvasionDropCache.worked(att.host, att.drop, att.ttl)
+				dpiEvasionDropCache.workedWithReason(att.host, att.drop, att.ttl, "verdict_server_hello")
 			}
 		}
 		return
@@ -3963,7 +4005,9 @@ func buildSwapPlan(data []byte, start, end int, decoySni string) decoyPlan {
 	if framed == nil {
 		return decoyPlan{why: "swap: ClientHello is too short to frame"}
 	}
-	whole := append(head, data[end:recEnd]...)
+	whole := make([]byte, len(head)+(recEnd-end))
+	copy(whole, head)
+	copy(whole[len(head):], data[end:recEnd])
 	return decoyPlan{real: framed[:recEnd], decoy: whole, tail: framed[recEnd:], how: "swap"}
 }
 
@@ -4037,23 +4081,29 @@ func addU16(b []byte, at, delta int) {
 	binary.BigEndian.PutUint16(b[at:], uint16(int(binary.BigEndian.Uint16(b[at:]))+delta))
 }
 
-func extensionTypesMap(b []byte, p, end int) map[uint16]bool {
-	seen := make(map[uint16]bool)
+func greaseExtensionSeen(b []byte, p, end int) [16]bool {
+	var seen [16]bool
 	q := p + 2
-	for q+tlsExtensionHeaderSize <= min(end, len(b)) {
-		seen[binary.BigEndian.Uint16(b[q:q+2])] = true
+	limit := min(end, len(b))
+	for q+tlsExtensionHeaderSize <= limit {
+		t := binary.BigEndian.Uint16(b[q : q+2])
+		hi, lo := t>>8, t&0xff
+		if hi == lo && (lo&0x0f) == 0x0a {
+			seen[lo>>4] = true
+		}
 		q += tlsExtensionHeaderSize + int(binary.BigEndian.Uint16(b[q+2:q+4]))
 	}
 	return seen
 }
 
-func spareExtensionType(seen map[uint16]bool) []byte {
-	for v := 0x0a; v < 0x100; v += 0x10 {
-		if !seen[uint16(v<<8|v)] {
-			return []byte{byte(v), byte(v)}
+func spareExtensionType(seen [16]bool) (hi, lo byte, ok bool) {
+	for i := 0; i < 16; i++ {
+		if !seen[i] {
+			v := byte(i<<4 | 0x0a)
+			return v, v, true
 		}
 	}
-	return nil
+	return 0, 0, false
 }
 
 // buildFakeSniDecoyHead preserves exact byte length: a shorter decoy SNI is padded
@@ -4069,32 +4119,53 @@ func buildFakeSniDecoyHead(hello []byte, start, end int, decoySni string) (decoy
 	sidLen := int(hello[tlsSessionIdOffset])
 	extLenAt, extEnd := helloExtensionsOffsets(hello)
 	extAt := start - tlsSniNameOffset
-	var filler []byte
+	var spareHi, spareLo byte
+	fillerBody := 0
+	hasFiller := false
 	cut := 0
 	if shrink < 0 {
 		cut = -shrink
 	} else if shrink > 0 {
 		cut = max(0, tlsExtensionHeaderSize-shrink)
-		seen := extensionTypesMap(hello, extLenAt, extEnd)
-		spare := spareExtensionType(seen)
-		if spare == nil {
+		seen := greaseExtensionSeen(hello, extLenAt, extEnd)
+		var ok bool
+		spareHi, spareLo, ok = spareExtensionType(seen)
+		if !ok {
 			return nil, errors.New("no spare extension type available")
 		}
-		body := max(0, shrink-tlsExtensionHeaderSize)
-		filler = append(append(spare, byte(body>>8), byte(body)), make([]byte, body)...)
+		fillerBody = max(0, shrink-tlsExtensionHeaderSize)
+		hasFiller = true
 	}
 	if cut > sidLen {
 		return nil, fmt.Errorf("session ID (%d bytes) too short for decoy SNI (%d bytes)", sidLen, len(white))
 	}
-	d := append([]byte{}, hello[:start]...)
+	bp := dpiEvasionScratchPool.Get().(*[]byte)
+	d := (*bp)[:0]
+	defer func() {
+		if cap(d) <= 4096 {
+			*bp = d[:0]
+			dpiEvasionScratchPool.Put(bp)
+		}
+	}()
+	d = append(d, hello[:start]...)
 	addU16(d, extLenAt, cut)
 	for _, at := range []int{tlsSniExtLenOffset, tlsSniListLenOffset, tlsSniNameLenOffset} {
 		addU16(d, extAt+at, -shrink)
 	}
-	d = append(append(d, white...), filler...)
+	d = append(d, white...)
+	if hasFiller {
+		d = append(d, spareHi, spareLo, byte(fillerBody>>8), byte(fillerBody))
+		for i := 0; i < fillerBody; i++ {
+			d = append(d, 0)
+		}
+	}
 	d[tlsSessionIdOffset] = byte(sidLen - cut)
 	from := tlsSessionIdOffset + 1 + sidLen - cut
-	return append(d[:from], d[from+cut:]...), nil
+	finalLen := len(d) - cut
+	copy(d[from:], d[from+cut:])
+	out := make([]byte, finalLen)
+	copy(out, d[:finalLen])
+	return out, nil
 }
 
 func splitTlsRecord(data []byte, cuts ...int) []byte {
@@ -4195,10 +4266,23 @@ func freshHelloSpans(h []byte) (spans [][2]int) {
 	return spans
 }
 
+func readCryptoRand(dst []byte) {
+	if len(dst) == 0 {
+		return
+	}
+	r := dpiEvasionRandPool.Get().(*bufio.Reader)
+	_, err := io.ReadFull(r, dst)
+	dpiEvasionRandPool.Put(r)
+	if err != nil {
+		_, _ = rand.Read(dst)
+	}
+}
+
 func refreshedBytes(hello []byte, spans [][2]int) []byte {
-	h := append([]byte{}, hello...)
+	h := make([]byte, len(hello))
+	copy(h, hello)
 	for _, span := range spans {
-		_, _ = rand.Read(h[span[0]:span[1]])
+		readCryptoRand(h[span[0]:span[1]])
 	}
 	return h
 }
