@@ -398,4 +398,28 @@ class XrayDeltaUpdaterTest {
         assertEquals("$baseUrl/$xrayPatchName", split.xrayPatchDownloadUrl)
         assertFalse(split.xrayUnchanged)
     }
+
+    @Test
+    fun resolveBaseXrayFileFindsNativeLibDirAndArm64Fallback() {
+        val root = tmpDir.newFolder("xray-resolve-test")
+        val baseApk = File(root, "base.apk").apply { writeText("apk") }
+        val nativeDir = File(root, "nativeLib").apply { mkdirs() }
+        val nativeXray = File(nativeDir, XrayConfigBuilder.BINARY_NAME).apply { writeText("native") }
+
+        val arm64Dir = File(root, "lib/arm64").apply { mkdirs() }
+        val arm64Xray = File(arm64Dir, XrayConfigBuilder.BINARY_NAME).apply { writeText("arm64") }
+
+        val arm64V8aDir = File(root, "lib/arm64-v8a").apply { mkdirs() }
+        val arm64V8aXray = File(arm64V8aDir, XrayConfigBuilder.BINARY_NAME).apply { writeText("v8a") }
+
+        // 1. Prefers explicit nativeLibraryDir when present
+        assertEquals(nativeXray.absolutePath, UpdateManager.resolveBaseXrayFile(baseApk, nativeDir.absolutePath)?.absolutePath)
+
+        // 2. Falls back to standard Android lib/arm64 next to base.apk
+        assertEquals(arm64Xray.absolutePath, UpdateManager.resolveBaseXrayFile(baseApk, null)?.absolutePath)
+
+        // 3. Falls back to legacy lib/arm64-v8a when lib/arm64 is absent
+        arm64Xray.delete()
+        assertEquals(arm64V8aXray.absolutePath, UpdateManager.resolveBaseXrayFile(baseApk, null)?.absolutePath)
+    }
 }

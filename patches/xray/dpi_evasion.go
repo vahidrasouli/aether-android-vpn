@@ -51,6 +51,8 @@ const (
 	dpiEvasionAckLimit       = 5 * time.Second
 	dpiEvasionSettleMin      = 10 * time.Millisecond
 	dpiEvasionSettleMax      = 50 * time.Millisecond
+	dpiEvasionSettleIPOptMin = 60 * time.Millisecond
+	dpiEvasionSettleIPOptMax = 120 * time.Millisecond
 	dpiEvasionNetGraceWindow = 8 * time.Second
 	dpiEvasionHighRTTThresh  = 300 * time.Millisecond
 	dpiEvasionSummaryWindow  = 10 * time.Second
@@ -572,6 +574,18 @@ func rttSettleDuration(rtt time.Duration) time.Duration {
 		return dpiEvasionSettleMin
 	}
 	return clampDuration(rtt/4, dpiEvasionSettleMin, dpiEvasionSettleMax)
+}
+
+// rttSettleDurationForDrop keeps fast settle timing on ttl while giving ipopt/md5
+// a safer window so middleboxes and socket-option restores do not race.
+func rttSettleDurationForDrop(rtt time.Duration, drop string) (time.Duration, time.Duration) {
+	if drop == "ipopt" || drop == "md5" {
+		if rtt <= 0 {
+			return dpiEvasionSettleIPOptMin, dpiEvasionSettleIPOptMax
+		}
+		return clampDuration(rtt/2, dpiEvasionSettleIPOptMin, dpiEvasionSettleIPOptMax), dpiEvasionSettleIPOptMax
+	}
+	return rttSettleDuration(rtt), dpiEvasionSettleMax
 }
 
 type dpiEvasionLogBucket struct {
@@ -2018,6 +2032,8 @@ type dropCacheEntry struct {
 	ipoptFails         int
 	md5Fails           int
 	eofFails           int
+	settleCapFails     int
+	measuredEpoch      uint64
 	ttlVerified        bool
 	verifiedTtl        int
 	ipoptCooldownUntil time.Time
@@ -2036,6 +2052,7 @@ const (
 	plainFallbackTTL          = 10 * time.Minute
 	plainFallbackReachedFloor = 5
 	plainFallbackReachedLimit = 3
+	settleCapMaxSuppress      = 2
 )
 
 type ttlCache struct {
@@ -2285,6 +2302,7 @@ func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
 	e.hops = hops
 	e.guessed = false
 	e.gone = 0
+	e.measuredEpoch = dpiEvasionNetEpoch.Load()
 	if e.margin < 1 {
 		e.margin = ttlMargin
 	}
@@ -2365,11 +2383,16 @@ func (dc *ttlCache) shouldMeasure(host string) bool {
 		return false
 	}
 	now := time.Now()
+	curEpoch := dpiEvasionNetEpoch.Load()
 	dc.mu.RLock()
 	defer dc.mu.RUnlock()
 	e, ok := dc.entries[host]
 	if !ok {
 		return true
+	}
+	// Do not redundantly re-probe a host that already has a fresh measurement in the same netEpoch.
+	if !e.guessed && e.hops > 0 && now.Before(e.expiresAt) && e.measuredEpoch == curEpoch {
+		return false
 	}
 	if e.eofFails >= 2 {
 		if !e.retryAt.IsZero() && now.Before(e.retryAt) {
@@ -2524,6 +2547,7 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 	defer dc.mu.Unlock()
 	e := dc.getOrCreateLocked(host)
 	e.bad = 0
+	e.settleCapFails = 0
 	switch drop {
 	case "ttl":
 		e.ttlFails = 0
@@ -2552,6 +2576,22 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 	}
 	e.drop = drop
 	dc.recordNeighborLocked(host, e)
+}
+
+func (dc *ttlCache) shouldSuppressTransientNoAnswer(host string) (suppress bool, count int) {
+	if host == "" {
+		return true, 0
+	}
+	dc.mu.Lock()
+	defer dc.mu.Unlock()
+	e := dc.getOrCreateLocked(host)
+	e.settleCapFails++
+	if e.settleCapFails <= settleCapMaxSuppress {
+		return true, e.settleCapFails
+	}
+	count = e.settleCapFails
+	e.settleCapFails = 0
+	return false, count
 }
 
 // failed records a no-answer verdict (bad++). In auto mode, repeated failures advance:
@@ -2727,7 +2767,9 @@ func (dc *ttlCache) recordEOFForSNI(host, sni string, usedTtl int) (nextTtl int,
 	e := dc.getOrCreateLocked(host)
 	e.eofFails++
 	eofCount = e.eofFails
-	e.retryAt = time.Time{}
+	if e.guessed || e.hops == 0 || e.measuredEpoch != dpiEvasionNetEpoch.Load() {
+		e.retryAt = time.Time{}
+	}
 	if usedTtl < 1 || usedTtl >= 255 {
 		return usedTtl, false, eofCount
 	}
@@ -3758,13 +3800,17 @@ func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, 
 		return
 	}
 	if c.verdictDone.CompareAndSwap(false, true) {
-		// Suppress false no-answer counters and fallback-drop during network-switch/high-RTT grace window
-		// or when settle_ms hit its cap during a transient stall.
-		if inNetworkGraceWindow(time.Now()) || att.settleCapped {
-			logDpiEvasionThrottled("settle-cap",
-				"transient no-answer ignored tcp=%v sni=%s drop=%s ttl=%d settle_capped=%t grace=true",
-				c.RemoteAddr(), att.sni, att.drop, att.ttl, att.settleCapped)
-			return
+		// Suppress a bounded number of transient no-answer verdicts during network-switch/high-RTT
+		// grace windows or when settle_ms hit its cap. Repeated no-answer events still escalate
+		// so a dead ipopt/ttl mode cannot stall indefinitely.
+		grace := inNetworkGraceWindow(time.Now())
+		if grace || att.settleCapped {
+			if suppress, suppressedCount := dpiEvasionDropCache.shouldSuppressTransientNoAnswer(att.host); suppress {
+				logDpiEvasionThrottled("settle-cap",
+					"transient no-answer ignored tcp=%v sni=%s drop=%s ttl=%d settle_capped=%t grace=%t suppressed=%d/%d",
+					c.RemoteAddr(), att.sni, att.drop, att.ttl, att.settleCapped, grace, suppressedCount, settleCapMaxSuppress)
+				return
+			}
 		}
 		statNoAnswer.Add(1)
 		recordDpiEvasionIPStats(att.host, 0, att.swapMs, 0, true)
@@ -4184,9 +4230,9 @@ func sendDecoyAndSwapCtx(ctx context.Context, isClosed func() bool, raw syscall.
 			}
 		}
 	}
-	settle := rttSettleDuration(rtt)
+	settle, settleMax := rttSettleDurationForDrop(rtt, drop)
 	settleMs = settle.Milliseconds()
-	if settle >= dpiEvasionSettleMax {
+	if settle >= settleMax {
 		settleCapped = true
 		statSettleCapped.Add(1)
 	}

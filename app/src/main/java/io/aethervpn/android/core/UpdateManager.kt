@@ -1314,11 +1314,25 @@ object UpdateManager {
         }
     }
 
+    internal fun resolveBaseXrayFile(baseApkFile: File?, nativeLibraryDir: String? = null): File? {
+        if (!nativeLibraryDir.isNullOrBlank()) {
+            val fromNativeDir = File(nativeLibraryDir, XrayConfigBuilder.BINARY_NAME)
+            if (fromNativeDir.isFile) return fromNativeDir
+        }
+        val parent = baseApkFile?.parentFile ?: return null
+        val fromArm64 = File(parent, "lib/arm64/${XrayConfigBuilder.BINARY_NAME}")
+        if (fromArm64.isFile) return fromArm64
+        val fromArm64V8a = File(parent, "lib/arm64-v8a/${XrayConfigBuilder.BINARY_NAME}")
+        if (fromArm64V8a.isFile) return fromArm64V8a
+        return null
+    }
+
     suspend fun downloadUpdate(
         release: ReleaseInfo,
         baseApkPath: String?,
         currentVersionCode: Int = BuildConfig.VERSION_CODE,
         cacheDir: File,
+        nativeLibraryDir: String? = null,
         onStatus: (String) -> Unit = {},
         onProgress: (DownloadProgress) -> Unit
     ): Result<File> {
@@ -1327,8 +1341,7 @@ object UpdateManager {
         val matchedPatch = delta?.matchedPatch
         val matchedSplit = delta?.matchedSplitPatch
         val baseApkFile = baseApkPath?.takeIf { it.isNotBlank() }?.let { File(it) }
-        val baseXrayCandidate = baseApkFile?.parentFile?.let { File(it, "lib/arm64-v8a/${XrayConfigBuilder.BINARY_NAME}") }
-            ?.takeIf { it.isFile }
+        val baseXrayCandidate = resolveBaseXrayFile(baseApkFile, nativeLibraryDir)
 
         // 1. Prefer split delta (apk-no-xray-delta + xray-delta) when smaller and verifiable.
         val splitSkipReason = when {

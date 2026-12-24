@@ -2404,3 +2404,109 @@ func TestDpiEvasionHedgedDNSLookupFallsBackWhenPrimaryStalls(t *testing.T) {
 	}
 }
 
+func TestDpiEvasionSettleCapAllowsFallbackAfterRepeatedNoAnswer(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	t.Cleanup(func() {
+		dpiEvasionDropCache = origCache
+		dpiEvasionLastNetChangeMs.Store(0)
+		dpiEvasionLastHighRTTMs.Store(0)
+	})
+
+	host := "172.64.155.209"
+	for i := 0; i < settleCapMaxSuppress+ttlStrikeLimit; i++ {
+		att := &decoyAttempt{
+			host:         host,
+			sni:          "chatgpt.com",
+			drop:         "ipopt",
+			ttl:          12,
+			settleCapped: true,
+		}
+		c := &decoySniConn{
+			Conn:          &fakeFastPathConn{},
+			host:          host,
+			sni:           "chatgpt.com",
+			drop:          "ipopt",
+			ttl:           12,
+			allowFallback: true,
+		}
+		c.finishVerdict(att, false, false, "tcp_info_ack")
+		dpiEvasionDropCache.mu.Lock()
+		e := dpiEvasionDropCache.entries[host]
+		bad := 0
+		ipoptFails := 0
+		if e != nil {
+			bad = e.bad
+			ipoptFails = e.ipoptFails
+		}
+		dpiEvasionDropCache.mu.Unlock()
+		if i < settleCapMaxSuppress {
+			if bad != 0 || ipoptFails != 0 {
+				t.Fatalf("attempt %d: expected transient settle-cap suppression, got bad=%d ipoptFails=%d", i+1, bad, ipoptFails)
+			}
+		}
+	}
+
+	dpiEvasionDropCache.mu.Lock()
+	e := dpiEvasionDropCache.entries[host]
+	dpiEvasionDropCache.mu.Unlock()
+	if e == nil || e.bad == 0 {
+		t.Fatalf("expected repeated settle-capped no-answer verdicts to stop being suppressed and record failure, got %+v", e)
+	}
+}
+
+func TestDpiEvasionShouldMeasureSkipsAlreadyMeasuredSameEpoch(t *testing.T) {
+	dc := newTTLCache(16)
+	host := "172.64.155.209"
+	origEpoch := dpiEvasionNetEpoch.Load()
+	t.Cleanup(func() {
+		dpiEvasionNetEpoch.Store(origEpoch)
+	})
+
+	if !dc.shouldMeasure(host) {
+		t.Fatalf("expected unmeasured host to require measurement")
+	}
+	eff := dc.recordMeasuredForSNI(host, "chatgpt.com", 13)
+	if eff != 11 {
+		t.Fatalf("expected eff_ttl=11 for measured=13, got %d", eff)
+	}
+	if dc.shouldMeasure(host) {
+		t.Fatalf("expected freshly measured host in same netEpoch not to re-probe")
+	}
+
+	// Simulate repeated EOFs in the same netEpoch: should not trigger redundant re-probing.
+	dc.recordEOFForSNI(host, "chatgpt.com", eff)
+	dc.recordEOFForSNI(host, "chatgpt.com", eff)
+	dc.recordEOFForSNI(host, "chatgpt.com", eff)
+	if dc.shouldMeasure(host) {
+		t.Fatalf("expected host with fresh measurement in same netEpoch not to re-probe on EOFs")
+	}
+
+	// Advancing netEpoch should allow re-measurement.
+	dpiEvasionNetEpoch.Add(1)
+	if !dc.shouldMeasure(host) {
+		t.Fatalf("expected host to re-measure after netEpoch change")
+	}
+}
+
+func TestDpiEvasionRTTSettleDurationForDrop(t *testing.T) {
+	// Fast ttl path stays clamped to [10ms, 50ms].
+	sTtl, maxTtl := rttSettleDurationForDrop(136*time.Millisecond, "ttl")
+	if sTtl != 34*time.Millisecond || maxTtl != dpiEvasionSettleMax {
+		t.Fatalf("expected ttl settle=34ms max=%v, got %v max=%v", dpiEvasionSettleMax, sTtl, maxTtl)
+	}
+	// ipopt gets safer floor/ceiling [60ms, 120ms].
+	sIPOpt0, maxIPOpt := rttSettleDurationForDrop(0, "ipopt")
+	if sIPOpt0 != dpiEvasionSettleIPOptMin || maxIPOpt != dpiEvasionSettleIPOptMax {
+		t.Fatalf("expected ipopt zero-RTT settle=%v max=%v, got %v max=%v", dpiEvasionSettleIPOptMin, dpiEvasionSettleIPOptMax, sIPOpt0, maxIPOpt)
+	}
+	sIPOpt, _ := rttSettleDurationForDrop(160*time.Millisecond, "ipopt")
+	if sIPOpt != 80*time.Millisecond {
+		t.Fatalf("expected ipopt 160ms-RTT settle=80ms, got %v", sIPOpt)
+	}
+	sIPOptCap, _ := rttSettleDurationForDrop(900*time.Millisecond, "ipopt")
+	if sIPOptCap != dpiEvasionSettleIPOptMax {
+		t.Fatalf("expected ipopt high-RTT settle capped at %v, got %v", dpiEvasionSettleIPOptMax, sIPOptCap)
+	}
+}
+

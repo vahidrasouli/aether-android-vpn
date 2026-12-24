@@ -350,6 +350,7 @@ class UpdateActivity : AppCompatActivity() {
                     baseApkPath = applicationInfo?.sourceDir,
                     currentVersionCode = BuildConfig.VERSION_CODE,
                     cacheDir = cacheDir,
+                    nativeLibraryDir = applicationInfo?.nativeLibraryDir,
                     onStatus = { statusText ->
                         lifecycleScope.launch {
                             if (activeUpdateDownloadJob?.isActive == true) {
