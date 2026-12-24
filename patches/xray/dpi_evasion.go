@@ -3538,17 +3538,22 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 				if c.verdictDone.CompareAndSwap(false, true) {
 					c.stopVerdictTimer()
 				}
-			} else if c.realHelloVerified.Load() && !c.sawAlert.Load() && err == nil {
-				shEnd := c.shRecordEnd.Load()
-				hasExtraBytes := shEnd > 0 && c.rxBytes.Load() > shEnd
-				subsequentRead := wasChecked && n > 0
-				if hasExtraBytes || subsequentRead {
-					c.handshakeConfirmed.Store(true)
-					if c.verdictDone.CompareAndSwap(false, true) {
-						c.stopVerdictTimer()
-						dpiEvasionDropCache.workedWithReason(att.host, att.drop, att.ttl, "tls_handshake_progress")
+			} else if c.realHelloVerified.Load() {
+				if !c.sawAlert.Load() && err == nil {
+					shEnd := c.shRecordEnd.Load()
+					hasExtraBytes := shEnd > 0 && c.rxBytes.Load() > shEnd
+					subsequentRead := wasChecked && n > 0
+					if hasExtraBytes || subsequentRead {
+						c.handshakeConfirmed.Store(true)
+						if c.verdictDone.CompareAndSwap(false, true) {
+							c.stopVerdictTimer()
+							dpiEvasionDropCache.workedWithReason(att.host, att.drop, att.ttl, "tls_handshake_progress")
+						}
 					}
 				}
+			} else if c.verdictDone.CompareAndSwap(false, true) {
+				// Non-ServerHello reply (e.g. alert or app data): stop verdict timer without calling worked().
+				c.stopVerdictTimer()
 			}
 		}
 		c.maybeEnableFastPath()
