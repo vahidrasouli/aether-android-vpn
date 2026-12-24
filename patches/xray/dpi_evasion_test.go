@@ -1976,3 +1976,105 @@ func TestDpiEvasionVerifiedTTLIpoptEOFCoolDownRecoversWithoutLoop(t *testing.T) 
 	}
 }
 
+func TestDpiEvasionReachedFloorTriggersPlainFallback(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+	}()
+
+	host := "104.18.32.47"
+	sni := "chatgpt.com"
+	dpiEvasionDropCache.recordMeasuredForSNI(host, sni, 14)
+
+	// Step down through rmnet0-like reached events: 10 -> 9 -> 8 -> 6 -> 5 (floor).
+	steps := []int{10, 9, 8, 6}
+	activated := false
+	reason := ""
+	for _, used := range steps {
+		c := &decoySniConn{
+			Conn:          &fakeFastPathConn{},
+			allowFallback: true,
+			ipv6:          false,
+		}
+		c.onDecoyReached(&decoyAttempt{
+			host: host,
+			sni:  sni,
+			drop: "ttl",
+			ttl:  used,
+		}, "tls_session_id")
+		if ok, r := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); ok {
+			activated = true
+			reason = r
+		}
+	}
+	if !activated || reason != "reached_floor" {
+		t.Fatalf("expected plain fallback with reason=reached_floor, got activated=%t reason=%q", activated, reason)
+	}
+	if drop, _ := dpiEvasionDropCache.pickDropForSNI(host, sni, "auto", 10, false, false); drop != "plain" {
+		t.Fatalf("expected pickDropForSNI to return plain, got %s", drop)
+	}
+
+	// Simulate network switch (rmnet0 -> wlan0): reset clears plain fallback.
+	dpiEvasionDropCache.reset()
+	if ok, _ := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); ok {
+		t.Fatalf("expected reset() to clear plain fallback on network switch")
+	}
+	if drop, _ := dpiEvasionDropCache.pickDropForSNI(host, sni, "auto", 10, false, false); drop != "ttl" {
+		t.Fatalf("expected drop=ttl after network reset, got %s", drop)
+	}
+}
+
+func TestDpiEvasionRepeatedEOFAcrossTTLAndIPOptFallsBackToPlain(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+	}()
+
+	host := "172.64.155.209"
+	wifiHost := "172.64.155.210"
+	sni := "chatgpt.com"
+
+	// Mark wifiHost as verified on TTL (simulating Wi-Fi / wlan0).
+	dpiEvasionDropCache.recordMeasuredForSNI(wifiHost, sni, 12)
+	dpiEvasionDropCache.workedWithReason(wifiHost, "ttl", 10, "tls_server_hello")
+
+	// Unverified rmnet0 host fails twice with rx_bytes=0 EOF on ttl -> escalates to ipopt.
+	dpiEvasionDropCache.recordEOF(host, 10)
+	dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+	dpiEvasionDropCache.recordEOF(host, 11)
+	nextDrop, fellBack, _ := dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+	if !fellBack || nextDrop != "ipopt" {
+		t.Fatalf("expected ttl -> ipopt on repeated EOF, got next=%s fellBack=%t", nextDrop, fellBack)
+	}
+
+	// ipopt also fails with rx_bytes=0 EOF -> falls back to plain TLS for this host/epoch.
+	c := &decoySniConn{
+		Conn:          &fakeFastPathConn{},
+		allowFallback: true,
+		ipv6:          false,
+	}
+	c.emitSSLFail(&decoyAttempt{
+		host: host,
+		sni:  sni,
+		drop: "ipopt",
+		ttl:  11,
+	}, io.EOF, false)
+
+	if ok, reason := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); !ok || reason != "eof_ttl_ipopt" {
+		t.Fatalf("expected plain fallback (eof_ttl_ipopt) for failing host, got ok=%t reason=%q", ok, reason)
+	}
+	if drop, _ := dpiEvasionDropCache.pickDropForSNI(host, sni, "auto", 10, false, false); drop != "plain" {
+		t.Fatalf("expected pickDropForSNI=plain for failing host, got %s", drop)
+	}
+
+	// Wi-Fi verified host must NOT be bypassed to plain TLS.
+	if ok, _ := dpiEvasionDropCache.shouldBypassPlain(wifiHost, "auto"); ok {
+		t.Fatalf("expected verified Wi-Fi host to stay out of plain fallback")
+	}
+	if drop, _ := dpiEvasionDropCache.pickDropForSNI(wifiHost, sni, "auto", 10, false, false); drop != "ttl" {
+		t.Fatalf("expected verified Wi-Fi host to stay on ttl, got %s", drop)
+	}
+}
+
