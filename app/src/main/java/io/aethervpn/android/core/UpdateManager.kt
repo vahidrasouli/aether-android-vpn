@@ -1341,7 +1341,12 @@ object UpdateManager {
             !matchedSplit.xrayUnchanged && matchedSplit.xrayPatchDownloadUrl.isNullOrBlank() -> "xrayPatchDownloadUrl_blank"
             else -> null
         }
-        if (splitSkipReason == null && delta != null && matchedSplit != null && baseApkFile != null) {
+        if (splitSkipReason == null &&
+            delta != null &&
+            matchedSplit != null &&
+            baseApkFile != null &&
+            !matchedSplit.apkNoXrayPatchDownloadUrl.isNullOrBlank()
+        ) {
             onStatus("Downloading split patch...")
             val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
             val splitWorkDir = File(updatesDir, "split-work-$targetVersionCode")
