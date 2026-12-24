@@ -620,6 +620,22 @@ object UpdateManager {
                 }
             }
         }
+        val splitPatchesArray = obj.optJSONArray("splitPatches")
+        if (splitPatchesArray != null) {
+            for (i in 0 until splitPatchesArray.length()) {
+                val entry = splitPatchesArray.optJSONObject(i) ?: continue
+                val apkPatchName = entry.optString("apkNoXrayPatchAssetName", "").trim()
+                if (apkPatchName.isNotEmpty()) {
+                    assetUrls[apkPatchName] = "$normalizedBase/$apkPatchName"
+                }
+                if (!entry.optBoolean("xrayUnchanged", false)) {
+                    val xrayPatchName = entry.optString("xrayPatchAssetName", "").trim()
+                    if (xrayPatchName.isNotEmpty()) {
+                        assetUrls[xrayPatchName] = "$normalizedBase/$xrayPatchName"
+                    }
+                }
+            }
+        }
 
         val deltaManifest = if (currentVersionCode > 0) {
             parseDeltaManifest(manifestJson, currentVersionCode, assetUrls)
@@ -1315,15 +1331,17 @@ object UpdateManager {
             ?.takeIf { it.isFile }
 
         // 1. Prefer split delta (apk-no-xray-delta + xray-delta) when smaller and verifiable.
-        if (delta != null &&
-            matchedSplit != null &&
-            shouldPreferSplitDelta(delta, currentVersionCode) &&
-            baseApkFile != null &&
-            baseApkFile.isFile &&
-            (matchedSplit.xrayUnchanged || baseXrayCandidate != null) &&
-            !matchedSplit.apkNoXrayPatchDownloadUrl.isNullOrBlank() &&
-            (matchedSplit.xrayUnchanged || !matchedSplit.xrayPatchDownloadUrl.isNullOrBlank())
-        ) {
+        val splitSkipReason = when {
+            delta == null -> "delta==null"
+            matchedSplit == null -> "matchedSplit==null"
+            !shouldPreferSplitDelta(delta, currentVersionCode) -> "shouldPreferSplitDelta==false"
+            baseApkFile == null || !baseApkFile.isFile -> "baseApkFile==null_or_missing"
+            !matchedSplit.xrayUnchanged && baseXrayCandidate == null -> "baseXrayCandidate==null"
+            matchedSplit.apkNoXrayPatchDownloadUrl.isNullOrBlank() -> "apkNoXrayPatchDownloadUrl_blank"
+            !matchedSplit.xrayUnchanged && matchedSplit.xrayPatchDownloadUrl.isNullOrBlank() -> "xrayPatchDownloadUrl_blank"
+            else -> null
+        }
+        if (splitSkipReason == null && delta != null && matchedSplit != null && baseApkFile != null) {
             onStatus("Downloading split patch...")
             val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
             val splitWorkDir = File(updatesDir, "split-work-$targetVersionCode")
@@ -1402,6 +1420,11 @@ object UpdateManager {
                 runCatching { xrayPatchFile?.delete() }
                 runCatching { splitWorkDir.deleteRecursively() }
             }
+        } else if (delta != null) {
+            DiagnosticsLog.record(
+                "Update",
+                "Split delta skipped ($splitSkipReason); falling back to next update path"
+            )
         }
 
         if (release.tagName == "debug-latest" && baseApkFile != null) {

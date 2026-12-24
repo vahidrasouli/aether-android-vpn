@@ -335,4 +335,67 @@ class XrayDeltaUpdaterTest {
         assertTrue(badRes.isFailure)
         assertEquals("keep-me", outputApk.readText())
     }
+
+    @Test
+    fun parseDebugManifestResponsePopulatesSplitPatchUrls() {
+        val shaA = "a".repeat(64)
+        val shaB = "b".repeat(64)
+        val shaC = "c".repeat(64)
+        val shaD = "d".repeat(64)
+        val shaE = "e".repeat(64)
+        val baseUrl = "https://cdn.example.com/debug-latest"
+        val apkPatchName = "apk-no-xray-b185-to-b186.patch"
+        val xrayPatchName = "xray-delta-b185-to-b186.patch"
+        val manifestJson = """
+            {
+              "toVersionCode": 186,
+              "toVersionName": "v1.1.0-debug.b186-1234567",
+              "fullAssetName": "aether-android-arm64-v1.1.0-debug-b186.apk",
+              "fullSize": 35017307,
+              "targetApkSha256": "$shaA",
+              "patches": [
+                {
+                  "fromVersionCode": 185,
+                  "patchAssetName": "delta-b185-to-b186.patch",
+                  "patchSize": 13093228,
+                  "patchSha256": "$shaB"
+                }
+              ],
+              "splitPatches": [
+                {
+                  "fromVersionCode": 185,
+                  "apkNoXrayPatchAssetName": "$apkPatchName",
+                  "apkNoXrayPatchSize": 12000,
+                  "apkNoXrayPatchSha256": "$shaC",
+                  "xrayUnchanged": false,
+                  "xrayPatchAssetName": "$xrayPatchName",
+                  "xrayPatchSize": 640000,
+                  "xrayPatchSha256": "$shaD",
+                  "combinedSize": 652000,
+                  "oldXrayDataOffset": 1000,
+                  "oldXrayCompressedSize": 12000000,
+                  "newXrayDataOffset": 1024,
+                  "newXrayCompressedSize": 12000100,
+                  "newXrayCompressedSha256": "$shaE",
+                  "newXrayRawSha256": "$shaB",
+                  "xrayDeflateLevel": 1,
+                  "xrayDeflateMemLevel": 8
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val result = UpdateManager.parseDebugManifestResponse(
+            manifestJson = manifestJson,
+            currentVersion = "1.1.0-debug.b185-0000000",
+            currentVersionCode = 185,
+            cdnBaseUrl = baseUrl
+        )
+        assertTrue(result is UpdateCheckResult.UpdateAvailable)
+        val split = (result as UpdateCheckResult.UpdateAvailable).release.deltaManifest?.matchedSplitPatch
+        assertNotNull(split)
+        assertEquals("$baseUrl/$apkPatchName", split!!.apkNoXrayPatchDownloadUrl)
+        assertEquals("$baseUrl/$xrayPatchName", split.xrayPatchDownloadUrl)
+        assertFalse(split.xrayUnchanged)
+    }
 }
