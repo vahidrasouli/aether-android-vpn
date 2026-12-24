@@ -59,7 +59,12 @@ jobs:
           validate-wrappers: false
 
       - name: Fail-fast Kotlin compilation and unit tests
-        run: gradle --max-workers=2 --quiet :app:compileDebugKotlin :app:testDebugUnitTest
+        run: |
+          if ! gradle --max-workers=2 --quiet :app:compileDebugKotlin :app:testDebugUnitTest; then
+            echo "::error::Unit tests failed:"
+            grep -rn -A 5 "<failure " app/build/test-results/testDebugUnitTest/ | head -n 60 || true
+            exit 1
+          fi
 
       - name: Cache compiled ARM64 libaether_jni.so
         id: cache-aether-jni
