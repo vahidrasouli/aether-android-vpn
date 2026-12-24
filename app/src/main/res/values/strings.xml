@@ -88,12 +88,12 @@
     <string name="action_reset">Reset</string>
     <string name="action_reconnect">Reconnect</string>
 
-    <string name="title_singbox_profiles">Sing-box Profiles</string>
-    <string name="title_singbox_tuning">Sing-box Engine Lab</string>
-    <string name="singbox_tuning_entry_title">Sing-box Engine &amp; Tuning Lab</string>
-    <string name="singbox_tuning_entry_subtitle">Tune Go memory, DNS 1.12, QUIC blocking &amp; dialer</string>
-    <string name="singbox_entry_title">Sing-box Core</string>
-    <string name="singbox_entry_subtitle">Manage VLESS, VMess, Trojan, SS, HY2, WireGuard &amp; JSON profiles</string>
+    <string name="title_singbox_profiles">Xray Profiles</string>
+    <string name="title_singbox_tuning">Xray Engine Lab</string>
+    <string name="singbox_tuning_entry_title">Xray Engine &amp; Tuning Lab</string>
+    <string name="singbox_tuning_entry_subtitle">Tune Go memory, DNS, QUIC blocking &amp; dialer</string>
+    <string name="singbox_entry_title">Xray Core</string>
+    <string name="singbox_entry_subtitle">Manage VLESS, VMess, Trojan, SS &amp; JSON profiles</string>
     <string name="sb_tls_fragment_title">TLS Fragment (DPI Bypass)</string>
     <string name="sb_tls_fragment_subtitle">Split TLS ClientHello packets to bypass ISP throttling on VLESS/Trojan TLS configs</string>
     <string name="action_dial_desync">DPI Dial Desync</string>
@@ -115,14 +115,14 @@
     <string name="action_copy_all_uris">Copy All URIs</string>
     <string name="action_save_to_file">Save to File (.txt)</string>
     <string name="action_more_options">More options</string>
-    <string name="action_export_singbox_json">Export Sing-box JSON</string>
+    <string name="action_export_singbox_json">Export Xray JSON</string>
     <string name="action_copy_json">Copy JSON</string>
     <string name="action_save_json_file">Save .json File</string>
     <string name="tab_all_profiles">All</string>
     <string name="tab_manual_profiles">Manual</string>
     <string name="action_refresh_subscription">Refresh Subscription</string>
     <string name="sb_speed_test_url_title">Speed Test Download URL</string>
-    <string name="qr_share_hint">Scan with any compatible Sing-box or V2Ray client</string>
+    <string name="qr_share_hint">Scan with any compatible Xray or V2Ray client</string>
     <string name="action_cancel">Cancel</string>
     <string name="title_aether_short">DISCOVERED</string>
     <string name="delay_tap_to_test">Tap to test</string>
@@ -145,7 +145,7 @@
     <string name="action_copy_ip">Copy IP</string>
     <string name="action_raw_uri_json">Raw URI / JSON</string>
     <string name="quick_mode_warp">WARP</string>
-    <string name="quick_mode_warp_singbox">WARP → Sing-box</string>
+    <string name="quick_mode_warp_singbox">WARP → Xray</string>
     <string name="quick_mode_soar">Soar</string>
     <string name="quick_mode_psiphon">Psiphon</string>
 </resources>

@@ -121,7 +121,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="8dp"
                                 android:layout_weight="1"
-                                android:text="SING-BOX PRESETS"
+                                android:text="XRAY PRESETS"
                                 android:textColor="@color/accent_primary"
                                 android:textSize="11sp"
                                 android:textStyle="bold" />
@@ -240,7 +240,7 @@
                             android:layout_height="wrap_content"
                             android:ellipsize="end"
                             android:maxLines="1"
-                            android:text="Soft RAM cap for libsing-box.so"
+                            android:text="Soft RAM cap for libxray.so"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
 
@@ -413,7 +413,7 @@
                     android:orientation="vertical"
                     android:visibility="gone">
 
-                <!-- Card 2: DNS & Resolution (sing-box 1.12) -->
+                <!-- Card 2: DNS & Resolution (Xray) -->
                 <com.google.android.material.card.MaterialCardView
                     style="@style/Widget.Aether.Card"
                     android:layout_width="match_parent"

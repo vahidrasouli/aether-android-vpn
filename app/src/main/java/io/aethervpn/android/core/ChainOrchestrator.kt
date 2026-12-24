@@ -1,7 +1,7 @@
 package io.aethervpn.android.core
 
 /**
- * Execution plan for multi-hop Sing-box <-> Aether WARP <-> Psiphon chaining.
+ * Execution plan for multi-hop Xray <-> Aether WARP <-> Psiphon chaining.
  *
  * Guarantees strict dependency startup order (upstream ready before downstream)
  * and clean reverse-order teardown on disconnect.
@@ -33,7 +33,7 @@ object ChainOrchestrator {
 
     fun plan(
         config: VpnConfig,
-        profileProtocol: String = "Sing-box",
+        profileProtocol: String = "Xray",
         rawUriOrJson: String? = null
     ): ChainExecutionPlan {
         val mode = config.chainMode

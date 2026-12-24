@@ -62,6 +62,10 @@ android {
         debug {
             signingConfig = signingConfigs.getByName("debug")
             versionNameSuffix = debugVersionSuffix
+            val diagToken = System.getenv("DIAG_LOG_GITHUB_TOKEN")?.trim().orEmpty()
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+            buildConfigField("String", "DIAG_LOG_GITHUB_TOKEN", "\"$diagToken\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -70,6 +74,7 @@ android {
             )
         }
         release {
+            buildConfigField("String", "DIAG_LOG_GITHUB_TOKEN", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

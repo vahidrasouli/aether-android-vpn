@@ -36,13 +36,13 @@ data class VpnControlAccordionState(
 object VpnControlCatalog {
 
     val singBoxOptions: List<VpnControlOption<ChainMode>> = listOf(
-        VpnControlOption(ChainMode.SINGBOX_ONLY, "Sing-Box Only"),
-        VpnControlOption(ChainMode.SINGBOX_TO_WARP, "Sing-Box \u2192 WARP"),
-        VpnControlOption(ChainMode.SINGBOX_TO_PSIPHON, "Sing-Box \u2192 Psiphon"),
-        VpnControlOption(ChainMode.SINGBOX_TO_WARP_TO_PSIPHON, "Sing-Box \u2192 WARP \u2192 Psiphon"),
-        VpnControlOption(ChainMode.SINGBOX_TO_PSIPHON_TO_WARP, "Sing-Box \u2192 Psiphon \u2192 WARP"),
-        VpnControlOption(ChainMode.WARP_TO_SINGBOX, "WARP \u2192 Sing-Box"),
-        VpnControlOption(ChainMode.PSIPHON_TO_SINGBOX, "Psiphon \u2192 Sing-Box")
+        VpnControlOption(ChainMode.SINGBOX_ONLY, "Xray Only"),
+        VpnControlOption(ChainMode.SINGBOX_TO_WARP, "Xray \u2192 WARP"),
+        VpnControlOption(ChainMode.SINGBOX_TO_PSIPHON, "Xray \u2192 Psiphon"),
+        VpnControlOption(ChainMode.SINGBOX_TO_WARP_TO_PSIPHON, "Xray \u2192 WARP \u2192 Psiphon"),
+        VpnControlOption(ChainMode.SINGBOX_TO_PSIPHON_TO_WARP, "Xray \u2192 Psiphon \u2192 WARP"),
+        VpnControlOption(ChainMode.WARP_TO_SINGBOX, "WARP \u2192 Xray"),
+        VpnControlOption(ChainMode.PSIPHON_TO_SINGBOX, "Psiphon \u2192 Xray")
     )
 
     val psiphonOptions: List<VpnControlOption<PsiphonMode>> = listOf(
@@ -95,7 +95,7 @@ object VpnControlCatalog {
                     ?: config.chainMode.label
                 VpnControlCollapsedRoute(
                     section = VpnControlSection.SINGBOX,
-                    text = "Sing-Box > $label"
+                    text = "Xray > $label"
                 )
             }
             config.psiphonMode != PsiphonMode.OFF -> {

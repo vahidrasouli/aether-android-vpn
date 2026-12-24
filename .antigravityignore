@@ -1,0 +1,2 @@
+# Exclude diagnostic logs branch checkout from Antigravity context
+diag-logs/

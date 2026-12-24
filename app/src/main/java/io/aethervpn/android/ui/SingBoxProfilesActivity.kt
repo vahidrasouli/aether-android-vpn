@@ -146,7 +146,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 }
             }
             if (result.isSuccess) {
-                showSnack("Saved Sing-box JSON file")
+                showSnack("Saved Xray JSON file")
             } else {
                 showSnack("Save failed: ${result.exceptionOrNull()?.message ?: "unknown error"}")
             }
@@ -853,7 +853,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             }
             if (textToCopy.isNotEmpty()) {
                 val cm = getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("Sing-box Profile", textToCopy))
+                cm?.setPrimaryClip(ClipData.newPlainText("Xray Profile", textToCopy))
                 showSnack("Copied share URI to clipboard")
             }
         }
@@ -1603,7 +1603,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
     private fun copyProfileUri(profile: SingBoxProfile) {
         val cm = getSystemService(ClipboardManager::class.java)
-        cm?.setPrimaryClip(ClipData.newPlainText("Sing-box Profile", profile.rawUriOrJson))
+        cm?.setPrimaryClip(ClipData.newPlainText("Xray Profile", profile.rawUriOrJson))
         showSnack("Copied ${profile.name} URI to clipboard")
     }
 
@@ -1624,7 +1624,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     0 -> {
                         val payload = SingBoxProfileRepository.exportAllUris(profiles)
                         val cm = getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("Sing-box Profiles", payload))
+                        cm?.setPrimaryClip(ClipData.newPlainText("Xray Profiles", payload))
                         showSnack("Copied ${profiles.size} profile URIs to clipboard")
                     }
                     1 -> {
@@ -1673,7 +1673,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
         MaterialAlertDialogBuilder(this)
             .setTitle("Import Subscription")
-            .setMessage("Fetch base64 or plain multi-line sing-box URIs into a dedicated subscription tab.")
+            .setMessage("Fetch base64 or plain multi-line Xray URIs into a dedicated subscription tab.")
             .setView(container)
             .setNegativeButton(R.string.action_cancel, null)
             .setPositiveButton("Import") { _, _ ->
@@ -2000,7 +2000,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     private fun runSpeedProbe() {
         val state = VpnStateStore.state.value
         if (state.phase != TunnelPhase.VPN_CONNECTED) {
-            showSnack("Connect VPN in Sing-box mode first to probe live SOCKS5 throughput")
+            showSnack("Connect VPN in Xray mode first to probe live SOCKS5 throughput")
             return
         }
         showSnack("Running 256KB direct SOCKS5 speed probe…")
@@ -2010,7 +2010,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 SingBoxEngineManager.runDirectSocks5SpeedProbe(socksPort = cfg.effectiveSocksPort)
             }
             val line = SingBoxEngineManager.formatSpeedProbeLog(probe)
-            DiagnosticsLog.record("SingBox", line)
+            DiagnosticsLog.record("Xray", line)
             showSnack(line)
         }
     }
@@ -2156,7 +2156,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     val v = res.validation
                     if (!SingBoxProfileRepository.isHealthyLatency(v.latencyMs)) {
                         val err = "Timeout (no valid numeric ping)"
-                        DiagnosticsLog.record("SingBox", "Test '${profile.name}' (Direct) failed: $err")
+                        DiagnosticsLog.record("Xray", "Test '${profile.name}' (Direct) failed: $err")
                         testErrors[profile.id] = err
                         val failedState = withContext(Dispatchers.IO) {
                             SingBoxProfileRepository.updateTestResult(
@@ -2191,7 +2191,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                         storeState = updatedState
                         profileById = updatedState.profiles.associateBy { it.id }
                         DiagnosticsLog.record(
-                            "SingBox",
+                            "Xray",
                             "Test '${profile.name}' (Direct): ${v.publicIp} • ${v.latencyMs}ms • $speedLabel"
                         )
                         if (!isFinishing && !isDestroyed) {
@@ -2200,7 +2200,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     }
                 } else {
                     val err = result.exceptionOrNull()?.message ?: "Trace test failed"
-                    DiagnosticsLog.record("SingBox", "Test '${profile.name}' (Direct) failed: $err")
+                    DiagnosticsLog.record("Xray", "Test '${profile.name}' (Direct) failed: $err")
                     testErrors[profile.id] = err
                     val failedState = withContext(Dispatchers.IO) {
                         SingBoxProfileRepository.updateTestResult(
@@ -2218,7 +2218,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 throw ce
             } catch (t: Throwable) {
                 val err = t.message ?: t.javaClass.simpleName
-                DiagnosticsLog.record("SingBox", "Test '${profile.name}' error: $err")
+                DiagnosticsLog.record("Xray", "Test '${profile.name}' error: $err")
                 testErrors[profile.id] = err
                 val failedState = withContext(Dispatchers.IO) {
                     SingBoxProfileRepository.updateTestResult(
@@ -2267,8 +2267,8 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             sheetBinding.tvExportJsonPreview.text = prettyJson
             sheetBinding.btnCopyExportJson.setOnClickListener {
                 val cm = getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("${profile.name} Sing-box JSON", prettyJson))
-                Toast.makeText(this@SingBoxProfilesActivity, "Sing-box JSON copied to clipboard", Toast.LENGTH_SHORT).show()
+                cm?.setPrimaryClip(ClipData.newPlainText("${profile.name} Xray JSON", prettyJson))
+                Toast.makeText(this@SingBoxProfilesActivity, "Xray JSON copied to clipboard", Toast.LENGTH_SHORT).show()
             }
             sheetBinding.btnSaveExportJson.setOnClickListener {
                 val safeName = profile.name.replace(Regex("[^a-zA-Z0-9._-]+"), "_").trim('_').ifBlank { "singbox-profile" }

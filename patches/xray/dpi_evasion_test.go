@@ -2510,3 +2510,61 @@ func TestDpiEvasionRTTSettleDurationForDrop(t *testing.T) {
 	}
 }
 
+func TestDpiEvasionTTLEOFIPOptCooldownThenTTLResetFallsBackToPlain(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+	}()
+
+	host := "104.18.32.47"
+	otherHost := "172.64.155.209"
+	sni := "chatgpt.com"
+
+	// Simulate host that was previously verified on ttl=15 (as in b191).
+	dpiEvasionDropCache.recordMeasuredForSNI(host, sni, 17)
+	dpiEvasionDropCache.workedWithReason(host, "ttl", 15, "tls_server_hello")
+
+	// 1. Repeated EOFs on ttl escalate ttl -> ipopt.
+	dpiEvasionDropCache.recordEOF(host, 15)
+	dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+	dpiEvasionDropCache.recordEOF(host, 16)
+	nextDrop, fellBack, _ := dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+	if !fellBack || nextDrop != "ipopt" {
+		t.Fatalf("expected escalation ttl -> ipopt, got next=%s fellBack=%t", nextDrop, fellBack)
+	}
+
+	// 2. ipopt fails with rx_bytes=0 EOF -> cools down ipopt and bounces back to ttl=15.
+	nextDrop, fellBack, forgiven := dpiEvasionDropCache.recordIPOptEOF(host, true, false)
+	if !fellBack || forgiven || nextDrop != "ttl" {
+		t.Fatalf("expected first ipopt eof_cooldown to recover to ttl, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+
+	// 3. Returning to ttl immediately hits TCP RST -> must break ping-pong and activate fallback-plain.
+	nextDrop, fellBack, reason := dpiEvasionDropCache.recordTTLResetAfterIPOptCooldown(host, true, false)
+	if !fellBack || nextDrop != "plain" || reason != "eof_ipopt_cooldown_exhausted" {
+		t.Fatalf("expected fallback-plain (eof_ipopt_cooldown_exhausted), got next=%s fellBack=%t reason=%q", nextDrop, fellBack, reason)
+	}
+	if ok, r := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); !ok || r != "eof_ipopt_cooldown_exhausted" {
+		t.Fatalf("expected host plain bypass active with eof_ipopt_cooldown_exhausted, got ok=%t reason=%q", ok, r)
+	}
+	// Other host must NOT be affected by host-scoped fallback-plain.
+	if ok, _ := dpiEvasionDropCache.shouldBypassPlain(otherHost, "auto"); ok {
+		t.Fatalf("expected fallback-plain to stay scoped to %s, not %s", host, otherHost)
+	}
+	// Second ipopt EOF after cooldown was already tried must also escalate to md5 (when supported) or plain.
+	dpiEvasionDropCache.mu.Lock()
+	dpiEvasionDropCache.entries[host].plainUntil = time.Time{}
+	dpiEvasionDropCache.entries[host].ttlVerified = true
+	dpiEvasionDropCache.mu.Unlock()
+	nextDrop, fellBack, _ = dpiEvasionDropCache.recordIPOptEOF(host, true, true)
+	if !fellBack || nextDrop != "md5" {
+		t.Fatalf("expected second ipopt cooldown with md5OK=true to escalate to md5, got next=%s fellBack=%t", nextDrop, fellBack)
+	}
+	// Network epoch reset clears fallback-plain cleanly.
+	dpiEvasionDropCache.reset()
+	if ok, _ := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); ok {
+		t.Fatalf("expected reset() to clear plain fallback on network epoch change")
+	}
+}
+

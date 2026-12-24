@@ -19,7 +19,7 @@
         app:menu="@menu/menu_singbox_profiles"
         app:navigationIcon="@drawable/ic_arrow_back_24"
         app:navigationIconTint="@color/text_primary"
-        app:title="Sing-box"
+        app:title="Xray"
         app:titleTextColor="@color/text_primary">
 
         <TextView
@@ -163,7 +163,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Sing-box Core"
+                        android:text="Xray Core"
                         android:textColor="@color/text_primary"
                         android:textSize="13.5sp"
                         android:textStyle="bold" />
@@ -399,7 +399,7 @@
         android:layout_height="0dp"
         android:gravity="center"
         android:padding="32dp"
-        android:text="No Sing-box profiles yet.\nTap + in the top bar to paste VLESS, VMess, Trojan, SS, HY2, WireGuard, or JSON."
+        android:text="No Xray profiles yet.\nTap + in the top bar to paste VLESS, VMess, Trojan, SS, or JSON."
         android:textColor="@color/text_secondary"
         android:textSize="14sp"
         android:visibility="gone"

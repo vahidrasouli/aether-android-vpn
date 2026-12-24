@@ -13,6 +13,8 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Typeface
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -59,6 +61,10 @@ import io.aethervpn.android.BuildConfig
 import io.aethervpn.android.R
 import io.aethervpn.android.core.AetherEngineManager
 import io.aethervpn.android.core.AetherProtocol
+import io.aethervpn.android.core.DiagnosticLogBuffer
+import io.aethervpn.android.core.DiagnosticSessionMetadata
+import io.aethervpn.android.core.LogCategory
+import io.aethervpn.android.core.LogUploader
 import io.aethervpn.android.core.H3OpenerMode
 import io.aethervpn.android.core.HandshakeViaMode
 import io.aethervpn.android.core.Nat64Mode
@@ -137,6 +143,9 @@ class MainActivity : AppCompatActivity() {
     private var logsBinding: LayoutTabLogsBinding? = null
     private var soarRootView: View? = null
     private var logAdapter: LogAdapter? = null
+    private var selectedLogCategory: LogCategory? = null
+    private var lastUploadedLogUrl: String? = null
+    private var isUploadingLog: Boolean = false
     private var orbPulseAnimator: ObjectAnimator? = null
     private var delayProbeJob: Job? = null
     private var ipLookupJob: Job? = null
@@ -274,8 +283,15 @@ class MainActivity : AppCompatActivity() {
                 }
                 launch {
                     DiagnosticsLog.logsFlow.collectLatest { lines ->
-                        if (logsBinding != null) {
+                        if (logsBinding != null && selectedLogCategory == null) {
                             renderLogs(lines)
+                        }
+                    }
+                }
+                launch {
+                    DiagnosticLogBuffer.shared.entriesFlow.collectLatest {
+                        if (logsBinding != null && selectedLogCategory != null) {
+                            renderFilteredLogs()
                         }
                     }
                 }
@@ -632,6 +648,146 @@ class MainActivity : AppCompatActivity() {
                 lb.rvLogs.scrollToPosition(lines.size - 1)
             }
         }
+    }
+
+    private fun renderFilteredLogs() {
+        val cat = selectedLogCategory
+        if (cat == null) {
+            renderLogs(DiagnosticsLog.logsFlow.value)
+        } else {
+            val filtered = DiagnosticLogBuffer.shared.filter(category = cat)
+                .map { it.formatCompactLine() }
+            renderLogs(filtered)
+        }
+    }
+
+    private fun showDiagTokenSetupDialog(lb: LayoutTabLogsBinding) {
+        val input = EditText(this).apply {
+            hint = "github_pat_... (contents:write + optional issues:write)"
+            isSingleLine = true
+            setPadding(48, 32, 48, 32)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("One-Time GitHub Log Upload Setup")
+            .setMessage(
+                "Paste a fine-grained GitHub token for vahidrasouli/aether-android-vpn.\n\n" +
+                    "Required permission: contents:write\n" +
+                    "Optional permission: issues:write\n\n" +
+                    "Stored privately on this device. Uploads go strictly to orphan branch diag-logs and never trigger CI."
+            )
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save & Send") { _, _ ->
+                val token = input.text?.toString().orEmpty().trim()
+                if (token.isEmpty()) {
+                    toast("Token cannot be empty")
+                    return@setPositiveButton
+                }
+                LogUploader.saveToken(this, token)
+                startLogUpload(lb, token)
+            }
+            .show()
+    }
+
+    private fun startLogUpload(lb: LayoutTabLogsBinding, token: String) {
+        isUploadingLog = true
+        lastUploadedLogUrl = null
+        lb.btnSendLog.isEnabled = false
+        lb.btnSendLog.text = "Sending…"
+
+        lifecycleScope.launch {
+            val (meta, bundle) = withContext(Dispatchers.IO) {
+                val m = buildSessionMetadata()
+                val b = DiagnosticLogBuffer.shared.buildBundle(m)
+                m to b
+            }
+
+            val result = LogUploader.upload(token = token, meta = meta, bundle = bundle)
+            isUploadingLog = false
+            lb.btnSendLog.isEnabled = true
+
+            result.onSuccess { res ->
+                val link = res.issueUrl ?: res.fullLogUrl
+                lastUploadedLogUrl = link
+                lb.btnSendLog.text = "Sent"
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("DiagLogUrl", link))
+                val msg = if (res.issueWarning != null) {
+                    "Uploaded to diag-logs (link copied). Issue skipped."
+                } else {
+                    "Uploaded to diag-logs (link copied)"
+                }
+                Snackbar.make(lb.root, msg, Snackbar.LENGTH_LONG)
+                    .setAction("Copy Link") {
+                        cm?.setPrimaryClip(ClipData.newPlainText("DiagLogUrl", link))
+                    }
+                    .show()
+            }.onFailure { err ->
+                lb.btnSendLog.text = "Error"
+                val reason = err.message ?: "Upload failed"
+                Snackbar.make(lb.root, "Send Log failed: $reason", Snackbar.LENGTH_LONG).show()
+                lb.btnSendLog.postDelayed({
+                    if (!isUploadingLog && lb.btnSendLog.text == "Error") {
+                        lb.btnSendLog.text = "Send Log"
+                    }
+                }, 4_000L)
+            }
+        }
+    }
+
+    private fun buildSessionMetadata(): DiagnosticSessionMetadata {
+        val cfg = VpnConfig.load(this)
+        val store = io.aethervpn.android.core.SingBoxProfileRepository.load(filesDir)
+        val activeProfile = store.activeProfile
+        val desync = io.aethervpn.android.core.SingBoxProfileRepository.resolveEffectiveDialDesync(store, activeProfile)
+
+        val coreName = when {
+            cfg.singBoxEnabled && cfg.singBoxOnly -> "xray"
+            cfg.singBoxEnabled -> "hybrid"
+            else -> "aether"
+        }
+        val outboundProto = activeProfile?.let {
+            io.aethervpn.android.core.SingBoxConfigParser.formatOutboundDescriptor(it.rawUriOrJson, it.protocol)
+        } ?: cfg.protocol.label
+        val chain = io.aethervpn.android.core.ChainOrchestrator.formatTopology(cfg, activeProfile)
+
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val activeNet = cm?.activeNetwork
+        val caps = activeNet?.let { cm.getNetworkCapabilities(it) }
+        val linkProps = activeNet?.let { cm.getLinkProperties(it) }
+        val netType = when {
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cellular"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
+            else -> "unknown"
+        }
+        val iface = linkProps?.interfaceName ?: "-"
+        val mtu = cfg.effectiveTunMtuForNetwork(isCellular = netType == "cellular")
+
+        val buildTag = "v${BuildConfig.VERSION_NAME}"
+        val parsedDpi = if (desync.isActive) desync.parsedDecoySpec() else null
+        val dpiSpec = if (desync.isActive) desync.summaryLabel() else "off"
+
+        return DiagnosticSessionMetadata(
+            buildTag = buildTag,
+            versionName = BuildConfig.VERSION_NAME,
+            coreName = coreName,
+            coreVersion = "v26.12.22",
+            tunnelChain = chain,
+            outboundProtocol = outboundProto,
+            profileLabel = activeProfile?.name ?: "-",
+            androidApi = Build.VERSION.SDK_INT,
+            abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a",
+            networkType = netType,
+            iface = iface,
+            mtu = mtu,
+            dpiMode = dpiSpec,
+            dpiMethod = parsedDpi?.method ?: "-",
+            dpiSni = parsedDpi?.sni?.ifBlank { "-" } ?: "-",
+            dpiTtl = parsedDpi?.ttl?.ifBlank { "-" } ?: "-",
+            dpiDrop = parsedDpi?.drop?.ifBlank { "-" } ?: "-",
+            dpiDnsRedirect = parsedDpi?.dnsRedirect?.toString() ?: "-"
+        )
     }
 
     private fun setupSpinners(sb: LayoutTabSettingsBinding) {
@@ -1515,7 +1671,7 @@ class MainActivity : AppCompatActivity() {
         sb.btnSingBoxSpeedCompare.setOnClickListener {
             val cfg = cachedConfig
             if (vpnUiStateMachine.current != VpnUiState.CONNECTED || cfg?.isSingBoxOnlyActive != true) {
-                toast("Connect in Sing-box Only mode first")
+                toast("Connect in Xray Only mode first")
                 return@setOnClickListener
             }
             sb.btnSingBoxSpeedCompare.isEnabled = false
@@ -1526,7 +1682,7 @@ class MainActivity : AppCompatActivity() {
                     SingBoxEngineManager.runSocksVsTunSpeedCompare(socksPort = cfg.effectiveSocksPort)
                 }
                 val line = SingBoxEngineManager.formatSpeedCompareLog(result)
-                DiagnosticsLog.record("SingBox", line)
+                DiagnosticsLog.record("Xray", line)
                 sb.btnSingBoxSpeedCompare.isEnabled = true
                 sb.btnSingBoxSpeedCompare.text = "Speed Check (SOCKS5 vs TUN)"
                 toast(line)
@@ -1689,8 +1845,39 @@ class MainActivity : AppCompatActivity() {
             toast("Diagnostic logs copied to clipboard")
         }
 
+        lb.btnSendLog.setOnClickListener {
+            if (isUploadingLog) return@setOnClickListener
+            val existingUrl = lastUploadedLogUrl
+            if (lb.btnSendLog.text == "Sent" && !existingUrl.isNullOrBlank()) {
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("DiagLogUrl", existingUrl))
+                toast("Uploaded log link copied")
+                return@setOnClickListener
+            }
+            if (!LogUploader.hasToken(this)) {
+                showDiagTokenSetupDialog(lb)
+            } else {
+                startLogUpload(lb, LogUploader.getToken(this))
+            }
+        }
+
+        lb.chipGroupLogFilter.setOnCheckedStateChangeListener { _, checkedIds ->
+            selectedLogCategory = when (checkedIds.firstOrNull()) {
+                R.id.chipLogError -> LogCategory.ERROR
+                R.id.chipLogDpi -> LogCategory.DPI_EVASION
+                R.id.chipLogXray -> LogCategory.XRAY
+                R.id.chipLogTunnel -> LogCategory.TUNNEL
+                R.id.chipLogUpdater -> LogCategory.UPDATER
+                else -> null
+            }
+            userAutoScrollEnabled = true
+            renderFilteredLogs()
+        }
+
         lb.btnClearLogs.setOnClickListener {
             DiagnosticsLog.clear()
+            lastUploadedLogUrl = null
+            lb.btnSendLog.text = "Send Log"
             userAutoScrollEnabled = true
             refreshIdentityAndDiagnostics()
         }

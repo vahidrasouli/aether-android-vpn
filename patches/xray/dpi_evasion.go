@@ -2197,6 +2197,30 @@ func (dc *ttlCache) maybeFallbackPlainOnReached(host, drop string, newTtl int) (
 	return false, ""
 }
 
+// maybeFallbackPlainOnReachedAfterCooldown handles the b191 ping-pong where a previously
+// verified ttl host bounces ipopt (eof_cooldown) -> ttl and immediately hits reached again.
+func (dc *ttlCache) maybeFallbackPlainOnReachedAfterCooldown(host, drop string) (bool, string) {
+	if host == "" || drop != "ttl" {
+		return false, ""
+	}
+	now := time.Now()
+	epoch, _, _ := currentNetContext()
+	dc.mu.Lock()
+	defer dc.mu.Unlock()
+	e, ok := dc.entries[host]
+	if !ok {
+		return false, ""
+	}
+	if (dc.isIPOptInCooldownLocked(e, now) || dc.isStruckLocked(e, "ipopt")) && e.reachedCount >= plainFallbackReachedLimit {
+		e.ttlVerified = false
+		e.struck["ttl"] = true
+		reason := "eof_ipopt_cooldown_exhausted"
+		dc.setPlainFallbackLocked(e, now, epoch, reason)
+		return true, reason
+	}
+	return false, ""
+}
+
 func (dc *ttlCache) setIPOptCooldownLocked(e *dropCacheEntry, now time.Time) {
 	shift := e.ipoptCooldownCount
 	if shift > 3 {
@@ -2711,8 +2735,9 @@ func (dc *ttlCache) recordIPOptEOF(host string, allowFallback, md5OK bool) (next
 		return "ipopt", false, false
 	}
 	e.struck["ipopt"] = true
+	cooldownAlreadyTried := e.ipoptCooldownCount >= 1
 	dc.setIPOptCooldownLocked(e, now)
-	if e.ttlVerified && e.verifiedTtl >= 1 {
+	if e.ttlVerified && e.verifiedTtl >= 1 && !cooldownAlreadyTried {
 		delete(e.struck, "ttl")
 		e.ttlFails = 0
 		e.eofFails = 0
@@ -2721,15 +2746,55 @@ func (dc *ttlCache) recordIPOptEOF(host string, allowFallback, md5OK bool) (next
 		return "ttl", true, false
 	}
 	if md5OK && !dc.isStruckLocked(e, "md5") {
+		if cooldownAlreadyTried {
+			e.ttlVerified = false
+			e.struck["ttl"] = true
+		}
 		e.drop = "md5"
 		return "md5", true, false
 	}
-	if !e.ttlVerified && (e.eofFails >= ttlStrikeLimit || dc.isStruckLocked(e, "ttl")) {
-		dc.setPlainFallbackLocked(e, now, epoch, "eof_ttl_ipopt")
+	if cooldownAlreadyTried || (!e.ttlVerified && (e.eofFails >= ttlStrikeLimit || dc.isStruckLocked(e, "ttl"))) {
+		e.ttlVerified = false
+		e.struck["ttl"] = true
+		reason := "eof_ttl_ipopt"
+		if cooldownAlreadyTried {
+			reason = "eof_ipopt_cooldown_exhausted"
+		}
+		dc.setPlainFallbackLocked(e, now, epoch, reason)
 		return "plain", true, false
 	}
 	dc.forgiveLocked(host)
 	return "ttl", false, true
+}
+
+// recordTTLResetAfterIPOptCooldown breaks the b191 ttl <-> ipopt eof_cooldown ping-pong:
+// if a host already hit ipopt eof_cooldown and returning to ttl immediately fails with RST,
+// escalate to md5 (if supported) or activate host/epoch-scoped plain-TLS fallback.
+func (dc *ttlCache) recordTTLResetAfterIPOptCooldown(host string, allowFallback, md5OK bool) (nextDrop string, fellBack bool, reason string) {
+	if host == "" || !allowFallback {
+		return "ttl", false, ""
+	}
+	now := time.Now()
+	epoch, _, _ := currentNetContext()
+	dc.mu.Lock()
+	defer dc.mu.Unlock()
+	e, ok := dc.entries[host]
+	if !ok {
+		return "ttl", false, ""
+	}
+	if !dc.isIPOptInCooldownLocked(e, now) && !dc.isStruckLocked(e, "ipopt") {
+		return "ttl", false, ""
+	}
+	e.bad++
+	e.ttlFails++
+	e.ttlVerified = false
+	e.struck["ttl"] = true
+	if md5OK && !dc.isStruckLocked(e, "md5") {
+		e.drop = "md5"
+		return "md5", true, "eof_ipopt_cooldown_exhausted"
+	}
+	dc.setPlainFallbackLocked(e, now, epoch, "eof_ipopt_cooldown_exhausted")
+	return "plain", true, "eof_ipopt_cooldown_exhausted"
 }
 
 func (dc *ttlCache) isSNITTLEOFLocked(sni string, ttl int) bool {
@@ -3497,9 +3562,13 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 		case "ipopt":
 			nextDrop, fellBack, forgiven := dpiEvasionDropCache.recordIPOptEOF(att.host, true, dpiEvasionMD5Supported())
 			if nextDrop == "plain" {
+				_, plainReason := dpiEvasionDropCache.shouldBypassPlain(att.host, "auto")
+				if plainReason == "" {
+					plainReason = "eof_ttl_ipopt"
+				}
 				logDpiEvasionThrottled("fallback-plain",
-					"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=eof_ttl_ipopt ttl_s=%d",
-					att.host, att.sni, iface, netType, int(plainFallbackTTL.Seconds()))
+					"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=%s ttl_s=%d",
+					att.host, att.sni, iface, netType, plainReason, int(plainFallbackTTL.Seconds()))
 			} else if fellBack || forgiven {
 				logDpiEvasionThrottled("fallback-drop", "fallback-drop tcp=%v sni=%s from=ipopt to=%s forgiven=%t reason=eof_cooldown",
 					c.RemoteAddr(), att.sni, nextDrop, forgiven)
@@ -3514,6 +3583,19 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 						"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=eof_ttl_ipopt_md5 ttl_s=%d",
 						att.host, att.sni, iface, netType, int(plainFallbackTTL.Seconds()))
 				}
+			}
+		}
+	} else if rst && att.drop == "ttl" && c.allowFallback {
+		nextDrop, fellBack, fbReason := dpiEvasionDropCache.recordTTLResetAfterIPOptCooldown(att.host, true, dpiEvasionMD5Supported())
+		if fellBack {
+			if nextDrop == "plain" {
+				logDpiEvasionThrottled("fallback-plain",
+					"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=%s ttl_s=%d",
+					att.host, att.sni, iface, netType, fbReason, int(plainFallbackTTL.Seconds()))
+			} else {
+				logDpiEvasionThrottled("fallback-drop",
+					"fallback-drop tcp=%v sni=%s from=ttl to=%s forgiven=false reason=%s",
+					c.RemoteAddr(), att.sni, nextDrop, fbReason)
 			}
 		}
 	}
@@ -3740,7 +3822,11 @@ func (c *decoySniConn) onDecoyReached(att *decoyAttempt, reason string) {
 	logDpiEvasionThrottled("reached", "reached tcp=%v sni=%s drop=%s by=%s ttl=%d next_ttl=%d adjusted=%t",
 		c.RemoteAddr(), att.sni, att.drop, reason, att.ttl, newTtl, adjusted)
 	if c.allowFallback {
-		if activated, fbReason := dpiEvasionDropCache.maybeFallbackPlainOnReached(att.host, att.drop, newTtl); activated {
+		activated, fbReason := dpiEvasionDropCache.maybeFallbackPlainOnReached(att.host, att.drop, newTtl)
+		if !activated {
+			activated, fbReason = dpiEvasionDropCache.maybeFallbackPlainOnReachedAfterCooldown(att.host, att.drop)
+		}
+		if activated {
 			_, iface, netType := currentNetContext()
 			logDpiEvasionThrottled("fallback-plain",
 				"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=%s ttl=%d next_ttl=%d ttl_s=%d",

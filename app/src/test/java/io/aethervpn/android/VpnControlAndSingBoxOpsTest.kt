@@ -56,13 +56,13 @@ class VpnControlAndSingBoxOpsTest {
     fun catalog_hasExactOrderedSubmenus() {
         assertEquals(
             listOf(
-                "Sing-Box Only",
-                "Sing-Box \u2192 WARP",
-                "Sing-Box \u2192 Psiphon",
-                "Sing-Box \u2192 WARP \u2192 Psiphon",
-                "Sing-Box \u2192 Psiphon \u2192 WARP",
-                "WARP \u2192 Sing-Box",
-                "Psiphon \u2192 Sing-Box"
+                "Xray Only",
+                "Xray \u2192 WARP",
+                "Xray \u2192 Psiphon",
+                "Xray \u2192 WARP \u2192 Psiphon",
+                "Xray \u2192 Psiphon \u2192 WARP",
+                "WARP \u2192 Xray",
+                "Psiphon \u2192 Xray"
             ),
             VpnControlCatalog.singBoxOptions.map { it.label }
         )
@@ -117,7 +117,7 @@ class VpnControlAndSingBoxOpsTest {
             isSoarSelected = false
         )
         assertEquals(VpnControlSection.SINGBOX, singBoxRoute.section)
-        assertEquals("Sing-Box > Sing-Box \u2192 WARP", singBoxRoute.text)
+        assertEquals("Xray > Xray \u2192 WARP", singBoxRoute.text)
         assertFalse(singBoxRoute.text.contains("route", ignoreCase = true))
 
         val psiphonRoute = VpnControlCatalog.formatCollapsedRoute(

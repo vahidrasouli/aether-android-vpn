@@ -540,7 +540,7 @@ class AetherVpnService : VpnService() {
 
             val activeProfile = SingBoxProfileRepository.load(filesDir).activeProfile
                 ?: return@withLock Result.failure(
-                    IllegalStateException("No Sing-box profile selected. Add or select a profile in Sing-box Profiles.")
+                    IllegalStateException("No Xray profile selected. Add or select a profile in Xray Profiles.")
                 )
             val plan = ChainOrchestrator.plan(config, activeProfile.protocol, activeProfile.rawUriOrJson)
             if (plan.autoBumpedPerfProfile) {
@@ -587,7 +587,7 @@ class AetherVpnService : VpnService() {
             val protector = SocketProtectorCallback { fd -> protect(fd) }
 
             if (plan.startSingBoxFirst) {
-                // Upstream Sing-box starts first on 127.0.0.1:1825
+                // Upstream Xray starts first on 127.0.0.1:1825
                 val sbResult = singBoxManager.start(
                     context = this@AetherVpnService,
                     config = config,
@@ -601,7 +601,7 @@ class AetherVpnService : VpnService() {
                     )
                 }
 
-                // Downstream Aether/WARP/Psiphon starts after Sing-box is ready
+                // Downstream Aether/WARP/Psiphon starts after Xray is ready
                 if (plan.startAetherEngine && plan.aetherEffectiveConfig != null) {
                     val engineResult = engineManager.start(
                         config = plan.aetherEffectiveConfig,
@@ -632,7 +632,7 @@ class AetherVpnService : VpnService() {
                     }
                 }
 
-                // Downstream Sing-box starts after upstream SOCKS5 is ready, with detour -> upstream-socks
+                // Downstream Xray starts after upstream SOCKS5 is ready, with detour -> upstream-socks
                 val sbResult = singBoxManager.start(
                     context = this@AetherVpnService,
                     config = config,
@@ -1834,11 +1834,11 @@ class AetherVpnService : VpnService() {
     private fun stopEnginesInReverseOrder() {
         soarManager.stop()
         if (lastSingBoxStartedFirst) {
-            // Sing-box was upstream, Aether was downstream -> stop downstream Aether first
+            // Xray was upstream, Aether was downstream -> stop downstream Aether first
             engineManager.stop()
             singBoxManager.stop()
         } else {
-            // Aether was upstream, Sing-box was downstream -> stop downstream Sing-box first
+            // Aether was upstream, Xray was downstream -> stop downstream Xray first
             singBoxManager.stop()
             engineManager.stop()
         }
@@ -1954,7 +1954,7 @@ internal class UpstreamProxyWatchdog(
     companion object {
         private const val ERROR_THRESHOLD = 3
         private const val PROBE_TIMEOUT_MS = 800
-        private val ENGINE_TAGS = setOf("Aether", "Psiphon", "SingBox")
+        private val ENGINE_TAGS = setOf("Aether", "Psiphon", "Xray")
         private val ERROR_KEYWORDS = listOf(
             "error",
             "fail",

@@ -38,7 +38,7 @@ object DiagnosticsLog {
     private var networkOffline: Boolean = false
 
     private val SUPPRESSED_ENGINE_TAGS = setOf(
-        "Aether", "SingBox", "Xray", "Psiphon", "Soar", "Tunnel", "HEV"
+        "Aether", "Xray", "Psiphon", "Soar", "Tunnel", "HEV"
     )
     private val NETWORK_ERROR_KEYWORDS = listOf(
         "timeout", "timed out", "i/o timeout", "connection refused", "connect refused",
@@ -61,9 +61,9 @@ object DiagnosticsLog {
     private val portFieldRegex = Regex("(?i)\\bport\\s*[=:]?\\s*\\d+\\b")
     private val dynamicIdRegex =
         Regex("(?i)\\b(tunnel|conn|connection|session|stream|req|request|cid|id)(?:[_-]?id)?\\s*[=:#]\\s*[A-Za-z0-9_-]+")
-    private val singBoxLevelPrefixRegex =
+    private val xrayLevelPrefixRegex =
         Regex("(?i)\\b(TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\\[\\d+\\]")
-    private val singBoxConnDurationRegex =
+    private val xrayConnDurationRegex =
         Regex("\\[\\d+\\s+\\d+(?:\\.\\d+)?(?:µs|us|ms|ns|s|m)\\]")
     private val durationRegex =
         Regex("\\b\\d+(?:\\.\\d+)?(?:µs|us|ms|ns|s)\\b")
@@ -131,8 +131,8 @@ object DiagnosticsLog {
         norm = isoTimestampRegex.replace(norm, "<ts>")
         norm = timeOnlyRegex.replace(norm, "<ts>")
         norm = uuidRegex.replace(norm, "<uuid>")
-        norm = singBoxLevelPrefixRegex.replace(norm) { "[${it.groupValues[1].lowercase(Locale.US)}]" }
-        norm = singBoxConnDurationRegex.replace(norm, "<conn>")
+        norm = xrayLevelPrefixRegex.replace(norm) { "[${it.groupValues[1].lowercase(Locale.US)}]" }
+        norm = xrayConnDurationRegex.replace(norm, "<conn>")
         norm = durationRegex.replace(norm, "<dur>")
         norm = upstreamOpenFailureRegex.replace(norm) { "${it.groupValues[1]}<dst>${it.groupValues[2]}" }
         norm = dynamicIdRegex.replace(norm) { "${it.groupValues[1].lowercase(Locale.US)}=<id>" }
@@ -155,6 +155,7 @@ object DiagnosticsLog {
                 if (m.value.startsWith("://")) "://***:***@" else "[REDACTED]"
             }
         }
+        DiagnosticLogBuffer.shared.enqueue(tag, clean, nowMs)
 
         val pattern = normalizePattern(tag, clean)
         var shouldNotifyListeners = true
@@ -234,6 +235,7 @@ object DiagnosticsLog {
         soarTelemetryRepeatCount = 0
         networkOffline = false
         _logsFlow.value = emptyList()
+        DiagnosticLogBuffer.shared.clear()
     }
 
     /**

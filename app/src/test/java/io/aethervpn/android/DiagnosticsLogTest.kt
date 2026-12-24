@@ -165,19 +165,19 @@ class DiagnosticsLogTest {
     @Test
     fun testHighFrequencyBurstRateLimitsLogsFlowEmissions() {
         // Initial line + x2 emit immediately; burst x3..x14 within 250ms should not spam logsFlow
-        DiagnosticsLog.recordInternal("SingBox", "socks5 dial error: connection refused", 1_000L)
-        DiagnosticsLog.recordInternal("SingBox", "socks5 dial error: connection refused", 1_010L)
+        DiagnosticsLog.recordInternal("Xray", "socks5 dial error: connection refused", 1_000L)
+        DiagnosticsLog.recordInternal("Xray", "socks5 dial error: connection refused", 1_010L)
         assertTrue(DiagnosticsLog.logsFlow.value.last().endsWith("(x2)"))
 
         for (i in 3..14) {
-            DiagnosticsLog.recordInternal("SingBox", "socks5 dial error: connection refused", 1_010L + i)
+            DiagnosticsLog.recordInternal("Xray", "socks5 dial error: connection refused", 1_010L + i)
         }
         assertEquals(1, DiagnosticsLog.entries().size)
         assertTrue("Ring buffer must reflect full count (x14)", DiagnosticsLog.entries()[0].endsWith("(x14)"))
         assertTrue("Burst within 250ms must rate-limit logsFlow to (x2)", DiagnosticsLog.logsFlow.value[0].endsWith("(x2)"))
 
         // After 250ms window elapses, next duplicate flushes updated count to logsFlow
-        DiagnosticsLog.recordInternal("SingBox", "socks5 dial error: connection refused", 1_300L)
+        DiagnosticsLog.recordInternal("Xray", "socks5 dial error: connection refused", 1_300L)
         assertTrue(DiagnosticsLog.logsFlow.value[0].endsWith("(x15)"))
     }
 
@@ -202,22 +202,22 @@ class DiagnosticsLogTest {
     }
 
     @Test
-    fun testSingBoxErrorLogDeduplicationWithDynamicIdsAndDurations() {
+    fun testXrayErrorLogDeduplicationWithDynamicIdsAndDurations() {
         DiagnosticsLog.record(
-            "SingBox",
+            "Xray",
             "ERROR[0023] [586055002 475ms] connection: open connection to 1.1.1.1:443 using outbound/proxy[proxy]: dial tcp 82.38.31.220:8080: connect: connection refused"
         )
         DiagnosticsLog.record(
-            "SingBox",
+            "Xray",
             "ERROR[0024] [586055099 5.30s] connection: open connection to 8.8.8.8:443 using outbound/proxy[proxy]: dial tcp 82.38.31.220:8080: connect: connection refused"
         )
         DiagnosticsLog.record(
-            "SingBox",
+            "Xray",
             "ERROR[0025] [586055140 418ms] connection: open connection to 9.9.9.9:443 using outbound/proxy[proxy]: dial tcp 82.38.31.220:8080: connect: connection refused"
         )
 
         val entries = DiagnosticsLog.entries()
-        assertEquals("Repeated SingBox connection refused errors must collapse into 1 line", 1, entries.size)
+        assertEquals("Repeated Xray connection refused errors must collapse into 1 line", 1, entries.size)
         assertTrue("Collapsed entry must end with (x3): ${entries[0]}", entries[0].endsWith("(x3)"))
     }
 
@@ -227,7 +227,7 @@ class DiagnosticsLogTest {
         DiagnosticsLog.onNetworkLost() // duplicate drop event must not emit a second banner
 
         DiagnosticsLog.record("Aether", "dial udp 162.159.198.1:443: network is unreachable")
-        DiagnosticsLog.record("SingBox", "ERROR[0012] connection: i/o timeout")
+        DiagnosticsLog.record("Xray", "ERROR[0012] connection: i/o timeout")
         DiagnosticsLog.record("Psiphon", "socket read failed: connection reset by peer")
         DiagnosticsLog.record("Soar", "DNS query timed out")
         DiagnosticsLog.record("HEV", "SOCKS5 connect refused")

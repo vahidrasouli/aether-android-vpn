@@ -30,8 +30,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Dedicated Material 3 Sing-box Engine & Tuning Lab screen for configuring
- * Sing-box Go runtime caps, sing-box 1.12 DNS/routing, and dialer/logging controls.
+ * Dedicated Material 3 Xray Engine & Tuning Lab screen for configuring
+ * Xray Go runtime caps, DNS/routing, and dialer/logging controls.
  */
 class SingBoxTuningActivity : AppCompatActivity() {
 
