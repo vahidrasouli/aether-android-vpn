@@ -1824,11 +1824,11 @@ func TestDpiEvasionConsecutiveEOFsTriggerFallbackDrop(t *testing.T) {
 		defer done()
 	}
 
-	// Second consecutive EOF at ttl=11 must increment eof_fails to 2 (NOT stuck at 1)
-	// and trigger fallback-drop from ttl to ipopt.
+	// Second consecutive EOF at ttl=11 (with cache eff_ttl=12 from hops=14) steps +2 -> 14,
+	// increments eof_fails to 2 (NOT stuck at 1), and triggers fallback-drop from ttl to ipopt.
 	next, stepped, count = dc.recordEOF(host, 11)
-	if !stepped || next != 13 || count != 2 {
-		t.Fatalf("second EOF: expected (13, true, 2), got (%d, %t, %d)", next, stepped, count)
+	if !stepped || next != 14 || count != 2 {
+		t.Fatalf("second EOF: expected (14, true, 2), got (%d, %t, %d)", next, stepped, count)
 	}
 	nextDrop, fellBack, forgiven = dc.failedWithCaps(host, "ttl", true, false, false)
 	if !fellBack || forgiven || nextDrop != "ipopt" {
