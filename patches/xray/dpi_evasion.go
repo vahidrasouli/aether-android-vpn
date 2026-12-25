@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"expvar"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -36,6 +38,7 @@ const (
 	dpiEvasionNetIfaceEnvVar   = "DISCOVERED_NET_IFACE"
 	dpiEvasionNetTypeEnvVar    = "DISCOVERED_NET_TYPE"
 	dpiEvasionNetEpochEnvVar   = "DISCOVERED_NET_EPOCH"
+	dpiEvasionTTLProfileEnvVar = "DISCOVERED_TTL_PROFILE_PATH"
 	dpiEvasionDefaultSni       = "chatgpt.com"
 	dpiEvasionDefaultTtl     = 10
 	dpiEvasionPassthrough    = "_"
@@ -53,6 +56,10 @@ const (
 	dpiEvasionSettleMax      = 50 * time.Millisecond
 	dpiEvasionSettleIPOptMin = 60 * time.Millisecond
 	dpiEvasionSettleIPOptMax = 120 * time.Millisecond
+	dpiEvasionSettleStableAfter = 3
+	dpiEvasionSettleStepMs      = 5
+	dpiEvasionSettleMaxReduceMs = 30
+	goodTTLEvictFails           = 3
 	dpiEvasionNetGraceWindow = 8 * time.Second
 	dpiEvasionHighRTTThresh  = 300 * time.Millisecond
 	dpiEvasionSummaryWindow  = 10 * time.Second
@@ -465,6 +472,18 @@ var (
 	// Log level toggle (error/warn/info/debug).
 	dpiEvasionLogLevelVal atomic.Int32
 	dpiEvasionLogInitOnce sync.Once
+	// Adaptive settle_ms reduction state (reset upward on ssl-fail).
+	dpiEvasionSettleStreak   atomic.Int64
+	dpiEvasionSettleReduceMs atomic.Int64
+	// Atomic sticky target rotation cache & singleflight coalescing.
+	dpiEvasionStickyTargets = make(map[string]*stickyTargetEntry)
+	dpiEvasionRotateMu      sync.Mutex
+	dpiEvasionRotateFlights = make(map[string]*dpiEvasionRotateFlight)
+	// Zero-allocation storm logging counters.
+	dpiEvasionStormSuppressed    atomic.Int64
+	dpiEvasionStormLastSummaryNs atomic.Int64
+	// Optional override for persisted TTL profile path (used by tests).
+	dpiEvasionTTLProfilePathOverride atomic.Value
 )
 
 const (
@@ -567,13 +586,40 @@ func rttHopWait(rtt time.Duration) time.Duration {
 	return clampDuration(3*rtt+100*time.Millisecond, hopWaitMin, hopWaitMax)
 }
 
-// rttSettleDuration clamps decoy settle time to [dpiEvasionSettleMin, dpiEvasionSettleMax].
+// rttSettleDuration clamps decoy settle time to [dpiEvasionSettleMin, dpiEvasionSettleMax]
+// and applies the adaptive reduction learned from consecutive successful TLS handshakes.
 // Returns dpiEvasionSettleMin when RTT is unavailable (<= 0).
 func rttSettleDuration(rtt time.Duration) time.Duration {
 	if rtt <= 0 {
 		return dpiEvasionSettleMin
 	}
-	return clampDuration(rtt/4, dpiEvasionSettleMin, dpiEvasionSettleMax)
+	base := rtt / 4
+	if reduceMs := dpiEvasionSettleReduceMs.Load(); reduceMs > 0 {
+		base -= time.Duration(reduceMs) * time.Millisecond
+	}
+	return clampDuration(base, dpiEvasionSettleMin, dpiEvasionSettleMax)
+}
+
+func recordSettleSuccess() {
+	streak := dpiEvasionSettleStreak.Add(1)
+	if streak < dpiEvasionSettleStableAfter {
+		return
+	}
+	for {
+		cur := dpiEvasionSettleReduceMs.Load()
+		next := cur + dpiEvasionSettleStepMs
+		if next > dpiEvasionSettleMaxReduceMs {
+			return
+		}
+		if dpiEvasionSettleReduceMs.CompareAndSwap(cur, next) {
+			return
+		}
+	}
+}
+
+func resetAdaptiveSettle() {
+	dpiEvasionSettleStreak.Store(0)
+	dpiEvasionSettleReduceMs.Store(0)
 }
 
 // rttSettleDurationForDrop keeps fast settle timing on ttl while giving ipopt/md5
@@ -1077,13 +1123,32 @@ func shouldSkipDpiEvasionAddr(addr string, skipPort80 bool) bool {
 const (
 	dnsRedirectStormWindow    = 10 * time.Second
 	dnsRedirectStormThreshold = 200
-	dnsRedirectStormCooldown  = 30 * time.Second
+	dnsRedirectStormCooldown        = 8 * time.Second
+	dnsRedirectStormBackoffMax      = 60 * time.Second
+	dnsRedirectStormSummaryInterval = 10 * time.Second
+	dnsRedirectStickyLockTTL        = 20 * time.Second
+	dnsRedirectFailedIPCooldown     = 45 * time.Second
 )
 
+type stickyTargetEntry struct {
+	resolvedIP  netip.Addr
+	lockedUntil time.Time
+	failedIP    netip.Addr
+	failedUntil time.Time
+}
+
+type dpiEvasionRotateFlight struct {
+	done    chan struct{}
+	chosen  netip.Addr
+	rotated bool
+}
+
 type dnsRedirectStormBucket struct {
-	windowStart time.Time
-	count       int
-	lastWarn    time.Time
+	windowStart   time.Time
+	count         int
+	lastWarn      time.Time
+	cooldownUntil time.Time
+	backoff       time.Duration
 }
 
 var (
@@ -1093,7 +1158,9 @@ var (
 )
 
 // recordDpiEvasionRedirect tracks redirects per host in a 10s window and signals once
-// when a reconnect storm exceeds dnsRedirectStormThreshold.
+// when a reconnect storm exceeds dnsRedirectStormThreshold, enforcing storm_cooldown
+// with exponential backoff. While in cooldown, callers should only bump the atomic
+// suppression counter (zero allocation).
 func recordDpiEvasionRedirect(host string, now time.Time) (count10s int, storm bool) {
 	if host == "" {
 		host = "*"
@@ -1102,7 +1169,7 @@ func recordDpiEvasionRedirect(host string, now time.Time) (count10s int, storm b
 	defer dpiEvasionRedirectMu.Unlock()
 	if len(dpiEvasionRedirectStats) > 256 {
 		for k, v := range dpiEvasionRedirectStats {
-			if now.Sub(v.windowStart) > dnsRedirectStormWindow*2 {
+			if now.Sub(v.windowStart) > dnsRedirectStormWindow*2 && !now.Before(v.cooldownUntil) {
 				delete(dpiEvasionRedirectStats, k)
 			}
 		}
@@ -1111,18 +1178,61 @@ func recordDpiEvasionRedirect(host string, now time.Time) (count10s int, storm b
 		}
 	}
 	b, ok := dpiEvasionRedirectStats[host]
-	if !ok || now.Sub(b.windowStart) >= dnsRedirectStormWindow {
+	if !ok {
 		b = &dnsRedirectStormBucket{windowStart: now}
 		dpiEvasionRedirectStats[host] = b
+	} else if now.Sub(b.windowStart) >= dnsRedirectStormWindow {
+		// Reset backoff only after staying quiet past the cooldown window.
+		if !b.cooldownUntil.IsZero() && now.After(b.cooldownUntil.Add(dnsRedirectStormWindow)) {
+			b.backoff = 0
+		}
+		b.windowStart = now
+		b.count = 0
 	}
 	b.count++
 	count10s = b.count
 	dpiEvasionRedirects10s.Store(int64(count10s))
-	if b.count > dnsRedirectStormThreshold && (b.lastWarn.IsZero() || now.Sub(b.lastWarn) >= dnsRedirectStormCooldown) {
+	if b.count > dnsRedirectStormThreshold {
+		if now.Before(b.cooldownUntil) {
+			dpiEvasionStormSuppressed.Add(1)
+			return count10s, false
+		}
+		if b.backoff <= 0 {
+			b.backoff = dnsRedirectStormCooldown
+		} else {
+			b.backoff *= 2
+			if b.backoff > dnsRedirectStormBackoffMax {
+				b.backoff = dnsRedirectStormBackoffMax
+			}
+		}
+		b.cooldownUntil = now.Add(b.backoff)
 		b.lastWarn = now
 		storm = true
 	}
 	return count10s, storm
+}
+
+// maybeLogStormSummary emits at most one summary line every 10s when storm redirects were suppressed.
+func maybeLogStormSummary(now time.Time) (emitted bool, suppressed int64) {
+	lastNs := dpiEvasionStormLastSummaryNs.Load()
+	nowNs := now.UnixNano()
+	if lastNs > 0 && nowNs-lastNs < int64(dnsRedirectStormSummaryInterval) {
+		return false, 0
+	}
+	sup := dpiEvasionStormSuppressed.Load()
+	if sup <= 0 {
+		return false, 0
+	}
+	if !dpiEvasionStormLastSummaryNs.CompareAndSwap(lastNs, nowNs) {
+		return false, 0
+	}
+	suppressed = dpiEvasionStormSuppressed.Swap(0)
+	if suppressed <= 0 {
+		return false, 0
+	}
+	logDpiEvasionEvent(dpiLogWarn, "dns-redirect-storm-summary", 0, "", "", "", 0, 0,
+		"suppressed", fmt.Sprintf("suppressed_10s=%d redirects_10s=%d", suppressed, currentRedirects10s()))
+	return true, suppressed
 }
 
 func currentRedirects10s() int64 {
@@ -1133,21 +1243,98 @@ func resetDpiEvasionRedirectStats() {
 	dpiEvasionRedirectMu.Lock()
 	clear(dpiEvasionRedirectStats)
 	dpiEvasionRedirectMu.Unlock()
+	dpiEvasionIPCacheMu.Lock()
+	clear(dpiEvasionStickyTargets)
+	dpiEvasionIPCacheMu.Unlock()
+	dpiEvasionRotateMu.Lock()
+	clear(dpiEvasionRotateFlights)
+	dpiEvasionRotateMu.Unlock()
 	dpiEvasionRedirects10s.Store(0)
+	dpiEvasionStormSuppressed.Store(0)
+	dpiEvasionStormLastSummaryNs.Store(0)
+}
+
+func getStickyTargetIP(origHost string, now time.Time) (ip netip.Addr, locked bool, recentFailed netip.Addr) {
+	if origHost == "" {
+		return netip.Addr{}, false, netip.Addr{}
+	}
+	dpiEvasionIPCacheMu.Lock()
+	defer dpiEvasionIPCacheMu.Unlock()
+	e, ok := dpiEvasionStickyTargets[origHost]
+	if !ok {
+		return netip.Addr{}, false, netip.Addr{}
+	}
+	if e.failedIP.IsValid() && now.Before(e.failedUntil) {
+		recentFailed = e.failedIP
+	}
+	if e.resolvedIP.IsValid() && now.Before(e.lockedUntil) {
+		return e.resolvedIP, true, recentFailed
+	}
+	return netip.Addr{}, false, recentFailed
+}
+
+func setStickyTargetIP(origHost string, resolved, failed netip.Addr, now time.Time) {
+	if origHost == "" || !resolved.IsValid() {
+		return
+	}
+	dpiEvasionIPCacheMu.Lock()
+	defer dpiEvasionIPCacheMu.Unlock()
+	if len(dpiEvasionStickyTargets) >= dpiEvasionDropCacheMax {
+		for k, v := range dpiEvasionStickyTargets {
+			if !now.Before(v.lockedUntil) && !now.Before(v.failedUntil) {
+				delete(dpiEvasionStickyTargets, k)
+			}
+		}
+		if len(dpiEvasionStickyTargets) >= dpiEvasionDropCacheMax {
+			clear(dpiEvasionStickyTargets)
+		}
+	}
+	e, ok := dpiEvasionStickyTargets[origHost]
+	if !ok {
+		e = &stickyTargetEntry{}
+		dpiEvasionStickyTargets[origHost] = e
+	}
+	e.resolvedIP = resolved.Unmap()
+	e.lockedUntil = now.Add(dnsRedirectStickyLockTTL)
+	if failed.IsValid() {
+		e.failedIP = failed.Unmap()
+		e.failedUntil = now.Add(dnsRedirectFailedIPCooldown)
+	}
 }
 
 // rotateDpiEvasionPinnedIP marks the failing pinned IP unhealthy and rotates to another candidate.
 func rotateDpiEvasionPinnedIP(domain string, failing netip.Addr, addrs []netip.Addr, preferIPv6 bool) (netip.Addr, bool) {
+	return rotateDpiEvasionPinnedIPForTarget("", domain, failing, addrs, preferIPv6, time.Now())
+}
+
+// rotateDpiEvasionPinnedIPForTarget atomically updates both the domain pin and target sticky
+// cache entry while avoiding immediate ping-pong back to a recently failed IP.
+func rotateDpiEvasionPinnedIPForTarget(origHost, domain string, failing netip.Addr, addrs []netip.Addr, preferIPv6 bool, now time.Time) (netip.Addr, bool) {
 	if !failing.IsValid() {
 		return netip.Addr{}, false
 	}
 	recordDpiEvasionIPStats(failing.String(), 0, 0, 0, true)
 	recordDpiEvasionIPStats(failing.String(), 0, 0, 0, true)
+
+	_, _, recentFailed := getStickyTargetIP(origHost, now)
 	alt := make([]netip.Addr, 0, len(addrs))
+	var fallbackAlt []netip.Addr
 	for _, a := range addrs {
-		if a.IsValid() && a.Unmap() != failing.Unmap() {
-			alt = append(alt, a)
+		if !a.IsValid() {
+			continue
 		}
+		u := a.Unmap()
+		if u == failing.Unmap() {
+			continue
+		}
+		if recentFailed.IsValid() && u == recentFailed.Unmap() {
+			fallbackAlt = append(fallbackAlt, u)
+			continue
+		}
+		alt = append(alt, u)
+	}
+	if len(alt) == 0 {
+		alt = fallbackAlt
 	}
 	if len(alt) == 0 {
 		dpiEvasionIPCacheMu.Lock()
@@ -1156,12 +1343,49 @@ func rotateDpiEvasionPinnedIP(domain string, failing netip.Addr, addrs []netip.A
 		return netip.Addr{}, false
 	}
 	chosen, ok := pickDpiEvasionAddrForDomain(domain, alt, preferIPv6)
-	if ok && domain != "" {
-		dpiEvasionIPCacheMu.Lock()
-		dpiEvasionPinnedIP[domain] = chosen
-		dpiEvasionIPCacheMu.Unlock()
+	if ok {
+		if domain != "" {
+			dpiEvasionIPCacheMu.Lock()
+			dpiEvasionPinnedIP[domain] = chosen
+			dpiEvasionIPCacheMu.Unlock()
+		}
+		if origHost != "" {
+			setStickyTargetIP(origHost, chosen, failing, now)
+		}
 	}
 	return chosen, ok
+}
+
+// rotateDpiEvasionCoalesced executes at most one rotation decision concurrently per target host.
+func rotateDpiEvasionCoalesced(origHost, domain string, failing netip.Addr, addrs []netip.Addr, preferIPv6 bool, now time.Time) (netip.Addr, bool) {
+	dpiEvasionRotateMu.Lock()
+	if flight, ok := dpiEvasionRotateFlights[origHost]; ok {
+		dpiEvasionRotateMu.Unlock()
+		<-flight.done
+		return flight.chosen, flight.rotated
+	}
+	// Double-check sticky lock under flight coordination before rotating.
+	if sticky, locked, _ := getStickyTargetIP(origHost, now); locked {
+		dpiEvasionRotateMu.Unlock()
+		return sticky, false
+	}
+	flight := &dpiEvasionRotateFlight{done: make(chan struct{})}
+	dpiEvasionRotateFlights[origHost] = flight
+	dpiEvasionRotateMu.Unlock()
+
+	chosen, rotated := rotateDpiEvasionPinnedIPForTarget(origHost, domain, failing, addrs, preferIPv6, now)
+	if rotated {
+		flight.chosen = chosen
+	} else {
+		flight.chosen = failing
+	}
+	flight.rotated = rotated
+
+	dpiEvasionRotateMu.Lock()
+	delete(dpiEvasionRotateFlights, origHost)
+	dpiEvasionRotateMu.Unlock()
+	close(flight.done)
+	return flight.chosen, flight.rotated
 }
 
 // resolveDpiEvasionTarget redirects the TCP dial destination IP to the resolved IP of the
@@ -1179,6 +1403,18 @@ func resolveDpiEvasionTarget(ctx context.Context, origAddr string, preferIPv6 bo
 	}
 	// Reset stale TTL/DNS/pinned-IP caches BEFORE the first dial on a new interface.
 	observeDpiEvasionNetHint()
+	origHost, port, splitErr := net.SplitHostPort(origAddr)
+	if splitErr != nil || port == "" {
+		origHost = origAddr
+		port = "0"
+	}
+	now := time.Now()
+	if stickyIP, locked, _ := getStickyTargetIP(origHost, now); locked {
+		if count10s, _ := recordDpiEvasionRedirect(origHost, now); count10s > dnsRedirectStormThreshold {
+			maybeLogStormSummary(now)
+		}
+		return stickyIP, true
+	}
 	addrs, err := lookupDpiEvasionIPsCached(ctx, cfg.sni)
 	if err != nil || len(addrs) == 0 {
 		logDpiEvasionThrottled("dns-redirect-fail", "dns-redirect fallback target=%s sni=%s err=%v", origAddr, cfg.sni, err)
@@ -1188,24 +1424,21 @@ func resolveDpiEvasionTarget(ctx context.Context, origAddr string, preferIPv6 bo
 	if !ok {
 		return netip.Addr{}, false
 	}
-	origHost, port, splitErr := net.SplitHostPort(origAddr)
-	if splitErr != nil || port == "" {
-		origHost = origAddr
-		port = "0"
-	}
-	if count10s, storm := recordDpiEvasionRedirect(origHost, time.Now()); storm {
+	if count10s, storm := recordDpiEvasionRedirect(origHost, now); storm {
 		_, _, netType := currentNetContext()
 		if netType == "" {
 			netType = "-"
 		}
-		rotated, rotatedOK := rotateDpiEvasionPinnedIP(cfg.sni, chosen, addrs, preferIPv6)
+		rotated, rotatedOK := rotateDpiEvasionCoalesced(origHost, cfg.sni, chosen, addrs, preferIPv6, now)
 		if rotatedOK {
 			chosen = rotated
 		}
-		dpiEvasionDropCache.activatePlainFallbackIfUnverified(chosen.String(), "dns_redirect_storm")
 		logDpiEvasionThrottled("dns-redirect-storm",
 			"net_type=%s host=%s sni=%s resolved=%s redirects_10s=%d rotated=%t reason=reconnect_storm",
 			netType, origHost, cfg.sni, net.JoinHostPort(chosen.String(), port), count10s, rotatedOK)
+	} else if count10s > dnsRedirectStormThreshold {
+		maybeLogStormSummary(now)
+		return chosen, true
 	}
 	logDpiEvasionThrottled("dns-redirect", "dns-redirect target=%s resolved=%s sni=%s",
 		origAddr, net.JoinHostPort(chosen.String(), port), cfg.sni)
@@ -2160,6 +2393,49 @@ const (
 	settleCapMaxSuppress      = 2
 )
 
+type goodTTLKey struct {
+	iface   string
+	netType string
+	hops    int
+}
+
+type goodTTLEntry struct {
+	TTL       int       `json:"ttl"`
+	Fails     int       `json:"-"`
+	UpdatedAt time.Time `json:"updated_at,omitempty"`
+}
+
+type persistedTTLProfileEntry struct {
+	NetType      string    `json:"net_type"`
+	Iface        string    `json:"iface"`
+	MeasuredHops int       `json:"measured_hops"`
+	GoodTTL      int       `json:"good_ttl"`
+	UpdatedAt    time.Time `json:"updated_at,omitempty"`
+}
+
+// computeInitialEffTTL returns max(cfgTtl, measuredHops-1) when measuredHops > 0,
+// otherwise falls back safely to cfgTtl.
+func computeInitialEffTTL(cfgTtl, measuredHops int) int {
+	if measuredHops <= 0 {
+		return cfgTtl
+	}
+	candidate := measuredHops - 1
+	if candidate < 1 {
+		candidate = 1
+	}
+	if cfgTtl > candidate {
+		return cfgTtl
+	}
+	return candidate
+}
+
+func ttlProfilePath() string {
+	if v, ok := dpiEvasionTTLProfilePathOverride.Load().(string); ok && v != "" {
+		return v
+	}
+	return os.Getenv(dpiEvasionTTLProfileEnvVar)
+}
+
 type ttlCache struct {
 	mu            sync.RWMutex
 	max           int
@@ -2167,6 +2443,9 @@ type ttlCache struct {
 	neighbors     map[netip.Prefix]*dropCacheEntry
 	sniHints      map[string]*dropCacheEntry
 	sniFailedTTLs map[string]map[int]bool
+	goodTTLs      map[goodTTLKey]*goodTTLEntry
+	profileLoaded bool
+	profilePath   string
 }
 
 func newTTLCache(maxEntries int) *ttlCache {
@@ -2179,7 +2458,161 @@ func newTTLCache(maxEntries int) *ttlCache {
 		neighbors:     make(map[netip.Prefix]*dropCacheEntry),
 		sniHints:      make(map[string]*dropCacheEntry),
 		sniFailedTTLs: make(map[string]map[int]bool),
+		goodTTLs:      make(map[goodTTLKey]*goodTTLEntry),
 	}
+}
+
+func (dc *ttlCache) loadProfileLocked() {
+	path := dc.profilePath
+	if path == "" {
+		path = ttlProfilePath()
+	}
+	if path == "" {
+		dc.profileLoaded = true
+		return
+	}
+	dc.profileLoaded = true
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return
+	}
+	var items []persistedTTLProfileEntry
+	if err := json.Unmarshal(data, &items); err != nil {
+		return
+	}
+	if dc.goodTTLs == nil {
+		dc.goodTTLs = make(map[goodTTLKey]*goodTTLEntry)
+	}
+	for _, it := range items {
+		if it.MeasuredHops < 1 || it.MeasuredHops > hopLast || it.GoodTTL < 1 || it.GoodTTL > 255 {
+			continue
+		}
+		k := goodTTLKey{iface: it.Iface, netType: it.NetType, hops: it.MeasuredHops}
+		dc.goodTTLs[k] = &goodTTLEntry{
+			TTL:       it.GoodTTL,
+			UpdatedAt: it.UpdatedAt,
+		}
+	}
+}
+
+func (dc *ttlCache) ensureProfileLoadedLocked() {
+	if !dc.profileLoaded {
+		dc.loadProfileLocked()
+	}
+}
+
+func (dc *ttlCache) saveProfileLocked() {
+	path := dc.profilePath
+	if path == "" {
+		path = ttlProfilePath()
+	}
+	if path == "" {
+		return
+	}
+	items := make([]persistedTTLProfileEntry, 0, len(dc.goodTTLs))
+	for k, v := range dc.goodTTLs {
+		if v == nil || v.TTL < 1 || v.TTL > 255 || k.hops < 1 {
+			continue
+		}
+		items = append(items, persistedTTLProfileEntry{
+			NetType:      k.netType,
+			Iface:        k.iface,
+			MeasuredHops: k.hops,
+			GoodTTL:      v.TTL,
+			UpdatedAt:    v.UpdatedAt,
+		})
+	}
+	data, err := json.Marshal(items)
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".ttl_profile_*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+	}
+}
+
+func (dc *ttlCache) lookupGoodTTLLocked(iface, netType string, hops int) (int, bool) {
+	if hops <= 0 {
+		return 0, false
+	}
+	dc.ensureProfileLoadedLocked()
+	if len(dc.goodTTLs) == 0 {
+		return 0, false
+	}
+	k := goodTTLKey{iface: iface, netType: netType, hops: hops}
+	if g, ok := dc.goodTTLs[k]; ok && g != nil && g.TTL >= 1 && g.TTL <= 255 {
+		return g.TTL, true
+	}
+	return 0, false
+}
+
+func (dc *ttlCache) recordGoodTTLLocked(iface, netType string, hops, ttl int) {
+	if hops <= 0 || hops > hopLast || ttl < 1 || ttl > 255 {
+		return
+	}
+	dc.ensureProfileLoadedLocked()
+	if dc.goodTTLs == nil {
+		dc.goodTTLs = make(map[goodTTLKey]*goodTTLEntry)
+	}
+	k := goodTTLKey{iface: iface, netType: netType, hops: hops}
+	cur, ok := dc.goodTTLs[k]
+	if ok && cur != nil {
+		cur.Fails = 0
+		if cur.TTL == ttl {
+			return
+		}
+		cur.TTL = ttl
+		cur.UpdatedAt = time.Now()
+		dc.saveProfileLocked()
+		return
+	}
+	dc.goodTTLs[k] = &goodTTLEntry{
+		TTL:       ttl,
+		UpdatedAt: time.Now(),
+	}
+	dc.saveProfileLocked()
+}
+
+func (dc *ttlCache) recordGoodTTLFailureLocked(iface, netType string, hops int) (evicted bool) {
+	if hops <= 0 {
+		return false
+	}
+	dc.ensureProfileLoadedLocked()
+	k := goodTTLKey{iface: iface, netType: netType, hops: hops}
+	g, ok := dc.goodTTLs[k]
+	if !ok || g == nil {
+		return false
+	}
+	g.Fails++
+	if g.Fails >= goodTTLEvictFails {
+		delete(dc.goodTTLs, k)
+		dc.saveProfileLocked()
+		return true
+	}
+	return false
 }
 
 func (dc *ttlCache) getOrCreateLocked(host string) *dropCacheEntry {
@@ -2432,13 +2865,15 @@ func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
 	e.guessed = false
 	e.gone = 0
 	e.measuredEpoch = dpiEvasionNetEpoch.Load()
+	_, iface, netType := currentNetContext()
 	if e.margin < 1 {
-		e.margin = ttlMargin
+		e.margin = 1
 	}
-	eff := hops - e.margin
-	if eff < 1 {
-		eff = 1
+	eff := computeInitialEffTTL(dpiEvasionDefaultTtl, hops)
+	if goodTTL, ok := dc.lookupGoodTTLLocked(iface, netType, hops); ok {
+		eff = goodTTL
 	}
+	e.margin = max(1, hops-eff)
 	e.ttl = eff
 	if !hadMeasured || (eff != prevTtl && e.eofFails == 0) {
 		delete(e.struck, "ttl")
@@ -2563,7 +2998,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 		return cfgDrop, cfgTtl, hops
 	}
 	now := time.Now()
-	epoch, _, _ := currentNetContext()
+	epoch, iface, netType := currentNetContext()
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	e := dc.getOrCreateLocked(host)
@@ -2593,14 +3028,25 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 	}
 	hops = e.hops
 	effTtl := cfgTtl
-	if e.ttl >= 1 && e.ttl <= 255 {
-		effTtl = e.ttl
-	} else if e.hops >= 1 {
-		m := e.margin
-		if m < 1 {
-			m = ttlMargin
+	if e.hops > 0 {
+		if !e.ttlVerified {
+			if goodTTL, ok := dc.lookupGoodTTLLocked(iface, netType, e.hops); ok {
+				e.ttl = goodTTL
+				effTtl = goodTTL
+			} else {
+				initTTL := computeInitialEffTTL(cfgTtl, e.hops)
+				if e.ttl < initTTL || e.ttl > 255 {
+					e.ttl = initTTL
+				}
+				effTtl = e.ttl
+			}
+		} else if e.ttl >= 1 && e.ttl <= 255 {
+			effTtl = e.ttl
+		} else {
+			effTtl = computeInitialEffTTL(cfgTtl, e.hops)
 		}
-		effTtl = max(1, e.hops-m)
+	} else if e.ttl >= 1 && e.ttl <= 255 {
+		effTtl = e.ttl
 	}
 	if !dc.isStruckLocked(e, "ttl") {
 		if e.drop == "" || e.drop == "ttl" {
@@ -2707,11 +3153,19 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 	case "ttl":
 		e.ttlFails = 0
 		e.ttlVerified = true
+		verified := e.verifiedTtl
 		if usedTtl >= 1 && usedTtl <= 255 {
+			verified = usedTtl
 			e.verifiedTtl = usedTtl
 		} else if e.ttl >= 1 && e.ttl <= 255 {
+			verified = e.ttl
 			e.verifiedTtl = e.ttl
 		}
+		if e.hops > 0 && verified >= 1 && verified <= 255 {
+			_, iface, netType := currentNetContext()
+			dc.recordGoodTTLLocked(iface, netType, e.hops, verified)
+		}
+		recordSettleSuccess()
 		if e.eofFails > 0 && (e.ttl == 0 || usedTtl == 0 || usedTtl == e.ttl) {
 			oldEOF := e.eofFails
 			e.eofFails = 0
@@ -2990,24 +3444,31 @@ func (dc *ttlCache) recordEOFForSNI(host, sni string, usedTtl int) (nextTtl int,
 	if e.ttl > base && e.ttl <= 255 {
 		base = e.ttl
 	}
+	resetAdaptiveSettle()
+	if e.hops > 0 {
+		_, iface, netType := currentNetContext()
+		dc.recordGoodTTLFailureLocked(iface, netType, e.hops)
+		if base < e.hops {
+			// Jump directly to measured_hops on EOF with rx_bytes=0 and rst=false.
+			e.ttl = e.hops
+			e.margin = 1
+			dc.recordNeighborLocked(host, e)
+			return e.hops, true, eofCount
+		}
+		return base, false, eofCount
+	}
 	step := 1
 	if e.eofFails >= 2 {
 		step = 2
 	}
 	capTTL := 255
-	if e.hops > 0 && e.hops < capTTL {
-		capTTL = e.hops
-	}
 	next := base + step
 	if next > capTTL {
 		next = capTTL
 	}
 	if next > base {
 		e.ttl = next
-		e.margin = max(1, e.hops-next)
-		if e.hops <= 0 {
-			e.margin = ttlMargin
-		}
+		e.margin = ttlMargin
 		dc.recordNeighborLocked(host, e)
 		return next, true, eofCount
 	}
@@ -3071,6 +3532,7 @@ func resetDpiEvasionCaches() {
 	dpiEvasionIPCacheMu.Lock()
 	clear(dpiEvasionIPStats)
 	clear(dpiEvasionPinnedIP)
+	clear(dpiEvasionStickyTargets)
 	dpiEvasionIPCacheMu.Unlock()
 	foreignSeenMu.Lock()
 	clear(foreignSeen)
@@ -3697,6 +4159,7 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 			}
 		}
 	}
+	resetAdaptiveSettle()
 	diag := dpiEvasionDropCache.diagFields(att.host, rttMs, errClass)
 	logDpiEvasionThrottled("ssl-fail",
 		"net_type=%s conn_id=%d dst_ip=%s real_sni=%s decoy_sni=%s path=%s eff_ttl=%d hops=%d swap_ms=%d settle_ms=%d rx_bytes=%d rst=%t match=%s err_class=%s %s",

@@ -74,6 +74,9 @@ class SingBoxEngineManager(private val privateDataDir: File) {
     @Volatile
     private var activeProcess: Process? = null
 
+    @Volatile
+    private var isSocksReady: Boolean = false
+
     private var logReaderJob: Job? = null
     private var activeConfigFile: File? = null
 
@@ -144,6 +147,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         pb.environment().apply {
             remove(DialDesyncConfig.ENV_VAR)
             remove(XrayConfigBuilder.DPI_EVASION_ENV_VAR)
+            put(TTL_PROFILE_PATH_ENV_VAR, File(stateDir, "dpi_ttl_profile.json").absolutePath)
             envMap.forEach { (k, v) ->
                 if (v != null) put(k, v) else remove(k)
             }
@@ -156,17 +160,23 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             )
         }
         activeProcess = proc
+        isSocksReady = false
         startLogPump(proc, logTag)
 
+        // Allow Xray/HEV listener to bind before issuing the first SOCKS5 readiness probe.
+        delay(INITIAL_READINESS_DELAY_MS)
         val deadline = System.currentTimeMillis() + effectiveReadinessTimeoutMs
         var backoffMs = 100L
-        while (System.currentTimeMillis() < deadline) {
+        var attempts = 0
+        while (System.currentTimeMillis() < deadline && attempts < MAX_READINESS_ATTEMPTS) {
+            attempts++
             if (!proc.isAlive) {
                 val exitCode = runCatching { proc.exitValue() }.getOrDefault(-1)
                 stop()
                 return Result.failure(IllegalStateException("$engineName exited prematurely (code $exitCode)"))
             }
             if (isSocks5Ready(listenPort)) {
+                isSocksReady = true
                 DiagnosticsLog.record(logTag, "Ready on 127.0.0.1:$listenPort")
                 return Result.success(Unit)
             }
@@ -185,6 +195,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
     }
 
     fun stop() {
+        isSocksReady = false
         val proc = activeProcess
         activeProcess = null
         logReaderJob?.cancel()
@@ -213,7 +224,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
                     var line: String? = reader.readLine()
                     while (isActive && line != null) {
-                        val cleaned = cleanXrayLogLine(line)
+                        val cleaned = cleanXrayLogLine(line, socksReady = isSocksReady)
                         if (cleaned.isNotEmpty()) {
                             DiagnosticsLog.record(tag, cleaned)
                         }
@@ -226,6 +237,8 @@ class SingBoxEngineManager(private val privateDataDir: File) {
 
     companion object {
         internal const val STOP_GRACE_MS = 150L
+        internal const val INITIAL_READINESS_DELAY_MS = 150L
+        internal const val MAX_READINESS_ATTEMPTS = 100
         internal const val DEFAULT_READINESS_TIMEOUT_MS = 15_000L
         internal const val REMOTE_RULESET_READINESS_TIMEOUT_MS = 40_000L
         internal const val EPHEMERAL_TEST_TIMEOUT_MS = 6_000L
@@ -358,12 +371,20 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             return candidates.firstOrNull { it.exists() && it.canExecute() }
         }
 
-        internal fun cleanXrayLogLine(rawLine: String): String {
+        internal fun cleanXrayLogLine(rawLine: String, socksReady: Boolean = true): String {
             val cleaned = stripAnsiCodes(rawLine).trim()
             if (cleaned.contains("protocol error: received DATA after END_STREAM", ignoreCase = true)) {
                 return ""
             }
+            if (!socksReady && isBenignPreHandshakeSocksEOF(cleaned)) {
+                return ""
+            }
             return cleaned
+        }
+
+        internal fun isBenignPreHandshakeSocksEOF(line: String): Boolean {
+            return line.contains("proxy/socks: failed to read request", ignoreCase = true) &&
+                line.contains("EOF", ignoreCase = true)
         }
 
         internal fun shouldUseXray(rawUriOrJson: String, hasXrayBinary: Boolean): Boolean {
@@ -373,6 +394,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         const val NET_IFACE_ENV_VAR = "DISCOVERED_NET_IFACE"
         const val NET_TYPE_ENV_VAR = "DISCOVERED_NET_TYPE"
         const val NET_EPOCH_ENV_VAR = "DISCOVERED_NET_EPOCH"
+        const val TTL_PROFILE_PATH_ENV_VAR = "DISCOVERED_TTL_PROFILE_PATH"
         const val DPI_LOG_LEVEL_ENV_VAR = "DISCOVERED_DPI_LOG_LEVEL"
 
         @Volatile

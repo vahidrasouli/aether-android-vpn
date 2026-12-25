@@ -216,4 +216,13 @@ class VpnControlAndSingBoxOpsTest {
         assertTrue(timedOut.isFailure)
         assertEquals("Config test timed out", timedOut.exceptionOrNull()?.message)
     }
+
+    @Test
+    fun cleanXrayLogLine_ignoresPreHandshakeSocksEOFOnly() {
+        val eofLine = "proxy/socks: failed to read request > EOF"
+        assertEquals("", SingBoxEngineManager.cleanXrayLogLine(eofLine, socksReady = false))
+        assertEquals(eofLine, SingBoxEngineManager.cleanXrayLogLine(eofLine, socksReady = true))
+        val realErr = "proxy/socks: failed to read request > connection reset by peer"
+        assertEquals(realErr, SingBoxEngineManager.cleanXrayLogLine(realErr, socksReady = false))
+    }
 }

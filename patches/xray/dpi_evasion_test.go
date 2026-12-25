@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1170,36 +1171,36 @@ func TestDpiEvasionResetFallbackOnNewEffTTL(t *testing.T) {
 		t.Fatalf("expected pickDrop=ipopt before new eff_ttl, got %s", drop)
 	}
 
-	// Discovering hops=13 -> eff_ttl=11 clears ipopt fallback so drop=ttl is re-tested.
+	// Discovering hops=13 -> eff_ttl=12 (max(cfgTtl, hops-1)) clears ipopt fallback so drop=ttl is re-tested.
 	eff := dc.recordMeasured(host, 13)
-	if eff != 11 {
-		t.Fatalf("expected eff_ttl=11, got %d", eff)
+	if eff != 12 {
+		t.Fatalf("expected eff_ttl=12, got %d", eff)
 	}
-	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 11 {
-		t.Fatalf("expected pickDrop=(ttl, 11) after new eff_ttl, got (%s, %d)", drop, ttl)
+	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 12 {
+		t.Fatalf("expected pickDrop=(ttl, 12) after new eff_ttl, got (%s, %d)", drop, ttl)
 	}
 
-	// Strike ttl again on the already-measured eff_ttl=11.
+	// Strike ttl again on the already-measured eff_ttl=12.
 	for i := 0; i < ttlStrikeLimit; i++ {
 		dc.failedWithCaps(host, "ttl", true, false, false)
 	}
 	if drop, _ := dc.pickDrop(host, "auto", 10, false, false); drop != "ipopt" {
-		t.Fatalf("expected pickDrop=ipopt after ttl failed on eff_ttl=11, got %s", drop)
+		t.Fatalf("expected pickDrop=ipopt after ttl failed on eff_ttl=12, got %s", drop)
 	}
 
-	// Re-recording the exact same eff_ttl=11 must NOT re-arm ttl infinitely.
+	// Re-recording the exact same eff_ttl=12 must NOT re-arm ttl infinitely.
 	dc.recordMeasured(host, 13)
 	if drop, _ := dc.pickDrop(host, "auto", 10, false, false); drop != "ipopt" {
 		t.Fatalf("expected pickDrop to stay ipopt when eff_ttl unchanged, got %s", drop)
 	}
 
-	// Discovering a different eff_ttl (hops=15 -> eff_ttl=13) re-arms ttl once again.
+	// Discovering a different eff_ttl (hops=15 -> eff_ttl=14) re-arms ttl once again.
 	eff = dc.recordMeasured(host, 15)
-	if eff != 13 {
-		t.Fatalf("expected eff_ttl=13, got %d", eff)
+	if eff != 14 {
+		t.Fatalf("expected eff_ttl=14, got %d", eff)
 	}
-	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 13 {
-		t.Fatalf("expected pickDrop=(ttl, 13) after eff_ttl changed to 13, got (%s, %d)", drop, ttl)
+	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 14 {
+		t.Fatalf("expected pickDrop=(ttl, 14) after eff_ttl changed to 14, got (%s, %d)", drop, ttl)
 	}
 }
 
@@ -1727,16 +1728,16 @@ func TestDpiEvasionUseMeasuredEffTtlAfterHopsMeasured(t *testing.T) {
 		t.Fatalf("expected initial (ttl, 10), got (%s, %d)", drop, ttl)
 	}
 
-	// Simulate hops-measured returning measured=14 -> eff_ttl=12.
+	// Simulate hops-measured returning measured=14 -> eff_ttl=13 (max(10, 14-1)).
 	eff := dc.recordMeasuredForSNI(host, sni, 14)
-	if eff != 12 {
-		t.Fatalf("expected measured eff_ttl=12, got %d", eff)
+	if eff != 13 {
+		t.Fatalf("expected measured eff_ttl=13, got %d", eff)
 	}
 
-	// Subsequent pickForSNI calls must immediately return eff_ttl=12.
+	// Subsequent pickForSNI calls must immediately return eff_ttl=13.
 	drop, ttl = dc.pickForSNI(host, sni, "auto", 10, false)
-	if drop != "ttl" || ttl != 12 {
-		t.Fatalf("expected measured (ttl, 12), got (%s, %d)", drop, ttl)
+	if drop != "ttl" || ttl != 13 {
+		t.Fatalf("expected measured (ttl, 13), got (%s, %d)", drop, ttl)
 	}
 }
 
@@ -1745,24 +1746,24 @@ func TestDpiEvasionRecordEOFStepsTTL(t *testing.T) {
 	host := "172.64.155.209"
 	sni := "chatgpt.com"
 
-	// Seed measured hops=13 -> eff_ttl=11.
-	if eff := dc.recordMeasuredForSNI(host, sni, 13); eff != 11 {
-		t.Fatalf("expected eff_ttl=11, got %d", eff)
+	// Seed measured hops=13 -> eff_ttl=12 (max(10, 13-1)).
+	if eff := dc.recordMeasuredForSNI(host, sni, 13); eff != 12 {
+		t.Fatalf("expected eff_ttl=12, got %d", eff)
 	}
 
-	// First EOF with rx_bytes=0, rst=false steps 11 -> 12.
-	next, stepped, count := dc.recordEOF(host, 11)
-	if !stepped || next != 12 || count != 1 {
-		t.Fatalf("first EOF: expected (12, true, 1), got (%d, %t, %d)", next, stepped, count)
+	// First EOF with rx_bytes=0, rst=false jumps directly to measured_hops (13).
+	next, stepped, count := dc.recordEOF(host, 12)
+	if !stepped || next != 13 || count != 1 {
+		t.Fatalf("first EOF: expected (13, true, 1), got (%d, %t, %d)", next, stepped, count)
 	}
-	if _, ttl := dc.pickForSNI(host, sni, "auto", 10, false); ttl != 12 {
-		t.Fatalf("expected cache eff_ttl=12 after first EOF, got %d", ttl)
+	if _, ttl := dc.pickForSNI(host, sni, "auto", 10, false); ttl != 13 {
+		t.Fatalf("expected cache eff_ttl=13 after first EOF, got %d", ttl)
 	}
 
-	// Second EOF steps toward cap (measured hops=13) but skips redundant re-probe in same netEpoch.
-	next, stepped, count = dc.recordEOF(host, 12)
-	if !stepped || next != 13 || count != 2 {
-		t.Fatalf("second EOF: expected (13, true, 2), got (%d, %t, %d)", next, stepped, count)
+	// Subsequent EOF at cap (13 == hops) does not overshoot hops and skips redundant re-probe.
+	next, stepped, count = dc.recordEOF(host, 13)
+	if stepped || next != 13 || count != 2 {
+		t.Fatalf("second EOF at cap: expected (13, false, 2), got (%d, %t, %d)", next, stepped, count)
 	}
 	if dc.shouldMeasure(host) {
 		t.Fatalf("expected shouldMeasure=false in same netEpoch when hops already measured")
@@ -1792,15 +1793,15 @@ func TestDpiEvasionPickWithHopsAtomicAfterMeasured(t *testing.T) {
 		t.Fatalf("expected initial (ttl, 10, 0), got (%s, %d, %d)", drop, ttl, hops)
 	}
 
-	// Simulate hops-measured recording hops=14 -> eff_ttl=12.
-	if eff := dc.recordMeasuredForSNI(host, sni, 14); eff != 12 {
-		t.Fatalf("expected eff_ttl=12, got %d", eff)
+	// Simulate hops-measured recording hops=14 -> eff_ttl=13.
+	if eff := dc.recordMeasuredForSNI(host, sni, 14); eff != 13 {
+		t.Fatalf("expected eff_ttl=13, got %d", eff)
 	}
 
-	// Subsequent atomic pick must immediately return (ttl, 12, 14), never stale eff_ttl=10.
+	// Subsequent atomic pick must immediately return (ttl, 13, 14), never stale eff_ttl=10.
 	drop, ttl, hops = dc.pickDropWithHopsForSNI(host, sni, "auto", 10, false, true)
-	if drop != "ttl" || ttl != 12 || hops != 14 {
-		t.Fatalf("expected atomic (ttl, 12, 14), got (%s, %d, %d)", drop, ttl, hops)
+	if drop != "ttl" || ttl != 13 || hops != 14 {
+		t.Fatalf("expected atomic (ttl, 13, 14), got (%s, %d, %d)", drop, ttl, hops)
 	}
 }
 
@@ -2325,18 +2326,18 @@ func TestDpiEvasionSNIHintsNoRegressionOnEOFTtl(t *testing.T) {
 	dc := newTTLCache(16)
 	sni := "chatgpt.com"
 
-	// Record that TTL=10 already failed with EOF on chatgpt.com.
-	dc.recordEOFForSNI("172.64.155.209", sni, 10)
-	// Measure eff_ttl=11 (hops=13, margin=2) on 172.64.155.209.
+	// Record that TTL=11 already failed with EOF on chatgpt.com.
+	dc.recordEOFForSNI("172.64.155.209", sni, 11)
+	// Measure eff_ttl=12 (hops=13, margin=1) on 172.64.155.209.
 	eff := dc.recordMeasuredForSNI("172.64.155.209", sni, 13)
-	if eff != 11 {
-		t.Fatalf("expected eff_ttl=11, got %d", eff)
+	if eff != 12 {
+		t.Fatalf("expected eff_ttl=12, got %d", eff)
 	}
 
-	// Rotated Cloudflare sibling IP in a different /24 must NOT regress back to EOF'd ttl=10.
+	// Rotated Cloudflare sibling IP in a different /24 must NOT regress back to EOF'd ttl=11.
 	drop, ttl, _ := dc.pickDropWithHopsForSNI("104.18.32.47", sni, "auto", 10, false, false)
-	if drop != "ttl" || ttl != 11 {
-		t.Fatalf("expected sibling IP to preserve eff_ttl=11 instead of EOF'd 10, got (%s, %d)", drop, ttl)
+	if drop != "ttl" || ttl != 12 {
+		t.Fatalf("expected sibling IP to preserve eff_ttl=12 instead of EOF'd 11, got (%s, %d)", drop, ttl)
 	}
 }
 
@@ -2468,8 +2469,8 @@ func TestDpiEvasionShouldMeasureSkipsAlreadyMeasuredSameEpoch(t *testing.T) {
 		t.Fatalf("expected unmeasured host to require measurement")
 	}
 	eff := dc.recordMeasuredForSNI(host, "chatgpt.com", 13)
-	if eff != 11 {
-		t.Fatalf("expected eff_ttl=11 for measured=13, got %d", eff)
+	if eff != 12 {
+		t.Fatalf("expected eff_ttl=12 for measured=13, got %d", eff)
 	}
 	if dc.shouldMeasure(host) {
 		t.Fatalf("expected freshly measured host in same netEpoch not to re-probe")
@@ -2811,6 +2812,156 @@ func TestDpiEvasionSinglePrefixInThrottledLogs(t *testing.T) {
 				t.Fatalf("expected exactly 1 fallback-drop prefix, got %d in: %s", n, line)
 			}
 		}
+	}
+}
+
+func TestDpiEvasionStickyRotationCoalescedAndCooldown(t *testing.T) {
+	resetDpiEvasionRedirectStats()
+	dpiEvasionIPCacheMu.Lock()
+	clear(dpiEvasionIPStats)
+	clear(dpiEvasionPinnedIP)
+	dpiEvasionIPCacheMu.Unlock()
+	defer resetDpiEvasionRedirectStats()
+
+	origHost := "188.114.99.0"
+	domain := "chatgpt.com"
+	ip1 := netip.MustParseAddr("172.64.155.209")
+	ip2 := netip.MustParseAddr("104.18.32.47")
+	ip3 := netip.MustParseAddr("104.18.33.47")
+	addrs := []netip.Addr{ip1, ip2, ip3}
+	now := time.Now()
+
+	// Concurrent rotation requests for the same target must coalesce and rotate only once.
+	const workers = 12
+	var wg sync.WaitGroup
+	var rotatedCount atomic.Int32
+	results := make([]netip.Addr, workers)
+	start := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			chosen, rotated := rotateDpiEvasionCoalesced(origHost, domain, ip1, addrs, false, now)
+			results[idx] = chosen
+			if rotated {
+				rotatedCount.Add(1)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	if rc := rotatedCount.Load(); rc != 1 {
+		t.Fatalf("expected exactly 1 coalesced rotation, got %d", rc)
+	}
+	sticky, locked, recentFailed := getStickyTargetIP(origHost, now)
+	if !locked || sticky == ip1 || recentFailed != ip1 {
+		t.Fatalf("expected locked sticky IP != %s with recentFailed=%s, got locked=%t sticky=%s failed=%s",
+			ip1, ip1, locked, sticky, recentFailed)
+	}
+	for i, r := range results {
+		if r != sticky {
+			t.Fatalf("worker %d got %s, expected coalesced %s", i, r, sticky)
+		}
+	}
+
+	// Storm cooldown suppresses repeated rotations and increments atomic counter.
+	var stormTriggers int
+	for i := 0; i < dnsRedirectStormThreshold+6; i++ {
+		if _, storm := recordDpiEvasionRedirect(origHost, now); storm {
+			stormTriggers++
+		}
+	}
+	if stormTriggers != 1 {
+		t.Fatalf("expected exactly 1 storm trigger during cooldown, got %d", stormTriggers)
+	}
+	if sup := dpiEvasionStormSuppressed.Load(); sup < 4 {
+		t.Fatalf("expected suppressed storm counter >= 4, got %d", sup)
+	}
+	if emitted, count := maybeLogStormSummary(now); !emitted || count < 4 {
+		t.Fatalf("expected summary emission with count >= 4, got emitted=%t count=%d", emitted, count)
+	}
+	if emitted, _ := maybeLogStormSummary(now.Add(2 * time.Second)); emitted {
+		t.Fatalf("expected summary to be throttled within 10s window")
+	}
+
+	// After lockedUntil expires, rotating away from sticky should avoid ping-ponging back to ip1.
+	afterLock := now.Add(dnsRedirectStickyLockTTL + time.Second)
+	next, ok := rotateDpiEvasionPinnedIPForTarget(origHost, domain, sticky, addrs, false, afterLock)
+	if !ok || next == ip1 {
+		t.Fatalf("expected rotation to skip recently failed %s, got ok=%t next=%s", ip1, ok, next)
+	}
+}
+
+func TestDpiEvasionSmartInitialEffTTLAndPersistedProfile(t *testing.T) {
+	if got := computeInitialEffTTL(10, 0); got != 10 {
+		t.Fatalf("measured_hops=0 should fall back to cfgTtl=10, got %d", got)
+	}
+	if got := computeInitialEffTTL(10, -3); got != 10 {
+		t.Fatalf("measured_hops<0 should fall back to cfgTtl=10, got %d", got)
+	}
+	if got := computeInitialEffTTL(10, 13); got != 12 {
+		t.Fatalf("measured_hops=13, cfgTtl=10 should yield 12, got %d", got)
+	}
+	if got := computeInitialEffTTL(14, 13); got != 14 {
+		t.Fatalf("measured_hops=13, cfgTtl=14 should yield 14, got %d", got)
+	}
+
+	profileFile := filepath.Join(t.TempDir(), "ttl_profile.json")
+	dc := newTTLCache(16)
+	dc.profilePath = profileFile
+	dc.recordMeasuredForSNI("172.64.155.209", "chatgpt.com", 13)
+	dc.workedWithReason("172.64.155.209", "ttl", 13, "verified_reply")
+
+	// Rotating to another IP on the same (iface, netType, hops) reuses the proven good_ttl.
+	dc.recordMeasuredForSNI("104.18.32.47", "chatgpt.com", 13)
+	if drop, ttl, hops := dc.pickDropWithHopsForSNI("104.18.32.47", "chatgpt.com", "auto", 10, false, true); drop != "ttl" || ttl != 13 || hops != 13 {
+		t.Fatalf("expected shared good_ttl=13 on rotated IP, got (%s, %d, %d)", drop, ttl, hops)
+	}
+
+	// A fresh ttlCache loading the same profile file recovers good_ttl=13 without re-probing.
+	dc2 := newTTLCache(16)
+	dc2.profilePath = profileFile
+	dc2.recordMeasuredForSNI("104.18.33.47", "chatgpt.com", 13)
+	if _, ttl := dc2.pickDrop("104.18.33.47", "auto", 10, false, true); ttl != 13 {
+		t.Fatalf("expected persisted good_ttl=13 after reload, got %d", ttl)
+	}
+
+	// Consecutive handshake failures evict the persisted good_ttl entry.
+	for i := 0; i < goodTTLEvictFails; i++ {
+		dc2.recordEOF("104.18.33.47", 12)
+	}
+	_, iface, netType := currentNetContext()
+	dc2.mu.Lock()
+	_, exists := dc2.lookupGoodTTLLocked(iface, netType, 13)
+	dc2.mu.Unlock()
+	if exists {
+		t.Fatalf("expected good_ttl to be evicted after %d consecutive failures", goodTTLEvictFails)
+	}
+}
+
+func TestDpiEvasionAdaptiveSettleFloorAndReset(t *testing.T) {
+	resetAdaptiveSettle()
+	defer resetAdaptiveSettle()
+
+	base := rttSettleDuration(160 * time.Millisecond) // 40ms
+	if base != 40*time.Millisecond {
+		t.Fatalf("expected initial settle 40ms, got %v", base)
+	}
+	for i := 0; i < dpiEvasionSettleStableAfter+2; i++ {
+		recordSettleSuccess()
+	}
+	reduced := rttSettleDuration(160 * time.Millisecond)
+	if reduced >= base {
+		t.Fatalf("expected adaptive settle < %v after streak, got %v", base, reduced)
+	}
+	if reduced < dpiEvasionSettleMin {
+		t.Fatalf("expected adaptive settle >= floor %v, got %v", dpiEvasionSettleMin, reduced)
+	}
+	resetAdaptiveSettle()
+	if afterReset := rttSettleDuration(160 * time.Millisecond); afterReset != base {
+		t.Fatalf("expected settle reset to %v after ssl-fail, got %v", base, afterReset)
 	}
 }
 
