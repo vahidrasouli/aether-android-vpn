@@ -2930,6 +2930,10 @@ func (dc *ttlCache) recordMeasured(host string, hops int) int {
 // When initial hops arrive or eff_ttl changes from the previous value, any active
 // fallback strike on "ttl" is cleared so drop=ttl is re-tested once with the new TTL.
 func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
+	return dc.recordMeasuredForSNICapped(host, sni, hops, dpiEvasionDefaultTtl)
+}
+
+func (dc *ttlCache) recordMeasuredForSNICapped(host, sni string, hops, cfgTtl int) int {
 	if host == "" || hops < 1 || hops >= hopLast {
 		if host != "" && hops >= hopLast {
 			logDpiEvasionThrottled("hops-outlier", "hops-outlier host=%s measured=%d reason=hit_probe_ceiling", host, hops)
@@ -2955,12 +2959,16 @@ func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
 	if e.margin < 1 {
 		e.margin = 1
 	}
-	eff := computeInitialEffTTL(dpiEvasionDefaultTtl, hops)
+	ceiling := computeInitialEffTTL(cfgTtl, hops)
+	eff := ceiling
 	if goodTTL, ok := dc.lookupGoodTTLLocked(iface, netType, hops); ok {
 		eff = goodTTL
 	}
-	if ceiling := safeAutoEffTTLCeiling(hops); eff > ceiling {
+	if eff > ceiling {
 		eff = ceiling
+	}
+	if eff < 1 {
+		eff = 1
 	}
 	e.margin = max(2, hops-eff)
 	e.ttl = eff
@@ -3131,21 +3139,21 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 	effTtl := cfgTtl
 	if e.hops > 0 {
 		ceiling := safeAutoEffTTLCeiling(e.hops)
+		initTTL := computeInitialEffTTL(cfgTtl, e.hops)
 		if !e.ttlVerified {
 			if goodTTL, ok := dc.lookupGoodTTLLocked(iface, netType, e.hops); ok {
 				effTtl = goodTTL
-				if effTtl > ceiling {
-					effTtl = ceiling
+				if effTtl > initTTL {
+					effTtl = initTTL
 				}
 				e.ttl = effTtl
 			} else if e.guessed && e.ttl >= 1 && e.ttl <= 255 {
 				effTtl = e.ttl
-				if effTtl > ceiling {
-					effTtl = ceiling
+				if effTtl > initTTL {
+					effTtl = initTTL
 					e.ttl = effTtl
 				}
 			} else {
-				initTTL := computeInitialEffTTL(cfgTtl, e.hops)
 				if e.ttl < 1 || (e.eofFails == 0 && e.ttl > initTTL) || e.ttl > ceiling {
 					e.ttl = initTTL
 				}
@@ -3158,7 +3166,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 				e.ttl = effTtl
 			}
 		} else {
-			effTtl = computeInitialEffTTL(cfgTtl, e.hops)
+			effTtl = initTTL
 		}
 	} else if e.ttl >= 1 && e.ttl <= 255 {
 		effTtl = e.ttl
@@ -4064,6 +4072,7 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 			host:          host,
 			sni:           cfg.sni,
 			ttl:           effTtl,
+			cfgTtl:        cfg.ttl,
 			cachedHops:    effHops,
 			hasFreshPick:  cfg.drop == "auto" && !ipv6,
 			method:        cfg.method,
@@ -4304,6 +4313,7 @@ type decoySniConn struct {
 	host          string
 	sni           string
 	ttl           int
+	cfgTtl        int
 	method        string
 	drop          string
 	allowFallback bool
@@ -4551,8 +4561,12 @@ func (c *decoySniConn) Close() error {
 			reached, answered, _ := decoyVerdict(info, att, c.answered.Load(), true)
 			c.finishVerdict(att, reached, answered, "tcp_info_close_fin")
 		}
-		if !c.answered.Load() && !c.sslFailLogged.Load() {
-			closeReason = "no_answer_close"
+		if !c.handshakeConfirmed.Load() && !c.reached.Load() && !c.sslFailLogged.Load() {
+			if !c.answered.Load() {
+				closeReason = "no_answer_close"
+			} else {
+				closeReason = "unverified_handshake_close"
+			}
 			c.emitSSLFail(att, io.EOF, info != nil && info.State == bpfTcpClose && c.rxBytes.Load() == 0)
 		}
 	}
@@ -4814,6 +4828,8 @@ func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, 
 				statAnswered.Add(1)
 				dpiEvasionDropCache.workedWithReason(att.host, att.drop, att.ttl, "verdict_handshake_progress")
 			}
+		} else if !c.reached.Load() && !c.handshakeConfirmed.Load() && c.sawAlert.Load() && !c.sslFailLogged.Load() {
+			c.emitSSLFail(att, errors.New("tls alert record"), false)
 		}
 		return
 	}
@@ -5003,6 +5019,10 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 				mark, iface := readConnMarkAndIface(raw)
 				host := c.host
 				sni := c.sni
+				cfgTtl := c.cfgTtl
+				if cfgTtl <= 0 {
+					cfgTtl = dpiEvasionDefaultTtl
+				}
 				startEpoch := dpiEvasionNetEpoch.Load()
 				go func() {
 					defer done()
@@ -5020,7 +5040,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 					}
 					if ok {
 						statHopsMeasured.Add(1)
-						if eff := dpiEvasionDropCache.recordMeasuredForSNI(host, sni, hops); eff > 0 {
+						if eff := dpiEvasionDropCache.recordMeasuredForSNICapped(host, sni, hops, cfgTtl); eff > 0 {
 							logDpiEvasionThrottled("hops-measured", "hops host=%s measured=%d eff_ttl=%d mark=%d", host, hops, eff, mark)
 						}
 					} else {
@@ -5100,6 +5120,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 			return sent + n, ferr
 		}
 		logDpiEvasionThrottled("close-decoy", "closed tcp=%v method=%s drop=%s reason=%v", c.RemoteAddr(), plan.how, c.drop, err)
+		c.emitSSLFail(att, err, errors.Is(err, syscall.ECONNRESET) || errors.Is(err, unix.ECONNRESET))
 		c.stopVerdictTimer()
 		_ = c.Conn.Close()
 		return sent, err

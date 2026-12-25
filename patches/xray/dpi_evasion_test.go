@@ -3138,6 +3138,66 @@ func TestDpiEvasionAlertImmediateFallbackAndWindowThreshold(t *testing.T) {
 	}
 }
 
+func TestRecordMeasuredForSNICappedRespectsCfgTTLOverGoodTTL(t *testing.T) {
+	dc := newTTLCache(16)
+	_, iface, netType := currentNetContext()
+	dc.mu.Lock()
+	dc.profileLoaded = true
+	dc.recordGoodTTLLocked(iface, netType, 13, 11)
+	dc.mu.Unlock()
 
+	host := "172.64.155.209"
+	// cfgTtl=10 must cap eff_ttl to min(10, 13-2)=10 even when persisted goodTTL is 11.
+	if eff := dc.recordMeasuredForSNICapped(host, "chatgpt.com", 13, 10); eff != 10 {
+		t.Fatalf("expected eff_ttl=10 (capped by cfgTtl over goodTTL=11), got %d", eff)
+	}
+	if drop, ttl, hops := dc.pickDropWithHopsForSNI(host, "chatgpt.com", "auto", 10, false, true); drop != "ttl" || ttl != 10 || hops != 13 {
+		t.Fatalf("expected pickDropWithHopsForSNI (ttl,10,13), got (%s,%d,%d)", drop, ttl, hops)
+	}
+	// Smaller cfgTtl=8 must also cap eff_ttl to 8.
+	if eff := dc.recordMeasuredForSNICapped(host, "chatgpt.com", 13, 8); eff != 8 {
+		t.Fatalf("expected eff_ttl=8 (capped by cfgTtl=8), got %d", eff)
+	}
+}
 
+func TestDecoySniConnCloseAfterUnverifiedReplyEmitsSSLFailAndFallback(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() { dpiEvasionDropCache = origCache }()
+
+	host := "198.51.100.42"
+	dpiEvasionDropCache.recordMeasuredForSNICapped(host, "chatgpt.com", 13, 10)
+	beforeFail := statSslFail.Value()
+
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	c := &decoySniConn{
+		Conn:          clientConn,
+		host:          host,
+		sni:           "chatgpt.com",
+		ttl:           10,
+		cfgTtl:        10,
+		drop:          "ttl",
+		allowFallback: true,
+		openedAt:      time.Now(),
+	}
+	c.answered.Store(true)
+	c.rxBytes.Store(7)
+	c.attempt.Store(&decoyAttempt{
+		host: host,
+		sni:  "chatgpt.com",
+		drop: "ttl",
+		ttl:  10,
+		hops: 13,
+	})
+
+	_ = c.Close()
+
+	if !c.sslFailLogged.Load() {
+		t.Fatalf("expected Close() on unverified answered connection to log ssl-fail")
+	}
+	if statSslFail.Value() <= beforeFail {
+		t.Fatalf("expected statSslFail to increment after Close() on unverified answered connection")
+	}
+}
 
