@@ -198,7 +198,26 @@ object XrayConfigBuilder {
                                     put("outboundTag", "direct")
                                 }
                             )
-                            // Block QUIC (UDP 443) so clients cleanly fall back to HTTP/2 over TCP.
+                            // Allow QUIC (UDP 443) for Google services (Lens, Search, YouTube) via proxy
+                            // so live camera translation and media endpoints do not stall on block.
+                            .put(
+                                JSONObject().apply {
+                                    put("type", "field")
+                                    put("network", "udp")
+                                    put("port", "443")
+                                    put(
+                                        "domain",
+                                        JSONArray()
+                                            .put("domain:googleapis.com")
+                                            .put("domain:google.com")
+                                            .put("domain:gstatic.com")
+                                            .put("domain:googlevideo.com")
+                                            .put("domain:googleusercontent.com")
+                                    )
+                                    put("outboundTag", "proxy")
+                                }
+                            )
+                            // Block remaining QUIC (UDP 443) so other clients cleanly fall back to HTTP/2 over TCP.
                             .put(
                                 JSONObject().apply {
                                     put("type", "field")

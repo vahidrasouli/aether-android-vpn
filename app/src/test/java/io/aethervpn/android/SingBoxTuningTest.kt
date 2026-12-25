@@ -990,11 +990,19 @@ class SingBoxTuningTest {
         assertEquals(1819, offInbound.getInt("port"))
 
         val offRoutingRules = offRoot.getJSONObject("routing").getJSONArray("rules")
-        assertEquals(3, offRoutingRules.length())
+        assertEquals(4, offRoutingRules.length())
         assertEquals("block", offRoutingRules.getJSONObject(0).getString("outboundTag"))
         assertEquals("10.10.34.36/32", offRoutingRules.getJSONObject(0).getJSONArray("ip").getString(0))
         assertEquals("direct", offRoutingRules.getJSONObject(1).getString("outboundTag"))
-        val quicBlockRule = offRoutingRules.getJSONObject(2)
+        val googleQuicRule = offRoutingRules.getJSONObject(2)
+        assertEquals("field", googleQuicRule.getString("type"))
+        assertEquals("udp", googleQuicRule.getString("network"))
+        assertEquals("443", googleQuicRule.getString("port"))
+        assertEquals("proxy", googleQuicRule.getString("outboundTag"))
+        val googleDomains = googleQuicRule.getJSONArray("domain")
+        assertTrue((0 until googleDomains.length()).any { googleDomains.getString(it) == "domain:googleapis.com" })
+        assertTrue((0 until googleDomains.length()).any { googleDomains.getString(it) == "domain:google.com" })
+        val quicBlockRule = offRoutingRules.getJSONObject(3)
         assertEquals("field", quicBlockRule.getString("type"))
         assertEquals("udp", quicBlockRule.getString("network"))
         assertEquals("443", quicBlockRule.getString("port"))
@@ -1140,18 +1148,21 @@ class SingBoxTuningTest {
         assertEquals(1, firewall.length())
         assertEquals("block", firewall.getJSONObject(0).getString("action"))
 
-        // Routing rules must block sinkhole IP, bypass private subnets, and block QUIC UDP 443
+        // Routing rules must block sinkhole IP, bypass private subnets, allow Google QUIC UDP 443 via proxy, and block remaining QUIC UDP 443
         val rules = vlessRoot.getJSONObject("routing").getJSONArray("rules")
-        assertEquals(3, rules.length())
+        assertEquals(4, rules.length())
         assertEquals("block", rules.getJSONObject(0).getString("outboundTag"))
         assertEquals("10.10.34.36/32", rules.getJSONObject(0).getJSONArray("ip").getString(0))
         assertEquals("direct", rules.getJSONObject(1).getString("outboundTag"))
         val privateIps = rules.getJSONObject(1).getJSONArray("ip")
         assertTrue((0 until privateIps.length()).any { privateIps.getString(it) == "192.168.0.0/16" })
         assertTrue((0 until privateIps.length()).any { privateIps.getString(it) == "10.0.0.0/8" })
-        assertEquals("block", rules.getJSONObject(2).getString("outboundTag"))
+        assertEquals("proxy", rules.getJSONObject(2).getString("outboundTag"))
         assertEquals("udp", rules.getJSONObject(2).getString("network"))
         assertEquals("443", rules.getJSONObject(2).getString("port"))
+        assertEquals("block", rules.getJSONObject(3).getString("outboundTag"))
+        assertEquals("udp", rules.getJSONObject(3).getString("network"))
+        assertEquals("443", rules.getJSONObject(3).getString("port"))
     }
 
     @Test

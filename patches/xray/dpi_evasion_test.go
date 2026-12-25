@@ -1172,32 +1172,32 @@ func TestDpiEvasionResetFallbackOnNewEffTTL(t *testing.T) {
 		t.Fatalf("expected pickDrop=ipopt before new eff_ttl, got %s", drop)
 	}
 
-	// Discovering hops=13 -> eff_ttl=12 (max(cfgTtl, hops-1)) clears ipopt fallback so drop=ttl is re-tested.
+	// Discovering hops=13 -> eff_ttl=11 (max(1, hops-2)) clears ipopt fallback so drop=ttl is re-tested.
 	eff := dc.recordMeasured(host, 13)
-	if eff != 12 {
-		t.Fatalf("expected eff_ttl=12, got %d", eff)
+	if eff != 11 {
+		t.Fatalf("expected eff_ttl=11, got %d", eff)
 	}
-	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 12 {
-		t.Fatalf("expected pickDrop=(ttl, 12) after new eff_ttl, got (%s, %d)", drop, ttl)
+	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 11 {
+		t.Fatalf("expected pickDrop=(ttl, 11) after new eff_ttl, got (%s, %d)", drop, ttl)
 	}
 
-	// Strike ttl again on the already-measured eff_ttl=12.
+	// Strike ttl again on the already-measured eff_ttl=11.
 	for i := 0; i < ttlStrikeLimit; i++ {
 		dc.failedWithCaps(host, "ttl", true, false, false)
 	}
 	if drop, _ := dc.pickDrop(host, "auto", 10, false, false); drop != "ipopt" {
-		t.Fatalf("expected pickDrop=ipopt after ttl failed on eff_ttl=12, got %s", drop)
+		t.Fatalf("expected pickDrop=ipopt after ttl failed on eff_ttl=11, got %s", drop)
 	}
 
-	// Re-recording the exact same eff_ttl=12 must NOT re-arm ttl infinitely.
+	// Re-recording the exact same eff_ttl=11 must NOT re-arm ttl infinitely.
 	dc.recordMeasured(host, 13)
 	if drop, _ := dc.pickDrop(host, "auto", 10, false, false); drop != "ipopt" {
 		t.Fatalf("expected pickDrop to stay ipopt when eff_ttl unchanged, got %s", drop)
 	}
 
-	// Discovering a different eff_ttl (hops=15 -> eff_ttl=14) re-arms ttl once again.
+	// Discovering a different eff_ttl (hops=15 -> eff_ttl=13) re-arms ttl once again.
 	eff = dc.recordMeasured(host, 15)
-	if eff != 14 {
+	if eff != 13 {
 		t.Fatalf("expected eff_ttl=14, got %d", eff)
 	}
 	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 14 {
@@ -1732,16 +1732,16 @@ func TestDpiEvasionUseMeasuredEffTtlAfterHopsMeasured(t *testing.T) {
 		t.Fatalf("expected initial (ttl, 10), got (%s, %d)", drop, ttl)
 	}
 
-	// Simulate hops-measured returning measured=14 -> eff_ttl=13 (max(10, 14-1)).
+	// Simulate hops-measured returning measured=14 -> eff_ttl=12 (max(1, 14-2)).
 	eff := dc.recordMeasuredForSNI(host, sni, 14)
-	if eff != 13 {
-		t.Fatalf("expected measured eff_ttl=13, got %d", eff)
+	if eff != 12 {
+		t.Fatalf("expected measured eff_ttl=12, got %d", eff)
 	}
 
-	// Subsequent pickForSNI calls must immediately return eff_ttl=13.
+	// Subsequent pickForSNI calls must immediately return eff_ttl=12.
 	drop, ttl = dc.pickForSNI(host, sni, "auto", 10, false)
-	if drop != "ttl" || ttl != 13 {
-		t.Fatalf("expected measured (ttl, 13), got (%s, %d)", drop, ttl)
+	if drop != "ttl" || ttl != 12 {
+		t.Fatalf("expected measured (ttl, 12), got (%s, %d)", drop, ttl)
 	}
 }
 
@@ -1750,37 +1750,37 @@ func TestDpiEvasionRecordEOFStepsTTL(t *testing.T) {
 	host := "172.64.155.209"
 	sni := "chatgpt.com"
 
-	// Seed measured hops=13 -> eff_ttl=12 (max(10, 13-1)).
-	if eff := dc.recordMeasuredForSNI(host, sni, 13); eff != 12 {
-		t.Fatalf("expected eff_ttl=12, got %d", eff)
+	// Seed measured hops=13 -> eff_ttl=11 (max(1, 13-2)).
+	if eff := dc.recordMeasuredForSNI(host, sni, 13); eff != 11 {
+		t.Fatalf("expected eff_ttl=11, got %d", eff)
 	}
 
-	// First EOF with rx_bytes=0, rst=false jumps directly to measured_hops (13).
-	next, stepped, count := dc.recordEOF(host, 12)
-	if !stepped || next != 13 || count != 1 {
-		t.Fatalf("first EOF: expected (13, true, 1), got (%d, %t, %d)", next, stepped, count)
+	// EOF at ceiling (11 == measured_hops - 2) must NEVER overshoot past safe ceiling.
+	next, stepped, count := dc.recordEOF(host, 11)
+	if stepped || next != 11 || count != 1 {
+		t.Fatalf("first EOF at ceiling: expected (11, false, 1), got (%d, %t, %d)", next, stepped, count)
 	}
-	if _, ttl := dc.pickForSNI(host, sni, "auto", 10, false); ttl != 13 {
-		t.Fatalf("expected cache eff_ttl=13 after first EOF, got %d", ttl)
+	if _, ttl := dc.pickForSNI(host, sni, "auto", 10, false); ttl != 11 {
+		t.Fatalf("expected cache eff_ttl=11 after EOF at ceiling, got %d", ttl)
 	}
 
-	// Subsequent EOF at cap (13 == hops) does not overshoot hops and skips redundant re-probe.
-	next, stepped, count = dc.recordEOF(host, 13)
-	if stepped || next != 13 || count != 2 {
-		t.Fatalf("second EOF at cap: expected (13, false, 2), got (%d, %t, %d)", next, stepped, count)
+	// Stepping from below ceiling (e.g. 9) stops at measured_hops - 2 (11).
+	next, stepped, count = dc.recordEOF(host, 9)
+	if !stepped || next != 11 || count != 2 {
+		t.Fatalf("second EOF below ceiling: expected (11, true, 2), got (%d, %t, %d)", next, stepped, count)
 	}
 	if dc.shouldMeasure(host) {
 		t.Fatalf("expected shouldMeasure=false in same netEpoch when hops already measured")
 	}
 
-	// Third EOF at cap (13 == hops) does not overshoot hops.
-	next, stepped, count = dc.recordEOF(host, 13)
-	if stepped || next != 13 || count != 3 {
-		t.Fatalf("third EOF at cap: expected (13, false, 3), got (%d, %t, %d)", next, stepped, count)
+	// Third EOF at ceiling (11) does not overshoot hops.
+	next, stepped, count = dc.recordEOF(host, 11)
+	if stepped || next != 11 || count != 3 {
+		t.Fatalf("third EOF at ceiling: expected (11, false, 3), got (%d, %t, %d)", next, stepped, count)
 	}
 
 	// A working reply clears eofFails.
-	dc.worked(host, "ttl", 13)
+	dc.worked(host, "ttl", 11)
 	if dc.shouldMeasure(host) {
 		t.Fatalf("expected shouldMeasure=false after worked() resets eofFails")
 	}
@@ -1797,15 +1797,15 @@ func TestDpiEvasionPickWithHopsAtomicAfterMeasured(t *testing.T) {
 		t.Fatalf("expected initial (ttl, 10, 0), got (%s, %d, %d)", drop, ttl, hops)
 	}
 
-	// Simulate hops-measured recording hops=14 -> eff_ttl=13.
-	if eff := dc.recordMeasuredForSNI(host, sni, 14); eff != 13 {
-		t.Fatalf("expected eff_ttl=13, got %d", eff)
+	// Simulate hops-measured recording hops=14 -> eff_ttl=12 (safe ceiling hops-2).
+	if eff := dc.recordMeasuredForSNI(host, sni, 14); eff != 12 {
+		t.Fatalf("expected eff_ttl=12, got %d", eff)
 	}
 
-	// Subsequent atomic pick must immediately return (ttl, 13, 14), never stale eff_ttl=10.
+	// Subsequent atomic pick must immediately return (ttl, 12, 14), never stale eff_ttl=10.
 	drop, ttl, hops = dc.pickDropWithHopsForSNI(host, sni, "auto", 10, false, true)
-	if drop != "ttl" || ttl != 13 || hops != 14 {
-		t.Fatalf("expected atomic (ttl, 13, 14), got (%s, %d, %d)", drop, ttl, hops)
+	if drop != "ttl" || ttl != 12 || hops != 14 {
+		t.Fatalf("expected atomic (ttl, 12, 14), got (%s, %d, %d)", drop, ttl, hops)
 	}
 }
 
@@ -2330,18 +2330,18 @@ func TestDpiEvasionSNIHintsNoRegressionOnEOFTtl(t *testing.T) {
 	dc := newTTLCache(16)
 	sni := "chatgpt.com"
 
-	// Record that TTL=11 already failed with EOF on chatgpt.com.
-	dc.recordEOFForSNI("172.64.155.209", sni, 11)
-	// Measure eff_ttl=12 (hops=13, margin=1) on 172.64.155.209.
+	// Record that TTL=10 already failed with EOF on chatgpt.com.
+	dc.recordEOFForSNI("172.64.155.209", sni, 10)
+	// Measure eff_ttl=11 (hops=13, safe ceiling=11) on 172.64.155.209.
 	eff := dc.recordMeasuredForSNI("172.64.155.209", sni, 13)
-	if eff != 12 {
-		t.Fatalf("expected eff_ttl=12, got %d", eff)
+	if eff != 11 {
+		t.Fatalf("expected eff_ttl=11, got %d", eff)
 	}
 
-	// Rotated Cloudflare sibling IP in a different /24 must NOT regress back to EOF'd ttl=11.
+	// Rotated Cloudflare sibling IP in a different /24 must NOT regress back to EOF'd ttl=10.
 	drop, ttl, _ := dc.pickDropWithHopsForSNI("104.18.32.47", sni, "auto", 10, false, false)
-	if drop != "ttl" || ttl != 12 {
-		t.Fatalf("expected sibling IP to preserve eff_ttl=12 instead of EOF'd 11, got (%s, %d)", drop, ttl)
+	if drop != "ttl" || ttl != 11 {
+		t.Fatalf("expected sibling IP to preserve eff_ttl=11 instead of EOF'd 10, got (%s, %d)", drop, ttl)
 	}
 }
 
@@ -2473,8 +2473,8 @@ func TestDpiEvasionShouldMeasureSkipsAlreadyMeasuredSameEpoch(t *testing.T) {
 		t.Fatalf("expected unmeasured host to require measurement")
 	}
 	eff := dc.recordMeasuredForSNI(host, "chatgpt.com", 13)
-	if eff != 12 {
-		t.Fatalf("expected eff_ttl=12 for measured=13, got %d", eff)
+	if eff != 11 {
+		t.Fatalf("expected eff_ttl=11 for measured=13, got %d", eff)
 	}
 	if dc.shouldMeasure(host) {
 		t.Fatalf("expected freshly measured host in same netEpoch not to re-probe")
@@ -2905,23 +2905,23 @@ func TestDpiEvasionSmartInitialEffTTLAndPersistedProfile(t *testing.T) {
 	if got := computeInitialEffTTL(10, -3); got != 10 {
 		t.Fatalf("measured_hops<0 should fall back to cfgTtl=10, got %d", got)
 	}
-	if got := computeInitialEffTTL(10, 13); got != 12 {
-		t.Fatalf("measured_hops=13, cfgTtl=10 should yield 12, got %d", got)
+	if got := computeInitialEffTTL(10, 13); got != 11 {
+		t.Fatalf("measured_hops=13, cfgTtl=10 should yield 11 (safe ceiling hops-2), got %d", got)
 	}
-	if got := computeInitialEffTTL(14, 13); got != 14 {
-		t.Fatalf("measured_hops=13, cfgTtl=14 should yield 14, got %d", got)
+	if got := computeInitialEffTTL(14, 13); got != 11 {
+		t.Fatalf("measured_hops=13, cfgTtl=14 should clamp to 11 (safe ceiling hops-2), got %d", got)
 	}
 
 	profileFile := filepath.Join(t.TempDir(), "ttl_profile.json")
 	dc := newTTLCache(16)
 	dc.profilePath = profileFile
 	dc.recordMeasuredForSNI("172.64.155.209", "chatgpt.com", 13)
-	dc.workedWithReason("172.64.155.209", "ttl", 13, "verified_reply")
+	dc.workedWithReason("172.64.155.209", "ttl", 11, "verified_reply")
 
-	// Rotating to another IP on the same (iface, netType, hops) reuses the proven good_ttl.
+	// Rotating to another IP on the same (iface, netType, hops) reuses the proven good_ttl (clamped <= hops-2).
 	dc.recordMeasuredForSNI("104.18.32.47", "chatgpt.com", 13)
-	if drop, ttl, hops := dc.pickDropWithHopsForSNI("104.18.32.47", "chatgpt.com", "auto", 10, false, true); drop != "ttl" || ttl != 13 || hops != 13 {
-		t.Fatalf("expected shared good_ttl=13 on rotated IP, got (%s, %d, %d)", drop, ttl, hops)
+	if drop, ttl, hops := dc.pickDropWithHopsForSNI("104.18.32.47", "chatgpt.com", "auto", 10, false, true); drop != "ttl" || ttl != 11 || hops != 13 {
+		t.Fatalf("expected shared good_ttl=11 on rotated IP, got (%s, %d, %d)", drop, ttl, hops)
 	}
 
 	// A fresh ttlCache loading the same profile file recovers good_ttl=13 without re-probing.
@@ -2974,10 +2974,10 @@ func TestDpiEvasionRejectsCeilingAndOutlierHopSpikes(t *testing.T) {
 	host := "104.18.32.47"
 	sni := "chatgpt.com"
 
-	// Establish a healthy baseline: hops=13 -> eff_ttl=12.
+	// Establish a healthy baseline: hops=13 -> eff_ttl=11 (safe ceiling hops-2).
 	eff := dc.recordMeasuredForSNI(host, sni, 13)
-	if eff != 12 {
-		t.Fatalf("expected baseline eff_ttl=12, got %d", eff)
+	if eff != 11 {
+		t.Fatalf("expected baseline eff_ttl=11, got %d", eff)
 	}
 
 	// Ceiling value (hopLast=30) must be rejected without modifying baseline.
@@ -2985,8 +2985,8 @@ func TestDpiEvasionRejectsCeilingAndOutlierHopSpikes(t *testing.T) {
 		t.Fatalf("expected probe ceiling hopLast=%d rejected (0), got %d", hopLast, got)
 	}
 	drop, ttl, hops := dc.pickDropWithHopsForSNI(host, sni, "auto", 10, false, true)
-	if drop != "ttl" || ttl != 12 || hops != 13 {
-		t.Fatalf("expected baseline preserved after ceiling reject (ttl,12,13), got (%s,%d,%d)", drop, ttl, hops)
+	if drop != "ttl" || ttl != 11 || hops != 13 {
+		t.Fatalf("expected baseline preserved after ceiling reject (ttl,11,13), got (%s,%d,%d)", drop, ttl, hops)
 	}
 
 	// Sharp upward spike (> hopOutlierMaxDelta above baseline) must also be rejected.
@@ -2994,14 +2994,14 @@ func TestDpiEvasionRejectsCeilingAndOutlierHopSpikes(t *testing.T) {
 		t.Fatalf("expected outlier spike hops=25 rejected (0), got %d", got)
 	}
 	_, ttl, hops = dc.pickDropWithHopsForSNI(host, sni, "auto", 10, false, true)
-	if ttl != 12 || hops != 13 {
-		t.Fatalf("expected baseline preserved after spike reject (12,13), got (%d,%d)", ttl, hops)
+	if ttl != 11 || hops != 13 {
+		t.Fatalf("expected baseline preserved after spike reject (11,13), got (%d,%d)", ttl, hops)
 	}
 
-	// Subsequent EOF must step only to valid baseline hops=13, never 30.
+	// Subsequent EOF must NOT overshoot safe ceiling hops-2 (11).
 	next, stepped, _ := dc.recordEOF(host, ttl)
-	if !stepped || next != 13 {
-		t.Fatalf("expected eof-step to baseline hops=13, got next=%d stepped=%t", next, stepped)
+	if stepped || next != 11 {
+		t.Fatalf("expected eof-step capped at safe ceiling 11, got next=%d stepped=%t", next, stepped)
 	}
 }
 

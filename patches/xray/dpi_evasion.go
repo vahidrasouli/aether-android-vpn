@@ -63,8 +63,10 @@ const (
 	dpiEvasionNetGraceWindow = 8 * time.Second
 	dpiEvasionHighRTTThresh  = 300 * time.Millisecond
 	dpiEvasionSummaryWindow  = 10 * time.Second
-	dpiEvasionChurnWindow    = 10 * time.Second
-	dpiEvasionChurnThreshold = 15
+	dpiEvasionChurnWindow         = 10 * time.Second
+	dpiEvasionChurnThreshold      = 15
+	dpiEvasionFailWindow          = 12 * time.Second
+	dpiEvasionFailWindowThreshold = 3
 	dpiEvasionRequestBytes   = 1200
 	dpiEvasionDnsTimeout        = 2 * time.Second
 	dpiEvasionDnsTotalTimeoutMax = 5 * time.Second
@@ -1357,6 +1359,31 @@ func rotateDpiEvasionPinnedIPForTarget(origHost, domain string, failing netip.Ad
 	return chosen, ok
 }
 
+// evictDpiEvasionPinnedIP removes any domain pin or sticky target pointing to ipStr
+// so the next dial can rotate to a fresh endpoint IP after churn or repeated failures.
+func evictDpiEvasionPinnedIP(ipStr string) (evicted bool) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ipStr))
+	if err != nil {
+		return false
+	}
+	target := addr.Unmap()
+	dpiEvasionIPCacheMu.Lock()
+	for domain, pinned := range dpiEvasionPinnedIP {
+		if pinned.IsValid() && pinned.Unmap() == target {
+			delete(dpiEvasionPinnedIP, domain)
+			evicted = true
+		}
+	}
+	for host, entry := range dpiEvasionStickyTargets {
+		if entry != nil && entry.resolvedIP.IsValid() && entry.resolvedIP.Unmap() == target {
+			delete(dpiEvasionStickyTargets, host)
+			evicted = true
+		}
+	}
+	dpiEvasionIPCacheMu.Unlock()
+	return evicted
+}
+
 // rotateDpiEvasionCoalesced executes at most one rotation decision concurrently per target host.
 func rotateDpiEvasionCoalesced(origHost, domain string, failing netip.Addr, addrs []netip.Addr, preferIPv6 bool, now time.Time) (netip.Addr, bool) {
 	dpiEvasionRotateMu.Lock()
@@ -2380,6 +2407,8 @@ type dropCacheEntry struct {
 	plainEpoch         uint64
 	plainReason        string
 	reachedCount       int
+	failWinStart       time.Time
+	failWinCount       int
 	lastUsed           time.Time
 	srcPrefix          netip.Prefix
 }
@@ -2415,20 +2444,25 @@ type persistedTTLProfileEntry struct {
 	UpdatedAt    time.Time `json:"updated_at,omitempty"`
 }
 
-// computeInitialEffTTL returns max(cfgTtl, measuredHops-1) when measuredHops > 0,
-// otherwise falls back safely to cfgTtl.
+// safeAutoEffTTLCeiling returns the maximum safe TTL for auto mode so decoy
+// packets never reach the destination server: max(1, measuredHops-2).
+func safeAutoEffTTLCeiling(measuredHops int) int {
+	if measuredHops <= 0 {
+		return 255
+	}
+	if measuredHops <= 2 {
+		return 1
+	}
+	return measuredHops - 2
+}
+
+// computeInitialEffTTL returns a safe initial TTL clamped to max(1, measuredHops-2)
+// when measuredHops > 0, otherwise falls back safely to cfgTtl.
 func computeInitialEffTTL(cfgTtl, measuredHops int) int {
 	if measuredHops <= 0 {
 		return cfgTtl
 	}
-	candidate := measuredHops - 1
-	if candidate < 1 {
-		candidate = 1
-	}
-	if cfgTtl > candidate {
-		return cfgTtl
-	}
-	return candidate
+	return safeAutoEffTTLCeiling(measuredHops)
 }
 
 func ttlProfilePath() string {
@@ -2921,7 +2955,10 @@ func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
 	if goodTTL, ok := dc.lookupGoodTTLLocked(iface, netType, hops); ok {
 		eff = goodTTL
 	}
-	e.margin = max(1, hops-eff)
+	if ceiling := safeAutoEffTTLCeiling(hops); eff > ceiling {
+		eff = ceiling
+	}
+	e.margin = max(2, hops-eff)
 	e.ttl = eff
 	if !hadMeasured || (eff != prevTtl && e.eofFails == 0) {
 		delete(e.struck, "ttl")
@@ -3089,21 +3126,33 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 	hops = e.hops
 	effTtl := cfgTtl
 	if e.hops > 0 {
+		ceiling := safeAutoEffTTLCeiling(e.hops)
 		if !e.ttlVerified {
 			if goodTTL, ok := dc.lookupGoodTTLLocked(iface, netType, e.hops); ok {
-				e.ttl = goodTTL
 				effTtl = goodTTL
+				if effTtl > ceiling {
+					effTtl = ceiling
+				}
+				e.ttl = effTtl
 			} else if e.guessed && e.ttl >= 1 && e.ttl <= 255 {
 				effTtl = e.ttl
+				if effTtl > ceiling {
+					effTtl = ceiling
+					e.ttl = effTtl
+				}
 			} else {
 				initTTL := computeInitialEffTTL(cfgTtl, e.hops)
-				if e.ttl < initTTL || e.ttl > 255 {
+				if e.ttl < 1 || e.ttl > ceiling {
 					e.ttl = initTTL
 				}
 				effTtl = e.ttl
 			}
 		} else if e.ttl >= 1 && e.ttl <= 255 {
 			effTtl = e.ttl
+			if effTtl > ceiling {
+				effTtl = ceiling
+				e.ttl = effTtl
+			}
 		} else {
 			effTtl = computeInitialEffTTL(cfgTtl, e.hops)
 		}
@@ -3518,12 +3567,13 @@ func (dc *ttlCache) recordEOFForSNI(host, sni string, usedTtl int) (nextTtl int,
 	if e.hops > 0 && e.hops < hopLast {
 		_, iface, netType := currentNetContext()
 		dc.recordGoodTTLFailureLocked(iface, netType, e.hops)
-		if base < e.hops {
-			// Jump directly to measured_hops on EOF with rx_bytes=0 and rst=false.
-			e.ttl = e.hops
-			e.margin = 1
+		ceiling := safeAutoEffTTLCeiling(e.hops)
+		if base < ceiling {
+			// Step upward to at most measured_hops - 2 so decoy never reaches the server.
+			e.ttl = ceiling
+			e.margin = max(2, e.hops-ceiling)
 			dc.recordNeighborLocked(host, e)
-			return e.hops, true, eofCount
+			return ceiling, true, eofCount
 		}
 		return base, false, eofCount
 	}
@@ -3733,6 +3783,96 @@ func observeDpiEvasionLocalEndpoint(localAddr net.Addr, iface string) bool {
 	return changed
 }
 
+// recordWindowedFailure counts ssl-fail/no-answer events per host in a 12s window.
+// Once dpiEvasionFailWindowThreshold is hit (or force is true, e.g. on churn), it escalates
+// the drop mode (ttl -> ipopt -> md5 -> plain) and clears failWinCount for the next cycle.
+func (dc *ttlCache) recordWindowedFailure(host, curDrop, reason string, force, allowFallback, ipv6, md5OK bool) (nextDrop string, fellBack bool, plainActivated bool) {
+	if host == "" || !allowFallback {
+		return curDrop, false, false
+	}
+	now := time.Now()
+	epoch, _, _ := currentNetContext()
+	dc.mu.Lock()
+	e := dc.getOrCreateLocked(host)
+	if !force {
+		if e.failWinStart.IsZero() || now.Sub(e.failWinStart) > dpiEvasionFailWindow {
+			e.failWinStart = now
+			e.failWinCount = 1
+		} else {
+			e.failWinCount++
+		}
+		if e.failWinCount < dpiEvasionFailWindowThreshold {
+			dc.mu.Unlock()
+			return curDrop, false, false
+		}
+	}
+	e.failWinStart = now
+	e.failWinCount = 0
+	if curDrop == "" {
+		curDrop = e.drop
+	}
+	if curDrop == "" {
+		curDrop = "ttl"
+	}
+	if curDrop == "plain" || dc.isPlainFallbackLocked(e, now, epoch) {
+		dc.mu.Unlock()
+		return "plain", false, false
+	}
+	dc.mu.Unlock()
+
+	if force {
+		// On churn, immediately escalate past the failing drop mode or fall back to plain TLS.
+		dc.mu.Lock()
+		e = dc.getOrCreateLocked(host)
+		e.struck[curDrop] = true
+		if curDrop == "ttl" {
+			e.ttlVerified = false
+			if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
+				e.drop = "ipopt"
+				dc.mu.Unlock()
+				return "ipopt", true, false
+			}
+			if md5OK && !dc.isStruckLocked(e, "md5") {
+				e.drop = "md5"
+				dc.mu.Unlock()
+				return "md5", true, false
+			}
+		} else if curDrop == "ipopt" {
+			dc.setIPOptCooldownLocked(e, now)
+			if md5OK && !dc.isStruckLocked(e, "md5") {
+				e.drop = "md5"
+				dc.mu.Unlock()
+				return "md5", true, false
+			}
+		}
+		e.ttlVerified = false
+		dc.setPlainFallbackLocked(e, now, epoch, reason)
+		dc.mu.Unlock()
+		return "plain", true, true
+	}
+
+	next, fb, forgiven := dc.failedWithCaps(host, curDrop, true, ipv6, md5OK)
+	if next == "plain" {
+		return "plain", true, true
+	}
+	if forgiven {
+		if dc.activatePlainFallbackIfUnverified(host, reason) {
+			return "plain", true, true
+		}
+	}
+	return next, fb || forgiven, false
+}
+
+func hostOnlyFromAddrPort(dst string) string {
+	if h, _, err := net.SplitHostPort(dst); err == nil {
+		return h
+	}
+	if ap, err := netip.ParseAddrPort(dst); err == nil {
+		return ap.Addr().Unmap().String()
+	}
+	return dst
+}
+
 func recordDpiEvasionChurn(dst string, durMs, rxBytes, txBytes int64, reason string) {
 	if dst == "" {
 		return
@@ -3783,6 +3923,32 @@ func recordDpiEvasionChurn(dst string, durMs, rxBytes, txBytes int64, reason str
 		statChurnWarn.Add(1)
 		logDpiEvasionThrottled("churn", "churn ip=%s count=%d window=%v avg_dur_ms=%d rx_bytes=%d tx_bytes=%d reason=%s",
 			dst, cnt, dpiEvasionChurnWindow, avgDur, totalRx, totalTx, reason)
+		host := hostOnlyFromAddrPort(dst)
+		ipv6 := false
+		if parsed, err := netip.ParseAddr(host); err == nil {
+			ipv6 = parsed.Is6()
+		}
+		curDrop, _, _ := dpiEvasionDropCache.pickDropWithHopsForSNI(host, "", "auto", dpiEvasionDefaultTtl, ipv6, dpiEvasionMD5Supported())
+		fbReason := "churn_" + reason
+		if reason == "" {
+			fbReason = "churn"
+		}
+		nextDrop, fellBack, plainActivated := dpiEvasionDropCache.recordWindowedFailure(
+			host, curDrop, fbReason, true, true, ipv6, dpiEvasionMD5Supported(),
+		)
+		rotated := evictDpiEvasionPinnedIP(host)
+		_, _, netType := currentNetContext()
+		if plainActivated {
+			logDpiEvasionThrottled("fallback-plain",
+				"net_type=%s host=%s ttl_s=%d rotated=%t %s",
+				netType, host, int(plainFallbackTTL.Seconds()), rotated,
+				dpiEvasionDropCache.diagFields(host, 0, fbReason))
+		} else if fellBack {
+			logDpiEvasionThrottled("fallback-drop",
+				"host=%s from=%s to=%s rotated=%t %s",
+				host, curDrop, nextDrop, rotated,
+				dpiEvasionDropCache.diagFields(host, 0, fbReason))
+		}
 	}
 }
 
@@ -4309,19 +4475,41 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 				}
 			}
 		}
-	} else if rst && att.drop == "ttl" && c.allowFallback {
+	} else if c.allowFallback && (errClass == "reset" || errClass == "alert" || errClass == "eof" || errClass == "timeout") {
 		if c.failureRecorded.CompareAndSwap(false, true) {
-			nextDrop, fellBack, fbReason := dpiEvasionDropCache.recordTTLResetAfterIPOptCooldown(att.host, true, dpiEvasionMD5Supported())
-			if fellBack {
-				if nextDrop == "plain" {
+			if rst && att.drop == "ttl" {
+				nextDrop, fellBack, fbReason := dpiEvasionDropCache.recordTTLResetAfterIPOptCooldown(att.host, true, dpiEvasionMD5Supported())
+				if fellBack {
+					if nextDrop == "plain" {
+						logDpiEvasionThrottled("fallback-plain",
+							"net_type=%s host=%s sni=%s ttl_s=%d %s",
+							netType, att.host, att.sni, int(plainFallbackTTL.Seconds()),
+							dpiEvasionDropCache.diagFields(att.host, rttMs, fbReason))
+					} else {
+						logDpiEvasionThrottled("fallback-drop",
+							"tcp=%v sni=%s from=ttl to=%s forgiven=false %s",
+							c.RemoteAddr(), att.sni, nextDrop,
+							dpiEvasionDropCache.diagFields(att.host, rttMs, fbReason))
+					}
+					recordDpiEvasionIPStats(att.host, 0, att.swapMs, 0, true)
+					return
+				}
+			}
+			fbReason := "ssl_fail_" + errClass
+			nextDrop, fellBack, plainActivated := dpiEvasionDropCache.recordWindowedFailure(
+				att.host, att.drop, fbReason, false, true, c.ipv6, dpiEvasionMD5Supported(),
+			)
+			if fellBack || plainActivated {
+				rotated := evictDpiEvasionPinnedIP(att.host)
+				if plainActivated {
 					logDpiEvasionThrottled("fallback-plain",
-						"net_type=%s host=%s sni=%s ttl_s=%d %s",
-						netType, att.host, att.sni, int(plainFallbackTTL.Seconds()),
+						"net_type=%s host=%s sni=%s ttl_s=%d rotated=%t %s",
+						netType, att.host, att.sni, int(plainFallbackTTL.Seconds()), rotated,
 						dpiEvasionDropCache.diagFields(att.host, rttMs, fbReason))
 				} else {
 					logDpiEvasionThrottled("fallback-drop",
-						"tcp=%v sni=%s from=ttl to=%s forgiven=false %s",
-						c.RemoteAddr(), att.sni, nextDrop,
+						"tcp=%v sni=%s from=%s to=%s rotated=%t %s",
+						c.RemoteAddr(), att.sni, att.drop, nextDrop, rotated,
 						dpiEvasionDropCache.diagFields(att.host, rttMs, fbReason))
 				}
 			}
@@ -4644,6 +4832,23 @@ func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, 
 				logDpiEvasionThrottled("fallback-plain",
 					"host=%s sni=%s net_type=%s reason=no_answer_exhausted ttl_s=%d",
 					att.host, att.sni, netType, int(plainFallbackTTL.Seconds()))
+			}
+		} else if c.allowFallback {
+			wNext, wFellBack, wPlain := dpiEvasionDropCache.recordWindowedFailure(
+				att.host, att.drop, "no_answer_window", false, true, c.ipv6, dpiEvasionMD5Supported(),
+			)
+			if wFellBack || wPlain {
+				rotated := evictDpiEvasionPinnedIP(att.host)
+				_, _, netType := currentNetContext()
+				if wPlain {
+					logDpiEvasionThrottled("fallback-plain",
+						"net_type=%s host=%s sni=%s ttl_s=%d rotated=%t reason=no_answer_window",
+						netType, att.host, att.sni, int(plainFallbackTTL.Seconds()), rotated)
+				} else {
+					logDpiEvasionThrottled("fallback-drop",
+						"tcp=%v sni=%s from=%s to=%s rotated=%t reason=no_answer_window",
+						c.RemoteAddr(), att.sni, att.drop, wNext, rotated)
+				}
 			}
 		}
 	}

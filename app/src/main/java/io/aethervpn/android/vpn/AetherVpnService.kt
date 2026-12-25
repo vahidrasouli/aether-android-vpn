@@ -59,6 +59,7 @@ import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Battery-first native Android full-device VpnService:
@@ -255,6 +256,10 @@ class AetherVpnService : VpnService() {
     private var networkLostDuringSession: Boolean = false
     private var upstreamWatchdog: UpstreamProxyWatchdog? = null
     private var watchdogListener: ((String, String) -> Unit)? = null
+    private val stallProbeInFlight = AtomicBoolean(false)
+    private val lastStallProbeMs = AtomicLong(0L)
+    private val recentDpiFailCount = AtomicInteger(0)
+    private val recentDpiFailWindowStartMs = AtomicLong(0L)
 
     @Volatile
     private var isCoreRunning: Boolean = false
@@ -734,7 +739,7 @@ class AetherVpnService : VpnService() {
                 chainMode = plan.chainMode,
                 hasLoopbackUpstream = hasLoopbackUpstream
             )
-            startUpstreamWatchdog(config)
+            startUpstreamWatchdog(config, socksPort = plan.tunTargetPort, chainMode = plan.chainMode, requireWarpOverride = plan.requireWarpValidation)
             DiagnosticsLog.record(
                 "Xray",
                 "Connected (${plan.chainMode.label} • ${activeProfile.name}) | IP=${verified.publicIp} | WARP=${verified.warpStatus} | Colo=${verified.colo} | ${verified.latencyMs}ms"
@@ -1872,31 +1877,51 @@ class AetherVpnService : VpnService() {
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
-    private fun startUpstreamWatchdog(config: VpnConfig) {
+    private fun startUpstreamWatchdog(
+        config: VpnConfig,
+        socksPort: Int = config.effectiveSocksPort,
+        chainMode: ChainMode = config.chainMode,
+        requireWarpOverride: Boolean? = null
+    ) {
         stopUpstreamWatchdog()
-        if (!SplitTunnelPlanner.isLoopbackUpstream(config.upstreamProxy)) return
-        val parsed = StructuredUpstreamProxy.parse(config.upstreamProxy)
-        if (!parsed.enabled || parsed.port !in 1..65535) return
-        val displayHost = if (parsed.host.equals("localhost", ignoreCase = true)) {
-            "127.0.0.1"
-        } else {
-            parsed.host
-        }
-        val watchdog = UpstreamProxyWatchdog(
-            proxyHost = displayHost,
-            proxyPort = parsed.port,
-            scope = serviceScope,
-            onUnreachable = { host, port ->
-                DiagnosticsLog.record("System", "Upstream proxy $host:$port appears stopped or unreachable")
+        val watchdog = if (SplitTunnelPlanner.isLoopbackUpstream(config.upstreamProxy)) {
+            val parsed = StructuredUpstreamProxy.parse(config.upstreamProxy)
+            if (parsed.enabled && parsed.port in 1..65535) {
+                val displayHost = if (parsed.host.equals("localhost", ignoreCase = true)) {
+                    "127.0.0.1"
+                } else {
+                    parsed.host
+                }
+                UpstreamProxyWatchdog(
+                    proxyHost = displayHost,
+                    proxyPort = parsed.port,
+                    scope = serviceScope,
+                    onUnreachable = { host, port ->
+                        DiagnosticsLog.record("System", "Upstream proxy $host:$port appears stopped or unreachable")
+                    }
+                )
+            } else {
+                null
             }
-        )
+        } else {
+            null
+        }
         val listener: (String, String) -> Unit = { tag, message ->
             if (isCoreRunning &&
                 isTunRunning &&
                 !userRequestedStop &&
                 VpnStateStore.state.value.phase == TunnelPhase.VPN_CONNECTED
             ) {
-                watchdog.onEngineLog(tag, message)
+                watchdog?.onEngineLog(tag, message)
+                if (tag == "Xray" && isUpstreamStallSignal(message)) {
+                    maybeProbeUpstreamHealth(
+                        socksPort = socksPort,
+                        psiphonMode = config.psiphonMode,
+                        chainMode = chainMode,
+                        requireWarpOverride = requireWarpOverride,
+                        trigger = message.take(120)
+                    )
+                }
             }
         }
         upstreamWatchdog = watchdog
@@ -1904,10 +1929,71 @@ class AetherVpnService : VpnService() {
         DiagnosticsLog.addListener(listener)
     }
 
+    private fun isUpstreamStallSignal(message: String): Boolean {
+        if (message.contains("churn ip=")) return true
+        if (!message.contains("ssl-fail") && !message.contains("no-answer")) return false
+        val now = System.currentTimeMillis()
+        val prevStart = recentDpiFailWindowStartMs.get()
+        if (prevStart == 0L || now - prevStart > 12_000L) {
+            recentDpiFailWindowStartMs.set(now)
+            recentDpiFailCount.set(1)
+            return false
+        }
+        return recentDpiFailCount.incrementAndGet() >= 3
+    }
+
+    private fun maybeProbeUpstreamHealth(
+        socksPort: Int,
+        psiphonMode: PsiphonMode,
+        chainMode: ChainMode,
+        requireWarpOverride: Boolean?,
+        trigger: String
+    ) {
+        val now = System.currentTimeMillis()
+        if (now - lastStallProbeMs.get() < 15_000L) return
+        if (!stallProbeInFlight.compareAndSet(false, true)) return
+        lastStallProbeMs.set(now)
+        recentDpiFailCount.set(0)
+        serviceScope.launch {
+            try {
+                val health = TunnelValidator.probeHealth(
+                    socksPort = socksPort,
+                    psiphonMode = psiphonMode,
+                    requireWarpOverride = requireWarpOverride,
+                    chainMode = chainMode
+                )
+                if (health.isFailure &&
+                    !userRequestedStop &&
+                    isCoreRunning &&
+                    isTunRunning &&
+                    VpnStateStore.state.value.phase == TunnelPhase.VPN_CONNECTED
+                ) {
+                    val reason = health.exceptionOrNull()?.message ?: "upstream stall"
+                    DiagnosticsLog.record(
+                        "System",
+                        "lvl=WARN comp=health-stall reason=$reason trigger=${trigger.replace('\n', ' ')}"
+                    )
+                    VpnStateStore.update(
+                        VpnStateStore.state.value.copy(phase = TunnelPhase.RECONNECTING)
+                    )
+                    updateNotification(
+                        getString(R.string.status_reconnecting),
+                        "Upstream stalled — reconnecting"
+                    )
+                    scheduleReconnectWithBackoff()
+                }
+            } finally {
+                stallProbeInFlight.set(false)
+            }
+        }
+    }
+
     private fun stopUpstreamWatchdog() {
         watchdogListener?.let { DiagnosticsLog.removeListener(it) }
         watchdogListener = null
         upstreamWatchdog = null
+        recentDpiFailCount.set(0)
+        recentDpiFailWindowStartMs.set(0L)
     }
 }
 
