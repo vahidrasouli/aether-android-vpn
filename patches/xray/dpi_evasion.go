@@ -3699,8 +3699,16 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 		c.sawAlert.Store(true)
 	}
 	var rttMs int64
-	if att.hasBaseline && att.baseInfo != nil {
-		rttMs = int64(att.baseInfo.Rtt) / 1000
+	if info := c.closing.Load(); info != nil {
+		if rtt, ok := rttFromTCPInfo(info); ok {
+			rttMs = rtt.Milliseconds()
+		}
+	} else if c.raw != nil {
+		if info := readTcpInfo(c.raw); info != nil {
+			if rtt, ok := rttFromTCPInfo(info); ok {
+				rttMs = rtt.Milliseconds()
+			}
+		}
 	}
 	diag := dpiEvasionDropCache.diagFields(att.host, rttMs, errClass)
 	logDpiEvasionThrottled("ssl-fail",
