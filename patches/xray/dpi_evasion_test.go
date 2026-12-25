@@ -1198,10 +1198,10 @@ func TestDpiEvasionResetFallbackOnNewEffTTL(t *testing.T) {
 	// Discovering a different eff_ttl (hops=15 -> eff_ttl=13) re-arms ttl once again.
 	eff = dc.recordMeasured(host, 15)
 	if eff != 13 {
-		t.Fatalf("expected eff_ttl=14, got %d", eff)
+		t.Fatalf("expected eff_ttl=13, got %d", eff)
 	}
-	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 14 {
-		t.Fatalf("expected pickDrop=(ttl, 14) after eff_ttl changed to 14, got (%s, %d)", drop, ttl)
+	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 13 {
+		t.Fatalf("expected pickDrop=(ttl, 13) after eff_ttl changed to 13, got (%s, %d)", drop, ttl)
 	}
 }
 
@@ -1764,10 +1764,10 @@ func TestDpiEvasionRecordEOFStepsTTL(t *testing.T) {
 		t.Fatalf("expected cache eff_ttl=11 after EOF at ceiling, got %d", ttl)
 	}
 
-	// Stepping from below ceiling (e.g. 9) stops at measured_hops - 2 (11).
+	// Passing a stale lower usedTtl (e.g. 9) while cache is already at ceiling (11) does not step.
 	next, stepped, count = dc.recordEOF(host, 9)
-	if !stepped || next != 11 || count != 2 {
-		t.Fatalf("second EOF below ceiling: expected (11, true, 2), got (%d, %t, %d)", next, stepped, count)
+	if stepped || next != 11 || count != 2 {
+		t.Fatalf("second EOF while already at ceiling: expected (11, false, 2), got (%d, %t, %d)", next, stepped, count)
 	}
 	if dc.shouldMeasure(host) {
 		t.Fatalf("expected shouldMeasure=false in same netEpoch when hops already measured")
@@ -1827,11 +1827,11 @@ func TestDpiEvasionFallbackDropNotRevertedByHopsMeasured(t *testing.T) {
 	}
 
 	// A subsequent hops-measured sample with a different hop count (14) must NOT revert ipopt back to ttl.
-	// Note: recordEOF stepped margin down to 1, so eff_ttl = 14 - 1 = 13.
+	// Safe ceiling is max(1, 14-2) = 12.
 	dc.recordMeasuredForSNI(host, sni, 14)
 	drop, ttl, hops := dc.pickDropWithHopsForSNI(host, sni, "auto", 10, false, true)
-	if drop != "ipopt" || ttl != 13 || hops != 14 {
-		t.Fatalf("expected fallback drop=ipopt preserved with updated (ttl=13, hops=14), got (%s, %d, %d)", drop, ttl, hops)
+	if drop != "ipopt" || ttl != 12 || hops != 14 {
+		t.Fatalf("expected fallback drop=ipopt preserved with updated (ttl=12, hops=14), got (%s, %d, %d)", drop, ttl, hops)
 	}
 }
 
@@ -1860,11 +1860,12 @@ func TestDpiEvasionConsecutiveEOFsTriggerFallbackDrop(t *testing.T) {
 		defer done()
 	}
 
-	// Second consecutive EOF at ttl=11 (with cache eff_ttl=12 from hops=14) steps +2 -> 14,
-	// increments eof_fails to 2 (NOT stuck at 1), and triggers fallback-drop from ttl to ipopt.
+	// Second consecutive EOF at ttl=11 (with cache eff_ttl=12 already at ceiling from hops=14)
+	// stays clamped at 12 (stepped=false), increments eof_fails to 2 (NOT stuck at 1), and
+	// triggers fallback-drop from ttl to ipopt.
 	next, stepped, count = dc.recordEOF(host, 11)
-	if !stepped || next != 14 || count != 2 {
-		t.Fatalf("second EOF: expected (14, true, 2), got (%d, %t, %d)", next, stepped, count)
+	if stepped || next != 12 || count != 2 {
+		t.Fatalf("second EOF: expected (12, false, 2), got (%d, %t, %d)", next, stepped, count)
 	}
 	nextDrop, fellBack, forgiven = dc.failedWithCaps(host, "ttl", true, false, false)
 	if !fellBack || forgiven || nextDrop != "ipopt" {
@@ -2260,8 +2261,8 @@ func TestDpiEvasionNoAnswerExhaustionTriggersPlainFallback(t *testing.T) {
 	}
 
 	ok, reason := dpiEvasionDropCache.shouldBypassPlain(host, "auto")
-	if !ok || reason != "no_answer_exhausted" {
-		t.Fatalf("expected plain fallback (no_answer_exhausted) after no-answer exhaustion, got ok=%t reason=%q", ok, reason)
+	if !ok || reason != "no_answer_window" {
+		t.Fatalf("expected plain fallback (no_answer_window) after no-answer exhaustion, got ok=%t reason=%q", ok, reason)
 	}
 }
 
@@ -2747,11 +2748,11 @@ func TestDpiEvasionNoDoubleIncrementOnSingleConnNoAnswerThenEOF(t *testing.T) {
 	if eofFails != 1 {
 		t.Fatalf("expected eofFails=1, got %d", eofFails)
 	}
-	if curTTL != 14 {
-		t.Fatalf("expected stepped eff_ttl=%d (measured hops) so next conn tries it, got %d", 14, curTTL)
+	if curTTL != 12 {
+		t.Fatalf("expected stepped eff_ttl=%d (safe ceiling hops-2) so next conn tries it, got %d", 12, curTTL)
 	}
 	if curDrop != "ttl" {
-		t.Fatalf("expected drop=ttl so stepped eff_ttl=14 is tried before fallback, got %q", curDrop)
+		t.Fatalf("expected drop=ttl so stepped eff_ttl=12 is tried before fallback, got %q", curDrop)
 	}
 }
 
@@ -2924,12 +2925,12 @@ func TestDpiEvasionSmartInitialEffTTLAndPersistedProfile(t *testing.T) {
 		t.Fatalf("expected shared good_ttl=11 on rotated IP, got (%s, %d, %d)", drop, ttl, hops)
 	}
 
-	// A fresh ttlCache loading the same profile file recovers good_ttl=13 without re-probing.
+	// A fresh ttlCache loading the same profile file recovers good_ttl=11 without re-probing.
 	dc2 := newTTLCache(16)
 	dc2.profilePath = profileFile
 	dc2.recordMeasuredForSNI("104.18.33.47", "chatgpt.com", 13)
-	if _, ttl := dc2.pickDrop("104.18.33.47", "auto", 10, false, true); ttl != 13 {
-		t.Fatalf("expected persisted good_ttl=13 after reload, got %d", ttl)
+	if _, ttl := dc2.pickDrop("104.18.33.47", "auto", 10, false, true); ttl != 11 {
+		t.Fatalf("expected persisted good_ttl=11 after reload, got %d", ttl)
 	}
 
 	// Consecutive handshake failures evict the persisted good_ttl entry.
@@ -3017,19 +3018,19 @@ func TestDpiEvasionPersistsGoodDropModeForFastStartup(t *testing.T) {
 	dc.recordMeasuredForSNI(host, sni, 13)
 	dc.workedWithReason(host, "ipopt", 12, "verdict_handshake_progress")
 
-	// Cold cache loading the persisted profile should immediately seed (ipopt, 12) before hop probing.
+	// Cold cache loading the persisted profile should immediately seed (ipopt, 11) before hop probing.
 	dcCold := newTTLCache(16)
 	dcCold.profilePath = profilePath
 	dcCold.mu.Lock()
 	pHops, pTTL, pDrop, ok := dcCold.lookupLastGoodProfileLocked(iface, netType)
 	dcCold.mu.Unlock()
-	if !ok || pHops != 13 || pTTL != 12 || pDrop != "ipopt" {
-		t.Fatalf("expected persisted profile (13,12,ipopt,true), got (%d,%d,%q,%t)", pHops, pTTL, pDrop, ok)
+	if !ok || pHops != 13 || pTTL != 11 || pDrop != "ipopt" {
+		t.Fatalf("expected persisted profile (13,11,ipopt,true), got (%d,%d,%q,%t)", pHops, pTTL, pDrop, ok)
 	}
 
 	drop, ttl, hops := dcCold.pickDropWithHopsForSNI("104.18.33.47", sni, "auto", 10, false, true)
-	if drop != "ipopt" || ttl != 12 || hops != 13 {
-		t.Fatalf("expected cold pick pre-seeded to (ipopt,12,13), got (%s,%d,%d)", drop, ttl, hops)
+	if drop != "ipopt" || ttl != 11 || hops != 13 {
+		t.Fatalf("expected cold pick pre-seeded to (ipopt,11,13), got (%s,%d,%d)", drop, ttl, hops)
 	}
 }
 
