@@ -3033,6 +3033,8 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 			if goodTTL, ok := dc.lookupGoodTTLLocked(iface, netType, e.hops); ok {
 				e.ttl = goodTTL
 				effTtl = goodTTL
+			} else if e.guessed && e.ttl >= 1 && e.ttl <= 255 {
+				effTtl = e.ttl
 			} else {
 				initTTL := computeInitialEffTTL(cfgTtl, e.hops)
 				if e.ttl < initTTL || e.ttl > 255 {
