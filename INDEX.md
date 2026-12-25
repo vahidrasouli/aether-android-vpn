@@ -2,4 +2,5 @@
 
 | Date/Time (UTC) | Build | Core | Net | Outcome | Path |
 |---|---|---|---|---|---|
+| `2026-12-25_17-27-09` | `v1.1.0-debug-b198` | `xray` | `wifi` | 1 err / ssl-fail=4, errors=1 | [`logs/2026-12-25/v1.1.0-debug-b198_xray_wifi_2026-12-25_17-27-09`](logs/2026-12-25/v1.1.0-debug-b198_xray_wifi_2026-12-25_17-27-09/summary.md) |
 | `2026-12-25_12-13-07` | `v1.1.0-debug-b196` | `xray` | `wifi` | 1 err / ssl-fail=2, errors=1 | [`logs/2026-12-25/v1.1.0-debug-b196_xray_wifi_2026-12-25_12-13-07`](logs/2026-12-25/v1.1.0-debug-b196_xray_wifi_2026-12-25_12-13-07/summary.md) |
