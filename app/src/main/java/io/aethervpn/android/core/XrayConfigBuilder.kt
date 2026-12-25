@@ -132,7 +132,8 @@ object XrayConfigBuilder {
             put(
                 "log",
                 JSONObject().apply {
-                    put("loglevel", normalizeLogLevel(logLevel))
+                    // Temporary diagnostic capture: force debug loglevel without altering routing rules.
+                    put("loglevel", "debug")
                 }
             )
             put(
@@ -484,6 +485,9 @@ object XrayConfigBuilder {
         dpiSpec: String?
     ): Result<String> = runCatching {
         val root = JSONObject(rawJson)
+        // Temporary diagnostic capture: force debug loglevel without altering routing rules.
+        val logObj = root.optJSONObject("log") ?: JSONObject().also { root.put("log", it) }
+        logObj.put("loglevel", "debug")
         val inbounds = root.optJSONArray("inbounds")
         if (inbounds != null && inbounds.length() > 0) {
             inbounds.optJSONObject(0)?.apply {

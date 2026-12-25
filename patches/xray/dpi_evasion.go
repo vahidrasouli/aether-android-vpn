@@ -806,6 +806,16 @@ func logDpiEvasionThrottled(bucket, format string, args ...any) {
 		dpiLogLevelName(lvl), bucket, epoch, iface, msg)
 }
 
+func logDpiEvasionDiag(comp, format string, args ...any) {
+	epoch, iface, _ := currentNetContext()
+	if iface == "" {
+		iface = "-"
+	}
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintf(os.Stderr, "[DpiEvasion] lvl=warn comp=%s epoch=%d iface=%s %s\n",
+		comp, epoch, iface, msg)
+}
+
 func loadDpiEvasionConfig(spec string) *dpiEvasionConfig {
 	raw := strings.TrimSpace(spec)
 	if raw == "" {
@@ -2961,8 +2971,16 @@ func (dc *ttlCache) recordMeasuredForSNICapped(host, sni string, hops, cfgTtl in
 	}
 	ceiling := computeInitialEffTTL(cfgTtl, hops)
 	eff := ceiling
+	cachedTTL := 0
+	src := "measured"
 	if goodTTL, ok := dc.lookupGoodTTLLocked(iface, netType, hops); ok {
+		cachedTTL = goodTTL
 		eff = goodTTL
+		src = "cached"
+	} else if e.eofFails > 0 {
+		src = "eof"
+	} else if !hadMeasured {
+		src = "init"
 	}
 	if eff > ceiling {
 		eff = ceiling
@@ -2972,6 +2990,9 @@ func (dc *ttlCache) recordMeasuredForSNICapped(host, sni string, hops, cfgTtl in
 	}
 	e.margin = max(2, hops-eff)
 	e.ttl = eff
+	logDpiEvasionDiag("hops-measured",
+		"host=%s sni=%s cfg_ttl=%d measured=%d ceiling=%d cached_ttl=%d eof_fails=%d final_eff_ttl=%d src=%s prev_ttl=%d",
+		host, sni, cfgTtl, hops, ceiling, cachedTTL, e.eofFails, eff, src, prevTtl)
 	if !hadMeasured || (eff != prevTtl && e.eofFails == 0) {
 		delete(e.struck, "ttl")
 		e.ttlFails = 0
@@ -3088,10 +3109,15 @@ func (dc *ttlCache) pickDropForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6, 
 func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6, md5OK bool) (drop string, ttl int, hops int) {
 	if cfgDrop != "auto" {
 		dc.mu.RLock()
+		eofFails := 0
 		if e, ok := dc.entries[host]; ok {
 			hops = e.hops
+			eofFails = e.eofFails
 		}
 		dc.mu.RUnlock()
+		logDpiEvasionDiag("ttl-pick",
+			"host=%s sni=%s drop=%s cfg_ttl=%d measured=%d ceiling=%d cached_ttl=%d eof_fails=%d final_eff_ttl=%d src=init",
+			host, sni, cfgDrop, cfgTtl, hops, cfgTtl, 0, eofFails, cfgTtl)
 		return cfgDrop, cfgTtl, hops
 	}
 	now := time.Now()
@@ -3100,6 +3126,9 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 	defer dc.mu.Unlock()
 	e := dc.getOrCreateLocked(host)
 	if dc.isPlainFallbackLocked(e, now, epoch) {
+		logDpiEvasionDiag("ttl-pick",
+			"host=%s sni=%s drop=plain cfg_ttl=%d measured=%d ceiling=%d cached_ttl=%d eof_fails=%d final_eff_ttl=%d src=cached",
+			host, sni, cfgTtl, e.hops, 0, e.ttl, e.eofFails, e.ttl)
 		return "plain", e.ttl, e.hops
 	}
 	if sni != "" && e.ttl == 0 && e.hops == 0 {
@@ -3137,29 +3166,50 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 	}
 	hops = e.hops
 	effTtl := cfgTtl
+	ceiling := 0
+	cachedTTL := 0
+	ttlSrc := "init"
 	if e.hops > 0 {
-		ceiling := safeAutoEffTTLCeiling(e.hops)
+		ceiling = safeAutoEffTTLCeiling(e.hops)
 		initTTL := computeInitialEffTTL(cfgTtl, e.hops)
 		if !e.ttlVerified {
 			if goodTTL, ok := dc.lookupGoodTTLLocked(iface, netType, e.hops); ok {
+				cachedTTL = goodTTL
+				ttlSrc = "cached"
 				effTtl = goodTTL
 				if effTtl > initTTL {
 					effTtl = initTTL
 				}
 				e.ttl = effTtl
 			} else if e.guessed && e.ttl >= 1 && e.ttl <= 255 {
+				cachedTTL = e.ttl
+				ttlSrc = "cached"
 				effTtl = e.ttl
 				if effTtl > initTTL {
 					effTtl = initTTL
 					e.ttl = effTtl
 				}
 			} else {
+				if e.eofFails > 0 {
+					ttlSrc = "eof"
+				} else {
+					ttlSrc = "measured"
+				}
 				if e.ttl < 1 || (e.eofFails == 0 && e.ttl > initTTL) || e.ttl > ceiling {
 					e.ttl = initTTL
+					if e.eofFails == 0 {
+						ttlSrc = "init"
+					}
 				}
 				effTtl = e.ttl
 			}
 		} else if e.ttl >= 1 && e.ttl <= 255 {
+			cachedTTL = e.ttl
+			if e.eofFails > 0 {
+				ttlSrc = "eof"
+			} else {
+				ttlSrc = "measured"
+			}
 			effTtl = e.ttl
 			if effTtl > ceiling {
 				effTtl = ceiling
@@ -3167,24 +3217,30 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 			}
 		} else {
 			effTtl = initTTL
+			ttlSrc = "init"
 		}
 	} else if e.ttl >= 1 && e.ttl <= 255 {
+		cachedTTL = e.ttl
 		effTtl = e.ttl
+		ttlSrc = "cached"
 	}
-	if !dc.isStruckLocked(e, "ttl") {
-		if e.drop == "" || e.drop == "ttl" {
-			return "ttl", effTtl, hops
-		}
+	chosenDrop := "ttl"
+	if !dc.isStruckLocked(e, "ttl") && (e.drop == "" || e.drop == "ttl") {
+		chosenDrop = "ttl"
+	} else if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
+		chosenDrop = "ipopt"
+	} else if md5OK && !dc.isStruckLocked(e, "md5") {
+		chosenDrop = "md5"
+	} else {
+		// All eligible methods struck: forgive() and restart at ttl.
+		dc.forgiveLocked(host)
+		chosenDrop = "ttl"
+		hops = e.hops
 	}
-	if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
-		return "ipopt", effTtl, hops
-	}
-	if md5OK && !dc.isStruckLocked(e, "md5") {
-		return "md5", effTtl, hops
-	}
-	// All eligible methods struck: forgive() and restart at ttl.
-	dc.forgiveLocked(host)
-	return "ttl", effTtl, e.hops
+	logDpiEvasionDiag("ttl-pick",
+		"host=%s sni=%s drop=%s cfg_ttl=%d measured=%d ceiling=%d cached_ttl=%d eof_fails=%d final_eff_ttl=%d src=%s",
+		host, sni, chosenDrop, cfgTtl, hops, ceiling, cachedTTL, e.eofFails, effTtl, ttlSrc)
+	return chosenDrop, effTtl, hops
 }
 
 // pick preserves the 4-argument helper using live md5Supported probe.
@@ -4035,12 +4091,20 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 	}
 	sc := unwrapSyscallConn(conn)
 	if sc == nil {
+		dstHost, _ := remoteHostIP(conn.RemoteAddr())
 		logDpiEvasionThrottled("skip-nosock", "skipped tcp=%v reason=underlying conn (%T) does not expose syscall.Conn", conn.RemoteAddr(), conn)
+		logDpiEvasionDiag("conn-trace",
+			"conn_id=0 dst_ip=%s real_sni=- drop_mode=%s cfg_ttl=%d eff_ttl=0 measured_hops=0 tx_bytes=0 rx_bytes=0 duration_ms=0 stage=wrap_bypass err=no_syscall_conn(%T)",
+			dstHost, cfg.drop, cfg.ttl, conn)
 		return conn
 	}
 	raw, err := sc.SyscallConn()
 	if err != nil {
+		dstHost, _ := remoteHostIP(conn.RemoteAddr())
 		logDpiEvasionThrottled("skip-rawconn", "skipped tcp=%v reason=SyscallConn error: %v", conn.RemoteAddr(), err)
+		logDpiEvasionDiag("conn-trace",
+			"conn_id=0 dst_ip=%s real_sni=- drop_mode=%s cfg_ttl=%d eff_ttl=0 measured_hops=0 tx_bytes=0 rx_bytes=0 duration_ms=0 stage=wrap_bypass err=rawconn_err:%v",
+			dstHost, cfg.drop, cfg.ttl, err)
 		return conn
 	}
 	switch cfg.mode {
@@ -4054,6 +4118,9 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 				logDpiEvasionThrottled("fallback-plain",
 					"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=%s ttl_s=%d",
 					host, cfg.sni, iface, netType, reason, int(plainFallbackTTL.Seconds()))
+				logDpiEvasionDiag("conn-trace",
+					"conn_id=0 dst_ip=%s real_sni=- drop_mode=plain cfg_ttl=%d eff_ttl=0 measured_hops=0 tx_bytes=0 rx_bytes=0 duration_ms=0 stage=wrap_bypass err=plain_fallback:%s",
+					host, cfg.ttl, reason)
 				return conn
 			}
 		}
@@ -4324,9 +4391,10 @@ type decoySniConn struct {
 	openedAt      time.Time
 	ctx           context.Context
 	closed        atomic.Bool
-	rxBytes       atomic.Int64
-	txBytes       atomic.Int64
+	rxBytes         atomic.Int64
+	txBytes         atomic.Int64
 	sslFailLogged   atomic.Bool
+	connTraceLogged atomic.Bool
 	failureRecorded atomic.Bool
 	sawAlert      atomic.Bool
 	lastMatch     atomic.Value
@@ -4375,6 +4443,51 @@ func (c *decoySniConn) maybeEnableFastPath() {
 	if c.attempt.Load() == nil || c.verdictDone.Load() || c.handshakeConfirmed.Load() || c.reached.Load() {
 		c.fastPath.Store(true)
 	}
+}
+
+func (c *decoySniConn) emitConnTrace(stage, reason string) {
+	if !c.connTraceLogged.CompareAndSwap(false, true) {
+		return
+	}
+	dstIP := c.host
+	if dstIP == "" && c.RemoteAddr() != nil {
+		dstIP = c.RemoteAddr().String()
+	}
+	if dstIP == "" {
+		dstIP = "-"
+	}
+	realSni := "-"
+	dropMode := c.drop
+	effTtl := c.ttl
+	measuredHops := c.cachedHops
+	if att := c.attempt.Load(); att != nil {
+		if att.realSni != "" {
+			realSni = att.realSni
+		}
+		if att.drop != "" {
+			dropMode = att.drop
+		}
+		if att.ttl > 0 {
+			effTtl = att.ttl
+		}
+		if att.hops > 0 {
+			measuredHops = att.hops
+		}
+	}
+	if dropMode == "" {
+		dropMode = "-"
+	}
+	var durMs int64
+	if !c.openedAt.IsZero() {
+		durMs = time.Since(c.openedAt).Milliseconds()
+	}
+	if reason == "" {
+		reason = "none"
+	}
+	logDpiEvasionDiag("conn-trace",
+		"conn_id=%d dst_ip=%s real_sni=%s drop_mode=%s cfg_ttl=%d eff_ttl=%d measured_hops=%d tx_bytes=%d rx_bytes=%d duration_ms=%d stage=%s err=%s",
+		c.connID, dstIP, realSni, dropMode, c.cfgTtl, effTtl, measuredHops,
+		c.txBytes.Load(), c.rxBytes.Load(), durMs, stage, reason)
 }
 
 func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
@@ -4556,6 +4669,8 @@ func (c *decoySniConn) Close() error {
 	c.fastPath.Store(true)
 	c.stopVerdictTimer()
 	closeReason := "close"
+	traceStage := "no_attempt_close"
+	traceErr := "clean_close"
 	if att := c.attempt.Load(); att != nil {
 		if att.hasBaseline && !c.verdictDone.Load() {
 			reached, answered, _ := decoyVerdict(info, att, c.answered.Load(), true)
@@ -4567,9 +4682,22 @@ func (c *decoySniConn) Close() error {
 			} else {
 				closeReason = "unverified_handshake_close"
 			}
+			traceStage = closeReason
+			if info != nil && info.State == bpfTcpClose && c.rxBytes.Load() == 0 {
+				traceErr = "tcp_close_rx0"
+			} else {
+				traceErr = "io.EOF"
+			}
 			c.emitSSLFail(att, io.EOF, info != nil && info.State == bpfTcpClose && c.rxBytes.Load() == 0)
+		} else if c.handshakeConfirmed.Load() {
+			traceStage = "confirmed_close"
+		} else if c.reached.Load() {
+			traceStage = "reached_close"
+		} else {
+			traceStage = "close_after_ssl_fail"
 		}
 	}
+	c.emitConnTrace(traceStage, traceErr)
 	if !c.openedAt.IsZero() && c.RemoteAddr() != nil {
 		recordDpiEvasionChurn(c.RemoteAddr().String(), time.Since(c.openedAt).Milliseconds(), c.rxBytes.Load(), c.txBytes.Load(), closeReason)
 	}
@@ -4628,10 +4756,25 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 		}
 		c.maybeEnableFastPath()
 	}
-	if err != nil && !c.handshakeConfirmed.Load() && !c.reached.Load() {
-		if att := c.attempt.Load(); att != nil {
-			c.emitSSLFail(att, err, errors.Is(err, syscall.ECONNRESET) || errors.Is(err, unix.ECONNRESET))
+	if err != nil {
+		if !c.handshakeConfirmed.Load() && !c.reached.Load() {
+			if att := c.attempt.Load(); att != nil {
+				c.emitSSLFail(att, err, errors.Is(err, syscall.ECONNRESET) || errors.Is(err, unix.ECONNRESET))
+			}
 		}
+		readStage := "read_err"
+		if errors.Is(err, io.EOF) {
+			if c.handshakeConfirmed.Load() {
+				readStage = "read_eof_confirmed"
+			} else if c.reached.Load() {
+				readStage = "read_eof_reached"
+			} else {
+				readStage = "read_eof"
+			}
+		} else if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, unix.ECONNRESET) {
+			readStage = "read_rst"
+		}
+		c.emitConnTrace(readStage, err.Error())
 	}
 	return n, err
 }
@@ -5000,6 +5143,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 				logDpiEvasionThrottled("fallback-plain",
 					"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=active_plain_bypass ttl_s=%d",
 					c.host, c.sni, iface, netType, int(plainFallbackTTL.Seconds()))
+				c.emitConnTrace("spoof_bypass", "active_plain_bypass")
 				return c.Conn.Write(p)
 			}
 			if effDrop != "" && effDrop != "plain" {
@@ -5077,6 +5221,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 		n, err := c.Conn.Write(pre)
 		sent += n
 		if err != nil {
+			c.emitConnTrace("pre_write_err", err.Error())
 			return sent, err
 		}
 	}
@@ -5121,6 +5266,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 		}
 		logDpiEvasionThrottled("close-decoy", "closed tcp=%v method=%s drop=%s reason=%v", c.RemoteAddr(), plan.how, c.drop, err)
 		c.emitSSLFail(att, err, errors.Is(err, syscall.ECONNRESET) || errors.Is(err, unix.ECONNRESET))
+		c.emitConnTrace("swap_err_queued", err.Error())
 		c.stopVerdictTimer()
 		_ = c.Conn.Close()
 		return sent, err
@@ -5142,6 +5288,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 	if len(plan.tail) > 0 {
 		n, err := c.Conn.Write(plan.tail)
 		if err != nil {
+			c.emitConnTrace("tail_write_err", err.Error())
 			return min(sent+n, len(p)), err
 		}
 	}
@@ -5153,11 +5300,13 @@ func (c *decoySniConn) fallback(p []byte, reason string) (int, error) {
 	if c.strict {
 		statStrictClosed.Add(1)
 		logDpiEvasionThrottled("strict-close", "strict closed tcp=%v method=%s reason=%s", c.RemoteAddr(), c.method, reason)
+		c.emitConnTrace("strict_close", reason)
 		_ = c.Conn.Close()
 		return 0, fmt.Errorf("dpi-evasion decoy_sni strict: %s", reason)
 	}
 	logDpiEvasionThrottled("fallback-decoy", "fallback tcp=%v method=%s sni=%s reason=%s; sending unmodified",
 		c.RemoteAddr(), c.method, c.sni, reason)
+	c.emitConnTrace("spoof_fallback", reason)
 	return c.Conn.Write(p)
 }
 

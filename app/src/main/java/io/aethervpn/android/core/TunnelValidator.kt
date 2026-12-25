@@ -28,6 +28,7 @@ data class ValidationResult(
  */
 object TunnelValidator {
     private val TRACE_IP_BYTES = byteArrayOf(1, 1, 1, 1)
+    private const val TRACE_IP_BYTES_STR = "1.1.1.1"
     private const val TRACE_HOST = "cloudflare.com"
     private const val TRACE_PORT = 443
     private const val DEFAULT_MAX_ATTEMPTS = 3
@@ -101,6 +102,7 @@ object TunnelValidator {
         var lastFailure: Result<ValidationResult>? = null
         var attempt = 1
         while (attempt <= effectiveMaxAttempts) {
+            val attemptStartNs = System.nanoTime()
             val res = verifySingleAttempt(
                 socksPort = socksPort,
                 timeoutMs = timeoutMs,
@@ -112,6 +114,12 @@ object TunnelValidator {
             if (res.isSuccess) return res
             // Preserve a descriptive SOCKS/TLS failure over a subsequent ConnectException if port closed
             val err = res.exceptionOrNull()
+            val durationMs = (System.nanoTime() - attemptStartNs) / 1_000_000L
+            val causeDesc = err?.cause?.let { "${it::class.java.simpleName}: ${it.message}" } ?: "none"
+            DiagnosticsLog.record(
+                "TunnelValidator",
+                "probe_fail target=$TRACE_HOST:$TRACE_PORT ($TRACE_IP_BYTES_STR) attempt=$attempt/$effectiveMaxAttempts duration_ms=$durationMs localProxy=127.0.0.1:$socksPort err=${err?.let { "${it::class.java.name}: ${it.message}" } ?: "unknown"} cause=$causeDesc"
+            )
             val isTransientSocks01 = isTransientSocksFailure(err)
             val isTransientSsl = isTransientSslHandshakeFailure(err) && initialAttempts > 1
             if ((isTransientSocks01 || isTransientSsl) && initialAttempts > 1) {
