@@ -1195,13 +1195,13 @@ func TestDpiEvasionResetFallbackOnNewEffTTL(t *testing.T) {
 		t.Fatalf("expected pickDrop to stay ipopt when eff_ttl unchanged, got %s", drop)
 	}
 
-	// Discovering a different eff_ttl (hops=15 -> eff_ttl=13) re-arms ttl once again.
-	eff = dc.recordMeasured(host, 15)
-	if eff != 13 {
-		t.Fatalf("expected eff_ttl=13, got %d", eff)
+	// Discovering a different eff_ttl (hops=10 -> eff_ttl=8 < default 10) re-arms ttl once again.
+	eff = dc.recordMeasured(host, 10)
+	if eff != 8 {
+		t.Fatalf("expected eff_ttl=8, got %d", eff)
 	}
-	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 13 {
-		t.Fatalf("expected pickDrop=(ttl, 13) after eff_ttl changed to 13, got (%s, %d)", drop, ttl)
+	if drop, ttl := dc.pickDrop(host, "auto", 10, false, false); drop != "ttl" || ttl != 8 {
+		t.Fatalf("expected pickDrop=(ttl, 8) after eff_ttl changed to 8, got (%s, %d)", drop, ttl)
 	}
 }
 
@@ -2338,10 +2338,10 @@ func TestDpiEvasionSNIHintsNoRegressionOnEOFTtl(t *testing.T) {
 		t.Fatalf("expected eff_ttl=10, got %d", eff)
 	}
 
-	// Rotated Cloudflare sibling IP in a different /24 preserves eff_ttl=10 (clamped <= safe ceiling).
+	// Rotated Cloudflare sibling IP in a different /24 inherits max(1, eff-1) safety margin (9).
 	drop, ttl, _ := dc.pickDropWithHopsForSNI("104.18.32.47", sni, "auto", 10, false, false)
-	if drop != "ttl" || ttl != 10 {
-		t.Fatalf("expected sibling IP to preserve eff_ttl=10, got (%s, %d)", drop, ttl)
+	if drop != "ttl" || ttl != 9 {
+		t.Fatalf("expected sibling IP to inherit safety margin eff_ttl=9, got (%s, %d)", drop, ttl)
 	}
 }
 

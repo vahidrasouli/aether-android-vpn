@@ -3146,7 +3146,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 				}
 			} else {
 				initTTL := computeInitialEffTTL(cfgTtl, e.hops)
-				if e.ttl < 1 || e.ttl > initTTL {
+				if e.ttl < 1 || (e.eofFails == 0 && e.ttl > initTTL) || e.ttl > ceiling {
 					e.ttl = initTTL
 				}
 				effTtl = e.ttl
