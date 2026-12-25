@@ -1,0 +1,26 @@
+23:06:48.983 [APP][UPDATER] [Updater] App updated to v1.1.0-debug-b209; relaunching MainActivity
+23:06:53.910 [APP][SYSTEM] [System] Updated to v1.1.0-debug-b209 — cleared stale cache
+23:07:00.100 [HYBRID][TUNNEL] [Chain] TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (tcp+tls)
+23:07:00.388 [XRAY][DPI_EVASION] [Xray] Starting xray-core on 127.0.0.1:1825 [dpiEvasion=Decoy SNI (chatgpt.com, swap, TTL 10, DNS redirect)]
+23:07:00.968 [XRAY][XRAY] [Xray] Xray 26.12.22 (Xray, Penetrates Everything.) 26.12.22 (go1.27.5 android/arm64)
+23:07:00.979 [XRAY][XRAY] [Xray] A unified platform for anti-censorship.
+23:07:01.006 [XRAY][XRAY] [Xray] 2026/12/25 22:07:00.968098 [Info] infra/conf/serial: Reading config: &{Name:/data/user/0/io.aethervpn.android/files/xray/xray-config.json Format:json}
+23:07:01.080 [XRAY][XRAY] [Xray] 2026/12/25 22:07:01.077646 [Warning] core: Xray 26.12.22 started
+23:07:01.289 [XRAY][XRAY] [Xray] Ready on 127.0.0.1:1825
+23:07:01.292 [XRAY][ERROR] [Xray] 2026/12/25 22:07:01.289379 from tcp:127.0.0.1:42888 rejected  proxy/socks: failed to read request > EOF
+23:07:01.340 [APP][TUNNEL] [Tunnel] HEV mapdns active (198.18.0.2:53)
+23:07:01.366 [APP][TUNNEL] [Tunnel] Per-app routing before establish(): mode=ALL_APPS, selfExcluded=true
+23:07:01.374 [APP][TUNNEL] [Tunnel] Split tunnel: All apps (self io.aethervpn.android excluded)
+23:07:01.719 [APP][TUNNEL] [Tunnel] HEV config (Xray Only): mtu=1500 (cellular=false), tcpBuf=131072, socks=127.0.0.1:1825, mapdns=true
+23:07:01.904 [XRAY][XRAY] [Xray] 2026/12/25 22:07:01.902366 from tcp:127.0.0.1:42890 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+23:07:01.941 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=loaded-spec epoch=0 iface=- loaded mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=auto strict=false dns_redirect=true
+23:07:02.090 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 iface=- dns-redirect target=188.114.99.0:443 resolved=172.64.155.209:443 sni=chatgpt.com
+23:07:02.504 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 iface=wlan0 dns-redirect target=188.114.99.0:443 resolved=172.64.155.209:443 sni=chatgpt.com
+23:07:02.520 [XRAY][XRAY] [Xray] 2026/12/25 22:07:02.503085 from tcp:127.0.0.1:42908 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+23:07:03.122 [XRAY][XRAY] [Xray] 2026/12/25 22:07:03.120321 from tcp:127.0.0.1:42912 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+23:07:03.135 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 iface=wlan0 dns-redirect target=188.114.99.0:443 resolved=172.64.155.209:443 sni=chatgpt.com
+23:07:04.392 [XRAY][XRAY] [Xray] 2026/12/25 22:07:04.391046 from tcp:127.0.0.1:42928 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+23:07:05.220 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=hops-measured epoch=0 iface=wlan0 hops host=172.64.155.209 measured=13 eff_ttl=11 mark=0
+23:07:05.946 [XRAY][XRAY] [Xray] 2026/12/25 22:07:05.944655 from tcp:127.0.0.1:42940 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+23:07:08.082 [XRAY][XRAY] [Xray] 2026/12/25 22:07:08.081078 from tcp:127.0.0.1:42946 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+23:07:08.371 [APP][ERROR] [System] Error: SSLHandshakeException: Connection closed by peer (NativeCrypto.java:-2)
