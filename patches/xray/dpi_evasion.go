@@ -2960,6 +2960,7 @@ func (dc *ttlCache) recordMeasuredForSNICapped(host, sni string, hops, cfgTtl in
 		return 0
 	}
 	prevTtl := e.ttl
+	prevHops := e.hops
 	hadMeasured := !e.guessed && e.hops > 0
 	e.hops = hops
 	e.guessed = false
@@ -2989,9 +2990,9 @@ func (dc *ttlCache) recordMeasuredForSNICapped(host, sni string, hops, cfgTtl in
 	if eff < 1 {
 		eff = 1
 	}
-	// Preserve an eof-stepped TTL up to safeAutoEffTTLCeiling(hops) so repeated EOFs
-	// do not loop on the same cfgTtl-capped value.
-	if e.eofFails > 0 && e.ttl > eff && e.ttl <= safeAutoEffTTLCeiling(hops) {
+	// Preserve an eof-stepped TTL up to safeAutoEffTTLCeiling(hops) when hops were already
+	// known so repeated EOFs do not loop on the same cfgTtl-capped value.
+	if prevHops > 0 && e.eofFails > 0 && e.ttl > eff && e.ttl <= safeAutoEffTTLCeiling(hops) {
 		eff = e.ttl
 		src = "eof"
 	}
@@ -3415,7 +3416,7 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 	switch drop {
 	case "ttl":
 		epoch, _, _ := currentNetContext()
-		if e.drop == "plain" || dc.isPlainFallbackLocked(e, now, epoch) {
+		if dc.isPlainFallbackLocked(e, now, epoch) {
 			return "plain", false, false
 		}
 		// Do not downgrade an already-escalated md5 drop back to ipopt/ttl from a stale in-flight ttl failure.
