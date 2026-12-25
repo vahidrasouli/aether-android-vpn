@@ -2718,7 +2718,7 @@ func TestDpiEvasionNoDoubleIncrementOnSingleConnNoAnswerThenEOF(t *testing.T) {
 		host: host,
 		sni:  "chatgpt.com",
 		drop: "ttl",
-		ttl:  11,
+		ttl:  14 - ttlMargin,
 		hops: 14,
 	}
 	c.attempt.Store(att)
@@ -2742,8 +2742,8 @@ func TestDpiEvasionNoDoubleIncrementOnSingleConnNoAnswerThenEOF(t *testing.T) {
 	if eofFails != 1 {
 		t.Fatalf("expected eofFails=1, got %d", eofFails)
 	}
-	if curTTL != 12 {
-		t.Fatalf("expected stepped eff_ttl=12 so next conn tries it, got %d", curTTL)
+	if curTTL != 14-ttlMargin+1 {
+		t.Fatalf("expected stepped eff_ttl=%d so next conn tries it, got %d", 14-ttlMargin+1, curTTL)
 	}
 	if curDrop != "ttl" {
 		t.Fatalf("expected drop=ttl so stepped eff_ttl=12 is tried before fallback, got %q", curDrop)
