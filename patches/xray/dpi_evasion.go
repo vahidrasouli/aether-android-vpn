@@ -66,7 +66,7 @@ const (
 	dpiEvasionChurnWindow         = 10 * time.Second
 	dpiEvasionChurnThreshold      = 15
 	dpiEvasionFailWindow          = 12 * time.Second
-	dpiEvasionFailWindowThreshold = 3
+	dpiEvasionFailWindowThreshold = 2
 	dpiEvasionRequestBytes   = 1200
 	dpiEvasionDnsTimeout        = 2 * time.Second
 	dpiEvasionDnsTotalTimeoutMax = 5 * time.Second
@@ -2456,13 +2456,17 @@ func safeAutoEffTTLCeiling(measuredHops int) int {
 	return measuredHops - 2
 }
 
-// computeInitialEffTTL returns a safe initial TTL clamped to max(1, measuredHops-2)
-// when measuredHops > 0, otherwise falls back safely to cfgTtl.
+// computeInitialEffTTL returns a safe initial TTL capped at
+// min(cfgTtl, safeAutoEffTTLCeiling(measuredHops)) when cfgTtl > 0 and measuredHops > 0.
 func computeInitialEffTTL(cfgTtl, measuredHops int) int {
 	if measuredHops <= 0 {
 		return cfgTtl
 	}
-	return safeAutoEffTTLCeiling(measuredHops)
+	ceiling := safeAutoEffTTLCeiling(measuredHops)
+	if cfgTtl > 0 && cfgTtl < ceiling {
+		return cfgTtl
+	}
+	return ceiling
 }
 
 func ttlProfilePath() string {
@@ -3142,7 +3146,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 				}
 			} else {
 				initTTL := computeInitialEffTTL(cfgTtl, e.hops)
-				if e.ttl < 1 || e.ttl > ceiling {
+				if e.ttl < 1 || e.ttl > initTTL {
 					e.ttl = initTTL
 				}
 				effTtl = e.ttl
@@ -3827,6 +3831,12 @@ func (dc *ttlCache) recordWindowedFailure(host, curDrop, reason string, force, a
 		e.struck[curDrop] = true
 		if curDrop == "ttl" {
 			e.ttlVerified = false
+			if reason == "alert_immediate" && e.ttl > 1 {
+				e.ttl--
+				if e.hops > 0 {
+					e.margin = max(2, e.hops-e.ttl)
+				}
+			}
 			if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
 				e.drop = "ipopt"
 				dc.mu.Unlock()
@@ -4496,8 +4506,12 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 				}
 			}
 			fbReason := "ssl_fail_" + errClass
+			forceImmediate := errClass == "alert"
+			if forceImmediate {
+				fbReason = "alert_immediate"
+			}
 			nextDrop, fellBack, plainActivated := dpiEvasionDropCache.recordWindowedFailure(
-				att.host, att.drop, fbReason, false, true, c.ipv6, dpiEvasionMD5Supported(),
+				att.host, att.drop, fbReason, forceImmediate, true, c.ipv6, dpiEvasionMD5Supported(),
 			)
 			if fellBack || plainActivated {
 				rotated := evictDpiEvasionPinnedIP(att.host)

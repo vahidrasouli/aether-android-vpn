@@ -2906,8 +2906,11 @@ func TestDpiEvasionSmartInitialEffTTLAndPersistedProfile(t *testing.T) {
 	if got := computeInitialEffTTL(10, -3); got != 10 {
 		t.Fatalf("measured_hops<0 should fall back to cfgTtl=10, got %d", got)
 	}
-	if got := computeInitialEffTTL(10, 13); got != 11 {
-		t.Fatalf("measured_hops=13, cfgTtl=10 should yield 11 (safe ceiling hops-2), got %d", got)
+	if got := computeInitialEffTTL(10, 13); got != 10 {
+		t.Fatalf("measured_hops=13, cfgTtl=10 should yield 10 (min(cfgTtl, hops-2)), got %d", got)
+	}
+	if got := computeInitialEffTTL(10, 14); got != 10 {
+		t.Fatalf("measured_hops=14, cfgTtl=10 should yield 10 (min(cfgTtl, hops-2)), got %d", got)
 	}
 	if got := computeInitialEffTTL(14, 13); got != 11 {
 		t.Fatalf("measured_hops=13, cfgTtl=14 should clamp to 11 (safe ceiling hops-2), got %d", got)
@@ -2975,10 +2978,10 @@ func TestDpiEvasionRejectsCeilingAndOutlierHopSpikes(t *testing.T) {
 	host := "104.18.32.47"
 	sni := "chatgpt.com"
 
-	// Establish a healthy baseline: hops=13 -> eff_ttl=11 (safe ceiling hops-2).
+	// Establish a healthy baseline: hops=13, default cfgTtl=10 -> eff_ttl=10 (min(10, hops-2)).
 	eff := dc.recordMeasuredForSNI(host, sni, 13)
-	if eff != 11 {
-		t.Fatalf("expected baseline eff_ttl=11, got %d", eff)
+	if eff != 10 {
+		t.Fatalf("expected baseline eff_ttl=10, got %d", eff)
 	}
 
 	// Ceiling value (hopLast=30) must be rejected without modifying baseline.
@@ -2986,8 +2989,8 @@ func TestDpiEvasionRejectsCeilingAndOutlierHopSpikes(t *testing.T) {
 		t.Fatalf("expected probe ceiling hopLast=%d rejected (0), got %d", hopLast, got)
 	}
 	drop, ttl, hops := dc.pickDropWithHopsForSNI(host, sni, "auto", 10, false, true)
-	if drop != "ttl" || ttl != 11 || hops != 13 {
-		t.Fatalf("expected baseline preserved after ceiling reject (ttl,11,13), got (%s,%d,%d)", drop, ttl, hops)
+	if drop != "ttl" || ttl != 10 || hops != 13 {
+		t.Fatalf("expected baseline preserved after ceiling reject (ttl,10,13), got (%s,%d,%d)", drop, ttl, hops)
 	}
 
 	// Sharp upward spike (> hopOutlierMaxDelta above baseline) must also be rejected.
@@ -2995,14 +2998,18 @@ func TestDpiEvasionRejectsCeilingAndOutlierHopSpikes(t *testing.T) {
 		t.Fatalf("expected outlier spike hops=25 rejected (0), got %d", got)
 	}
 	_, ttl, hops = dc.pickDropWithHopsForSNI(host, sni, "auto", 10, false, true)
-	if ttl != 11 || hops != 13 {
-		t.Fatalf("expected baseline preserved after spike reject (11,13), got (%d,%d)", ttl, hops)
+	if ttl != 10 || hops != 13 {
+		t.Fatalf("expected baseline preserved after spike reject (10,13), got (%d,%d)", ttl, hops)
 	}
 
-	// Subsequent EOF must NOT overshoot safe ceiling hops-2 (11).
+	// First EOF steps up to safe ceiling hops-2 (11); subsequent EOF must NOT overshoot 11.
 	next, stepped, _ := dc.recordEOF(host, ttl)
-	if stepped || next != 11 {
-		t.Fatalf("expected eof-step capped at safe ceiling 11, got next=%d stepped=%t", next, stepped)
+	if !stepped || next != 11 {
+		t.Fatalf("expected first eof-step to reach safe ceiling 11, got next=%d stepped=%t", next, stepped)
+	}
+	next2, stepped2, _ := dc.recordEOF(host, next)
+	if stepped2 || next2 != 11 {
+		t.Fatalf("expected eof-step capped at safe ceiling 11, got next=%d stepped=%t", next2, stepped2)
 	}
 }
 
@@ -3031,6 +3038,90 @@ func TestDpiEvasionPersistsGoodDropModeForFastStartup(t *testing.T) {
 	drop, ttl, hops := dcCold.pickDropWithHopsForSNI("104.18.33.47", sni, "auto", 10, false, true)
 	if drop != "ipopt" || ttl != 11 || hops != 13 {
 		t.Fatalf("expected cold pick pre-seeded to (ipopt,11,13), got (%s,%d,%d)", drop, ttl, hops)
+	}
+}
+
+func TestDpiEvasionAlertImmediateFallbackAndWindowThreshold(t *testing.T) {
+	if dpiEvasionFailWindowThreshold != 2 {
+		t.Fatalf("expected dpiEvasionFailWindowThreshold=2, got %d", dpiEvasionFailWindowThreshold)
+	}
+
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+	}()
+
+	// Non-alert failure escalates on the 2nd failure within the window, not the 1st.
+	winHost := "198.51.100.10"
+	dpiEvasionDropCache.recordMeasuredForSNI(winHost, "chatgpt.com", 14)
+	if next, fb, plain := dpiEvasionDropCache.recordWindowedFailure(winHost, "ttl", "ssl_fail_reset", false, true, false, true); fb || plain || next != "ttl" {
+		t.Fatalf("expected 1st non-alert failure not to escalate, got (%s, fb=%t, plain=%t)", next, fb, plain)
+	}
+	if next, fb, plain := dpiEvasionDropCache.recordWindowedFailure(winHost, "ttl", "ssl_fail_reset", false, true, false, true); !fb || plain || next != "ipopt" {
+		t.Fatalf("expected 2nd non-alert failure to escalate ttl->ipopt, got (%s, fb=%t, plain=%t)", next, fb, plain)
+	}
+
+	// Capture stderr to verify reason=alert_immediate on the very 1st alert.
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	os.Stderr = w
+	defer func() {
+		os.Stderr = origStderr
+	}()
+
+	alertHost := "172.64.155.209"
+	dpiEvasionDropCache.recordMeasuredForSNI(alertHost, "chatgpt.com", 14)
+	// Confirm cold start eff_ttl is capped at min(10, 12)=10.
+	if drop, ttl, hops := dpiEvasionDropCache.pickDropWithHopsForSNI(alertHost, "chatgpt.com", "auto", 10, false, true); drop != "ttl" || ttl != 10 || hops != 14 {
+		t.Fatalf("expected cold pick (ttl,10,14), got (%s,%d,%d)", drop, ttl, hops)
+	}
+
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+	c := &decoySniConn{
+		Conn:          clientConn,
+		allowFallback: true,
+	}
+	c.sawAlert.Store(true)
+	c.rxBytes.Store(7)
+	c.emitSSLFail(&decoyAttempt{
+		host: alertHost,
+		sni:  "chatgpt.com",
+		drop: "ttl",
+		ttl:  10,
+		hops: 14,
+	}, errors.New("tls alert record"), false)
+
+	_ = w.Close()
+	os.Stderr = origStderr
+	outBytes, _ := io.ReadAll(r)
+	_ = r.Close()
+	out := string(outBytes)
+
+	if !strings.Contains(out, "comp=fallback-drop") && !strings.Contains(out, "comp=fallback-plain") {
+		t.Fatalf("expected immediate fallback log on 1st alert, got: %s", out)
+	}
+	if !strings.Contains(out, "reason=alert_immediate") {
+		t.Fatalf("expected reason=alert_immediate in fallback log, got: %s", out)
+	}
+
+	// Entry should have stepped down TTL (10->9) and escalated away from ttl immediately.
+	dpiEvasionDropCache.mu.RLock()
+	e := dpiEvasionDropCache.entries[alertHost]
+	gotDrop := e.drop
+	gotTTL := e.ttl
+	gotStruck := e.struck["ttl"]
+	dpiEvasionDropCache.mu.RUnlock()
+	if !gotStruck || gotDrop == "ttl" || gotDrop == "" {
+		t.Fatalf("expected ttl struck and escalated immediately on alert, got drop=%q struck=%t", gotDrop, gotStruck)
+	}
+	if gotTTL != 9 {
+		t.Fatalf("expected eff_ttl stepped down 10->9 on alert_immediate, got %d", gotTTL)
 	}
 }
 
