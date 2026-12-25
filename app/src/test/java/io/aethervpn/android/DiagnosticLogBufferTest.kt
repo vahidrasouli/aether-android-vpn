@@ -4,6 +4,8 @@ import io.aethervpn.android.core.DiagnosticLogBuffer
 import io.aethervpn.android.core.DiagnosticSessionMetadata
 import io.aethervpn.android.core.LogCategory
 import io.aethervpn.android.core.LogCore
+import io.aethervpn.android.core.LogUploadStatus
+import io.aethervpn.android.core.LogUploader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -169,5 +171,63 @@ class DiagnosticLogBufferTest {
         assertEquals(1, buf.filter(category = LogCategory.UPDATER).size)
         assertEquals(1, buf.filter(category = LogCategory.TUNNEL).size)
         assertEquals(1, buf.filter(core = LogCore.HEV).size)
+    }
+
+    @Test
+    fun exportForCopyIsolatesCategoryAndExportsFullAll() {
+        val buf = DiagnosticLogBuffer(maxEntries = 6, startAsyncConsumer = false)
+        buf.appendSync("Xray", "Starting xray-core on 127.0.0.1:1825", 1000L)
+        buf.appendSync("Xray", "[DpiEvasion] loaded-spec=dns.auto.chatgpt.com", 1001L)
+        buf.appendSync("Update", "Delta patch verified", 1002L)
+        for (i in 1..10) {
+            buf.appendSync("Xray", "accepted tcp:1.2.3.$i:443 -> proxy", 2000L + i)
+        }
+        buf.appendSync("App", "Error: dial timeout", 3000L)
+
+        val errCopy = buf.exportForCopy("v1.1.0-debug-b195", "XRAY", LogCategory.ERROR)
+        assertTrue(errCopy.startsWith("[v1.1.0-debug-b195][XRAY][ERROR][lines=1]"))
+        assertTrue(errCopy.contains("Error: dial timeout"))
+        assertFalse(errCopy.contains("Delta patch verified"))
+        assertFalse(errCopy.contains("loaded-spec="))
+
+        val allCopy = buf.exportForCopy("v1.1.0-debug-b195", "XRAY", null)
+        assertTrue(allCopy.startsWith("[v1.1.0-debug-b195][XRAY][ALL][lines="))
+        assertTrue(allCopy.contains("Starting xray-core"))
+        assertTrue(allCopy.contains("loaded-spec=dns.auto.chatgpt.com"))
+        assertTrue(allCopy.contains("Error: dial timeout"))
+    }
+
+    @Test
+    fun summaryIncludesRedirects10sPeakCounter() {
+        val buf = DiagnosticLogBuffer(startAsyncConsumer = false)
+        buf.appendSync("Xray", "[DpiEvasion] lvl=WARN comp=ssl-fail redirects_10s=42", 1000L)
+        buf.appendSync("Xray", "[DpiEvasion] lvl=WARN comp=dns-redirect-storm redirects_10s=255", 1010L)
+        buf.appendSync("Xray", "[DpiEvasion] lvl=WARN comp=ssl-fail redirects_10s=18", 1020L)
+
+        val bundle = buf.buildBundle(sampleMeta(), nowMs = 2000L)
+        assertTrue(bundle.summaryMarkdown.contains("| `redirects_10s (peak)` | 255 |"))
+    }
+
+    @Test
+    fun uploadStatusFormatsSuccessAndFailureBadgesCleanly() {
+        val ok = LogUploadStatus(
+            success = true,
+            scope = "ALL",
+            timestampMs = 1000L,
+            formattedTime = "11:05:12",
+            url = "https://github.com/vahidrasouli/aether-android-vpn/issues/1"
+        )
+        assertEquals("✓ Sent ALL • 11:05:12", ok.formatBadgeText())
+
+        val reason = LogUploader.formatShortFailureReason("Upload failed (HTTP 401): Bad credentials")
+        assertEquals("401 Unauthorized", reason)
+        val fail = LogUploadStatus(
+            success = false,
+            scope = "DPI_EVASION",
+            timestampMs = 2000L,
+            formattedTime = "11:06:01",
+            shortError = reason
+        )
+        assertEquals("✗ Failed DPI_EVASION • 11:06:01 (401 Unauthorized)", fail.formatBadgeText())
     }
 }

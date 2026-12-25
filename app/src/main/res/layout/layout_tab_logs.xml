@@ -223,6 +223,18 @@
             android:textSize="12sp" />
     </LinearLayout>
 
+    <!-- Persistent Send Log Status Badge -->
+    <TextView
+        android:id="@+id/tvSendLogStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:fontFamily="monospace"
+        android:maxLines="1"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
     <!-- Compact Category Filter Chips -->
     <HorizontalScrollView
         android:layout_width="match_parent"

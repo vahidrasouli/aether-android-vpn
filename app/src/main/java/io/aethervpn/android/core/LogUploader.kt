@@ -23,6 +23,22 @@ data class LogUploadResult(
     val issueWarning: String? = null
 )
 
+data class LogUploadStatus(
+    val success: Boolean,
+    val scope: String,
+    val timestampMs: Long,
+    val formattedTime: String,
+    val url: String? = null,
+    val shortError: String? = null
+) {
+    fun formatBadgeText(): String = if (success) {
+        "✓ Sent $scope • $formattedTime"
+    } else {
+        val reason = shortError?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+        "✗ Failed $scope • $formattedTime$reason"
+    }
+}
+
 /**
  * Uploads full structured session diagnostic bundles (`summary.md` + `full.log`)
  * directly to a dedicated orphan branch (`diag-logs`) via the GitHub Contents API,
@@ -39,9 +55,80 @@ object LogUploader {
 
     private const val PREFS_NAME = "diag_log_prefs"
     private const val KEY_GITHUB_TOKEN = "github_token"
+    private const val KEY_LAST_STATUS_OK = "last_status_ok"
+    private const val KEY_LAST_STATUS_SCOPE = "last_status_scope"
+    private const val KEY_LAST_STATUS_TS = "last_status_ts"
+    private const val KEY_LAST_STATUS_TIME = "last_status_time"
+    private const val KEY_LAST_STATUS_URL = "last_status_url"
+    private const val KEY_LAST_STATUS_ERR = "last_status_err"
     private const val API_BASE = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME"
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 20_000
+
+    fun formatLocalTime(nowMs: Long): String {
+        return SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(nowMs))
+    }
+
+    fun formatShortFailureReason(raw: String?): String {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return "Unknown error"
+        val httpMatch = Regex("HTTP\\s+(\\d{3})").find(text)
+        if (httpMatch != null) {
+            val code = httpMatch.groupValues[1]
+            return when (code) {
+                "401" -> "401 Unauthorized"
+                "403" -> "403 Forbidden"
+                "404" -> "404 Not Found"
+                "422" -> "422 Unprocessable"
+                "429" -> "429 Rate Limited"
+                else -> "HTTP $code"
+            }
+        }
+        val lower = text.lowercase(Locale.US)
+        return when {
+            lower.contains("timeout") || lower.contains("timed out") -> "Timeout"
+            lower.contains("unknownhost") || lower.contains("unable to resolve") -> "DNS Error"
+            lower.contains("token is missing") -> "No Token"
+            else -> text.take(28)
+        }
+    }
+
+    fun saveLastStatus(context: Context, status: LogUploadStatus) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_LAST_STATUS_OK, status.success)
+            .putString(KEY_LAST_STATUS_SCOPE, status.scope)
+            .putLong(KEY_LAST_STATUS_TS, status.timestampMs)
+            .putString(KEY_LAST_STATUS_TIME, status.formattedTime)
+            .putString(KEY_LAST_STATUS_URL, status.url.orEmpty())
+            .putString(KEY_LAST_STATUS_ERR, status.shortError.orEmpty())
+            .apply()
+    }
+
+    fun getLastStatus(context: Context): LogUploadStatus? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_LAST_STATUS_TS)) return null
+        val ts = prefs.getLong(KEY_LAST_STATUS_TS, 0L)
+        if (ts <= 0L) return null
+        return LogUploadStatus(
+            success = prefs.getBoolean(KEY_LAST_STATUS_OK, false),
+            scope = prefs.getString(KEY_LAST_STATUS_SCOPE, "ALL").orEmpty().ifBlank { "ALL" },
+            timestampMs = ts,
+            formattedTime = prefs.getString(KEY_LAST_STATUS_TIME, "").orEmpty().ifBlank { formatLocalTime(ts) },
+            url = prefs.getString(KEY_LAST_STATUS_URL, "").orEmpty().takeIf { it.isNotBlank() },
+            shortError = prefs.getString(KEY_LAST_STATUS_ERR, "").orEmpty().takeIf { it.isNotBlank() }
+        )
+    }
+
+    fun clearLastStatus(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .remove(KEY_LAST_STATUS_OK)
+            .remove(KEY_LAST_STATUS_SCOPE)
+            .remove(KEY_LAST_STATUS_TS)
+            .remove(KEY_LAST_STATUS_TIME)
+            .remove(KEY_LAST_STATUS_URL)
+            .remove(KEY_LAST_STATUS_ERR)
+            .apply()
+    }
 
     fun getToken(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

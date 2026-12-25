@@ -549,7 +549,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Sing-box Profiles Entry Card -->
+        <!-- Xray Profiles Entry Card -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardSingBox"
             style="@style/Widget.Aether.Card"
@@ -621,7 +621,7 @@
                         app:tint="@color/text_secondary" />
                 </LinearLayout>
 
-                <!-- Unified Routing Chain Selector (hidden when Sing-box Master Switch is OFF) -->
+                <!-- Unified Routing Chain Selector (hidden when Xray Master Switch is OFF) -->
                 <LinearLayout
                     android:id="@+id/layoutSingBoxChain"
                     android:layout_width="match_parent"

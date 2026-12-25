@@ -2568,3 +2568,131 @@ func TestDpiEvasionTTLEOFIPOptCooldownThenTTLResetFallsBackToPlain(t *testing.T)
 	}
 }
 
+func TestDpiEvasionTTLIPOptForgiveNeverLoopsToTTL(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+	}()
+
+	host := "104.18.32.47"
+	dpiEvasionDropCache.recordMeasuredForSNI(host, "chatgpt.com", 14)
+
+	// Exhaust ttl -> ipopt.
+	dpiEvasionDropCache.recordEOF(host, 12)
+	dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+	dpiEvasionDropCache.recordEOF(host, 13)
+	nextDrop, fellBack, _ := dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+	if !fellBack || nextDrop != "ipopt" {
+		t.Fatalf("expected ttl -> ipopt, got next=%s fellBack=%t", nextDrop, fellBack)
+	}
+
+	// Put ipopt in cooldown/struck, then hit ttl EOF again without md5 support.
+	dpiEvasionDropCache.failedWithCaps(host, "ipopt", true, false, false)
+	nextDrop, fellBack, _ = dpiEvasionDropCache.failedWithCaps(host, "ipopt", true, false, false)
+	if !fellBack || nextDrop != "plain" {
+		t.Fatalf("expected exhausted ipopt after ttl failure to escalate to plain, got next=%s fellBack=%t", nextDrop, fellBack)
+	}
+	if ok, reason := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); !ok || (reason != "eof_ipopt_forgive_exhausted" && reason != "eof_ipopt_cooldown_exhausted") {
+		t.Fatalf("expected plain bypass active with exhausted reason, got ok=%t reason=%q", ok, reason)
+	}
+
+	// Ensure ttl failure while ipopt is in cooldown never bounces from=ttl to=ttl forgiven=true.
+	dpiEvasionDropCache.mu.Lock()
+	e := dpiEvasionDropCache.entries[host]
+	e.plainUntil = time.Time{}
+	e.eofFails = ttlStrikeLimit
+	e.ttlFails = ttlStrikeLimit
+	dpiEvasionDropCache.mu.Unlock()
+	nextDrop, fellBack, forgiven := dpiEvasionDropCache.failedWithCaps(host, "ttl", true, false, false)
+	if forgiven || nextDrop != "plain" || !fellBack {
+		t.Fatalf("expected no forgive loop from ttl->ttl; want plain/fellBack=true/forgiven=false, got next=%s fellBack=%t forgiven=%t", nextDrop, fellBack, forgiven)
+	}
+}
+
+func TestDpiEvasionTLSAlertBlocksEOFResetAndVerify(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+	}()
+
+	host := "172.64.155.209"
+	dpiEvasionDropCache.recordMeasuredForSNI(host, "chatgpt.com", 14)
+	dpiEvasionDropCache.recordEOF(host, 12)
+
+	// Build a decoySniConn that received a 7-byte fatal TLS alert record with match=neither.
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	c := &decoySniConn{
+		Conn:          clientConn,
+		allowFallback: true,
+	}
+	att := &decoyAttempt{
+		host: host,
+		drop: "ttl",
+		ttl:  12,
+	}
+	c.attempt.Store(att)
+	c.realHelloVerified.Store(true)
+	c.respChecked.Store(true)
+	c.lastMatch.Store("neither")
+	c.sawAlert.Store(true)
+	c.rxBytes.Store(7)
+
+	go func() {
+		_, _ = serverConn.Write([]byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28})
+	}()
+
+	buf := make([]byte, 32)
+	_, _ = c.Read(buf)
+
+	dpiEvasionDropCache.mu.RLock()
+	e := dpiEvasionDropCache.entries[host]
+	eofFails := e.eofFails
+	ttlVerified := e.ttlVerified
+	dpiEvasionDropCache.mu.RUnlock()
+
+	if eofFails == 0 {
+		t.Fatalf("expected fatal TLS alert to keep eofFails intact, got 0")
+	}
+	if ttlVerified {
+		t.Fatalf("expected fatal TLS alert to never latch ttlVerified=true")
+	}
+}
+
+func TestDpiEvasionDNSRedirectStormDetector(t *testing.T) {
+	resetDpiEvasionRedirectStats()
+	defer resetDpiEvasionRedirectStats()
+
+	host := "104.18.32.47"
+	base := time.Now()
+	triggered := 0
+	lastCount := 0
+	for i := 0; i < dnsRedirectStormThreshold+50; i++ {
+		cnt, storm := recordDpiEvasionRedirect(host, base.Add(time.Duration(i)*time.Millisecond))
+		lastCount = cnt
+		if storm {
+			triggered++
+		}
+	}
+	if lastCount != dnsRedirectStormThreshold+50 {
+		t.Fatalf("expected redirect count %d, got %d", dnsRedirectStormThreshold+50, lastCount)
+	}
+	if triggered != 1 {
+		t.Fatalf("expected exactly 1 storm warning during cooldown, got %d", triggered)
+	}
+	if currentRedirects10s() < int64(dnsRedirectStormThreshold) {
+		t.Fatalf("expected currentRedirects10s >= %d, got %d", dnsRedirectStormThreshold, currentRedirects10s())
+	}
+
+	// After the 10s window elapses, count resets cleanly.
+	cntAfter, stormAfter := recordDpiEvasionRedirect(host, base.Add(dnsRedirectStormWindow+time.Second))
+	if cntAfter != 1 || stormAfter {
+		t.Fatalf("expected reset to count=1 storm=false in new window, got count=%d storm=%t", cntAfter, stormAfter)
+	}
+}
+
+

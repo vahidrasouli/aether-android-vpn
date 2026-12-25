@@ -654,9 +654,9 @@ object SingBoxConfigParser {
         })
     }.toString(2)
 
-    fun formatOutboundDescriptor(rawUriOrJson: String, fallbackProtocol: String = "sing-box"): String {
+    fun formatOutboundDescriptor(rawUriOrJson: String, fallbackProtocol: String = "xray"): String {
         val parsed = parse(rawUriOrJson).getOrNull()
-            ?: return fallbackProtocol.trim().ifBlank { "sing-box" }.lowercase()
+            ?: return fallbackProtocol.trim().ifBlank { "xray" }.lowercase()
         val target = if (parsed.isFullConfig) {
             val outbounds = parsed.outboundOrFullJson.optJSONArray("outbounds")
             var chosen: JSONObject? = null
@@ -1130,7 +1130,7 @@ object SingBoxConfigParser {
         }
         val detectedName = customName?.takeIf { it.isNotBlank() }
             ?: obj.optString("tag").takeIf { it.isNotBlank() }
-            ?: "sing-box JSON"
+            ?: "Xray JSON"
         return ParsedSingBoxProfile(
             name = detectedName,
             protocol = "JSON",
@@ -1765,7 +1765,7 @@ object SingBoxConfigParser {
                 else -> ""
             }
             val configLines = rawConfig.lines().map { it.trim() }.filter { it.isNotEmpty() }
-            // Never emit bare ECH without an explicit config: Sing-box 1.12 fails handshakes with
+            // Never emit bare ECH without an explicit config: Xray fails handshakes with
             // "no ECH config found in DNS records" when HTTPS/SVCB records are missing or blocked.
             if (configLines.isNotEmpty()) {
                 tls.put("ech", JSONObject().apply {

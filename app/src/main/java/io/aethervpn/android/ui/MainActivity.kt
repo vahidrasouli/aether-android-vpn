@@ -64,6 +64,7 @@ import io.aethervpn.android.core.AetherProtocol
 import io.aethervpn.android.core.DiagnosticLogBuffer
 import io.aethervpn.android.core.DiagnosticSessionMetadata
 import io.aethervpn.android.core.LogCategory
+import io.aethervpn.android.core.LogUploadStatus
 import io.aethervpn.android.core.LogUploader
 import io.aethervpn.android.core.H3OpenerMode
 import io.aethervpn.android.core.HandshakeViaMode
@@ -689,7 +690,32 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun applySendLogStatus(lb: LayoutTabLogsBinding, status: LogUploadStatus?) {
+        if (status == null) {
+            lb.tvSendLogStatus.visibility = View.GONE
+            lb.tvSendLogStatus.text = ""
+            lb.tvSendLogStatus.setOnClickListener(null)
+            return
+        }
+        lb.tvSendLogStatus.visibility = View.VISIBLE
+        lb.tvSendLogStatus.text = status.formatBadgeText()
+        lb.tvSendLogStatus.setTextColor(
+            if (status.success) 0xFF4ADE80.toInt() else 0xFFF87171.toInt()
+        )
+        if (status.success && !status.url.isNullOrBlank()) {
+            lastUploadedLogUrl = status.url
+            lb.tvSendLogStatus.setOnClickListener {
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("DiagLogUrl", status.url))
+                toast("Uploaded log link copied")
+            }
+        } else {
+            lb.tvSendLogStatus.setOnClickListener(null)
+        }
+    }
+
     private fun startLogUpload(lb: LayoutTabLogsBinding, token: String) {
+        val scopeLabel = selectedLogCategory?.label ?: "ALL"
         isUploadingLog = true
         lastUploadedLogUrl = null
         lb.btnSendLog.isEnabled = false
@@ -703,13 +729,23 @@ class MainActivity : AppCompatActivity() {
             }
 
             val result = LogUploader.upload(token = token, meta = meta, bundle = bundle)
+            val nowMs = System.currentTimeMillis()
+            val formattedTime = LogUploader.formatLocalTime(nowMs)
             isUploadingLog = false
             lb.btnSendLog.isEnabled = true
+            lb.btnSendLog.text = "Send Log"
 
             result.onSuccess { res ->
                 val link = res.issueUrl ?: res.fullLogUrl
-                lastUploadedLogUrl = link
-                lb.btnSendLog.text = "Sent"
+                val status = LogUploadStatus(
+                    success = true,
+                    scope = scopeLabel,
+                    timestampMs = nowMs,
+                    formattedTime = formattedTime,
+                    url = link
+                )
+                LogUploader.saveLastStatus(this@MainActivity, status)
+                applySendLogStatus(lb, status)
                 val cm = getSystemService(ClipboardManager::class.java)
                 cm?.setPrimaryClip(ClipData.newPlainText("DiagLogUrl", link))
                 val msg = if (res.issueWarning != null) {
@@ -723,14 +759,17 @@ class MainActivity : AppCompatActivity() {
                     }
                     .show()
             }.onFailure { err ->
-                lb.btnSendLog.text = "Error"
-                val reason = err.message ?: "Upload failed"
-                Snackbar.make(lb.root, "Send Log failed: $reason", Snackbar.LENGTH_LONG).show()
-                lb.btnSendLog.postDelayed({
-                    if (!isUploadingLog && lb.btnSendLog.text == "Error") {
-                        lb.btnSendLog.text = "Send Log"
-                    }
-                }, 4_000L)
+                val shortReason = LogUploader.formatShortFailureReason(err.message)
+                val status = LogUploadStatus(
+                    success = false,
+                    scope = scopeLabel,
+                    timestampMs = nowMs,
+                    formattedTime = formattedTime,
+                    shortError = shortReason
+                )
+                LogUploader.saveLastStatus(this@MainActivity, status)
+                applySendLogStatus(lb, status)
+                Snackbar.make(lb.root, "Send Log failed: ${err.message ?: shortReason}", Snackbar.LENGTH_LONG).show()
             }
         }
     }
@@ -1838,22 +1877,24 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        applySendLogStatus(lb, LogUploader.getLastStatus(this))
+
         lb.btnCopyLogs.setOnClickListener {
-            val logs = DiagnosticsLog.snapshot()
+            val meta = buildSessionMetadata()
+            val cat = selectedLogCategory
+            val logs = DiagnosticLogBuffer.shared.exportForCopy(
+                buildTag = meta.buildTag,
+                coreLabel = meta.shortCoreSlug().uppercase(Locale.US),
+                category = cat
+            )
             val cm = getSystemService(ClipboardManager::class.java)
             cm?.setPrimaryClip(ClipData.newPlainText("AetherLogs", logs))
-            toast("Diagnostic logs copied to clipboard")
+            val tabName = cat?.label ?: "ALL"
+            toast("Copied full $tabName log to clipboard")
         }
 
         lb.btnSendLog.setOnClickListener {
             if (isUploadingLog) return@setOnClickListener
-            val existingUrl = lastUploadedLogUrl
-            if (lb.btnSendLog.text == "Sent" && !existingUrl.isNullOrBlank()) {
-                val cm = getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("DiagLogUrl", existingUrl))
-                toast("Uploaded log link copied")
-                return@setOnClickListener
-            }
             if (!LogUploader.hasToken(this)) {
                 showDiagTokenSetupDialog(lb)
             } else {

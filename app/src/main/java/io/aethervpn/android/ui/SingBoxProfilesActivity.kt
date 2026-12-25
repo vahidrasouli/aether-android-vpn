@@ -1628,7 +1628,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                         showSnack("Copied ${profiles.size} profile URIs to clipboard")
                     }
                     1 -> {
-                        exportProfilesDocLauncher.launch("aether-singbox-profiles.txt")
+                        exportProfilesDocLauncher.launch("aether-xray-profiles.txt")
                     }
                 }
             }
@@ -2271,7 +2271,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 Toast.makeText(this@SingBoxProfilesActivity, "Xray JSON copied to clipboard", Toast.LENGTH_SHORT).show()
             }
             sheetBinding.btnSaveExportJson.setOnClickListener {
-                val safeName = profile.name.replace(Regex("[^a-zA-Z0-9._-]+"), "_").trim('_').ifBlank { "singbox-profile" }
+                val safeName = profile.name.replace(Regex("[^a-zA-Z0-9._-]+"), "_").trim('_').ifBlank { "xray-profile" }
                 pendingExportJsonPayload = prettyJson
                 exportSingleJsonDocLauncher.launch("$safeName.json")
                 dialog.dismiss()

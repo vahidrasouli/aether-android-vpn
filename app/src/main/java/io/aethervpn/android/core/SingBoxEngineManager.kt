@@ -619,7 +619,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 }
             }
 
-            // 2. Local sing-box direct-outbound check (no remote proxy)
+            // 2. Local Xray direct-outbound check (no remote proxy)
             val directResult = withEphemeralSingBoxJson(
                 context = context,
                 configJsonProvider = { port ->

@@ -289,11 +289,11 @@ data class VpnConfig(
     val taskStackSize: Int = 81920,
     val udpTimeoutMs: Int = 5000,
     val mapDnsEnabled: Boolean = true,
-    // Sing-box integration (Phase 1 & Phase 2 multi-hop chaining)
+    // Xray integration (Phase 1 & Phase 2 multi-hop chaining)
     val singBoxEnabled: Boolean = false,
     val singBoxOnly: Boolean = false,
     val chainMode: ChainMode = ChainMode.SINGBOX_ONLY,
-    // Dedicated Sing-box Engine & Tuning Lab config (independent of Psiphon Go limits)
+    // Dedicated Xray Engine & Tuning Lab config (independent of Psiphon Go limits)
     val sbGoMemLimit: String = "96MiB",
     val sbGoMaxProcs: String = "Auto",
     val sbGoGc: String = "100",

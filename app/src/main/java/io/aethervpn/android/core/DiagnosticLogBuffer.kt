@@ -122,6 +122,8 @@ class DiagnosticLogBuffer(
 
         val shared: DiagnosticLogBuffer by lazy { DiagnosticLogBuffer() }
 
+        private val REDIRECTS_10S_REGEX = Regex("\\bredirects_10s=(\\d+)\\b")
+
         private val COUNTER_KEYS = listOf(
             "ssl-fail" to listOf("ssl_fail", "ssl-fail"),
             "no-answer" to listOf("no-answer", "no_answer"),
@@ -426,6 +428,39 @@ class DiagnosticLogBuffer(
             }
         }
 
+    /**
+     * Exports complete untruncated lines directly from the buffer for Clipboard copy.
+     * - Single category tab: ONLY that exact category's lines with 1-line header
+     *   `[<build>][<core>][<tab>][lines=N]`.
+     * - ALL tab (`category == null`): pinned startup + all categories in chronological order.
+     */
+    fun exportForCopy(
+        buildTag: String,
+        coreLabel: String,
+        category: LogCategory? = null
+    ): String {
+        val (pinnedCopy, ringCopy) = synchronized(lock) {
+            pinnedStartup.toList() to ring.toList()
+        }
+        val tabLabel = category?.label ?: "ALL"
+        val cleanCore = coreLabel.trim().uppercase(Locale.US).ifBlank { "XRAY" }
+        val cleanBuild = buildTag.trim().ifBlank { "debug" }
+        val lines = if (category == null) {
+            mergePinnedAndRing(pinnedCopy, ringCopy).sortedBy { it.timestampMs }
+        } else {
+            ringCopy.filter { it.category == category }
+        }
+        val header = "[$cleanBuild][$cleanCore][$tabLabel][lines=${lines.size}]"
+        if (lines.isEmpty()) return header
+        return buildString {
+            appendLine(header)
+            lines.forEachIndexed { idx, entry ->
+                append(entry.formatFullLine())
+                if (idx < lines.lastIndex) append('\n')
+            }
+        }
+    }
+
     fun clear() = synchronized(lock) {
         pinnedStartup.clear()
         ring.clear()
@@ -451,6 +486,7 @@ class DiagnosticLogBuffer(
 
         val dpiTimeline = ArrayList<String>()
         val errorLines = ArrayList<String>()
+        var redirects10sPeak = 0
 
         for (entry in allOrdered) {
             val lower = entry.message.lowercase(Locale.US)
@@ -459,6 +495,9 @@ class DiagnosticLogBuffer(
                     counters[key] = (counters[key] ?: 0) + entry.repeatCount
                 }
             }
+            REDIRECTS_10S_REGEX.find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { v ->
+                if (v > redirects10sPeak) redirects10sPeak = v
+            }
             if (entry.category == LogCategory.DPI_EVASION) {
                 dpiTimeline.add(entry.formatFullLine())
             }
@@ -466,6 +505,7 @@ class DiagnosticLogBuffer(
                 errorLines.add(entry.formatFullLine())
             }
         }
+        counters["redirects_10s (peak)"] = redirects10sPeak
 
         val cappedTimeline = if (dpiTimeline.size > MAX_TIMELINE_LINES) {
             val head = dpiTimeline.take(40)

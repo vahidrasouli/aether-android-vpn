@@ -641,7 +641,7 @@ func bucketDefaultLevel(bucket string) int32 {
 	switch bucket {
 	case "invalid-spec", "strict-close", "close-decoy":
 		return dpiLogError
-	case "fallback-drop", "fallback-plain", "no-answer", "net-reset", "ssl-fail", "churn", "dns-redirect-fail", "settle-cap", "fallback-decoy", "unrelated-target", "eof-step", "eof-reset":
+	case "fallback-drop", "fallback-plain", "no-answer", "net-reset", "ssl-fail", "churn", "dns-redirect-fail", "dns-redirect-storm", "settle-cap", "fallback-decoy", "unrelated-target", "eof-step", "eof-reset":
 		return dpiLogWarn
 	case "wrap-decoy", "fire-decoy", "sh-classify", "swap-timing", "wrap-step":
 		return dpiLogDebug
@@ -1074,6 +1074,96 @@ func shouldSkipDpiEvasionAddr(addr string, skipPort80 bool) bool {
 	return false
 }
 
+const (
+	dnsRedirectStormWindow    = 10 * time.Second
+	dnsRedirectStormThreshold = 200
+	dnsRedirectStormCooldown  = 30 * time.Second
+)
+
+type dnsRedirectStormBucket struct {
+	windowStart time.Time
+	count       int
+	lastWarn    time.Time
+}
+
+var (
+	dpiEvasionRedirectMu    sync.Mutex
+	dpiEvasionRedirectStats = make(map[string]*dnsRedirectStormBucket)
+	dpiEvasionRedirects10s  atomic.Int64
+)
+
+// recordDpiEvasionRedirect tracks redirects per host in a 10s window and signals once
+// when a reconnect storm exceeds dnsRedirectStormThreshold.
+func recordDpiEvasionRedirect(host string, now time.Time) (count10s int, storm bool) {
+	if host == "" {
+		host = "*"
+	}
+	dpiEvasionRedirectMu.Lock()
+	defer dpiEvasionRedirectMu.Unlock()
+	if len(dpiEvasionRedirectStats) > 256 {
+		for k, v := range dpiEvasionRedirectStats {
+			if now.Sub(v.windowStart) > dnsRedirectStormWindow*2 {
+				delete(dpiEvasionRedirectStats, k)
+			}
+		}
+		if len(dpiEvasionRedirectStats) > 256 {
+			clear(dpiEvasionRedirectStats)
+		}
+	}
+	b, ok := dpiEvasionRedirectStats[host]
+	if !ok || now.Sub(b.windowStart) >= dnsRedirectStormWindow {
+		b = &dnsRedirectStormBucket{windowStart: now}
+		dpiEvasionRedirectStats[host] = b
+	}
+	b.count++
+	count10s = b.count
+	dpiEvasionRedirects10s.Store(int64(count10s))
+	if b.count > dnsRedirectStormThreshold && (b.lastWarn.IsZero() || now.Sub(b.lastWarn) >= dnsRedirectStormCooldown) {
+		b.lastWarn = now
+		storm = true
+	}
+	return count10s, storm
+}
+
+func currentRedirects10s() int64 {
+	return dpiEvasionRedirects10s.Load()
+}
+
+func resetDpiEvasionRedirectStats() {
+	dpiEvasionRedirectMu.Lock()
+	clear(dpiEvasionRedirectStats)
+	dpiEvasionRedirectMu.Unlock()
+	dpiEvasionRedirects10s.Store(0)
+}
+
+// rotateDpiEvasionPinnedIP marks the failing pinned IP unhealthy and rotates to another candidate.
+func rotateDpiEvasionPinnedIP(domain string, failing netip.Addr, addrs []netip.Addr, preferIPv6 bool) (netip.Addr, bool) {
+	if !failing.IsValid() {
+		return netip.Addr{}, false
+	}
+	recordDpiEvasionIPStats(failing.String(), 0, 0, 0, true)
+	recordDpiEvasionIPStats(failing.String(), 0, 0, 0, true)
+	alt := make([]netip.Addr, 0, len(addrs))
+	for _, a := range addrs {
+		if a.IsValid() && a.Unmap() != failing.Unmap() {
+			alt = append(alt, a)
+		}
+	}
+	if len(alt) == 0 {
+		dpiEvasionIPCacheMu.Lock()
+		delete(dpiEvasionPinnedIP, domain)
+		dpiEvasionIPCacheMu.Unlock()
+		return netip.Addr{}, false
+	}
+	chosen, ok := pickDpiEvasionAddrForDomain(domain, alt, preferIPv6)
+	if ok && domain != "" {
+		dpiEvasionIPCacheMu.Lock()
+		dpiEvasionPinnedIP[domain] = chosen
+		dpiEvasionIPCacheMu.Unlock()
+	}
+	return chosen, ok
+}
+
 // resolveDpiEvasionTarget redirects the TCP dial destination IP to the resolved IP of the
 // decoy domain ONLY when the configured spec explicitly starts with "dns." (dnsRedirect=true).
 // Original port and TLS SNI/WS Host remain untouched. On DNS failure or timeout it falls back
@@ -1098,9 +1188,27 @@ func resolveDpiEvasionTarget(ctx context.Context, origAddr string, preferIPv6 bo
 	if !ok {
 		return netip.Addr{}, false
 	}
-	_, port, splitErr := net.SplitHostPort(origAddr)
+	origHost, port, splitErr := net.SplitHostPort(origAddr)
 	if splitErr != nil || port == "" {
+		origHost = origAddr
 		port = "0"
+	}
+	if count10s, storm := recordDpiEvasionRedirect(origHost, time.Now()); storm {
+		epoch, iface, netType := currentNetContext()
+		if iface == "" {
+			iface = "-"
+		}
+		if netType == "" {
+			netType = "-"
+		}
+		rotated, rotatedOK := rotateDpiEvasionPinnedIP(cfg.sni, chosen, addrs, preferIPv6)
+		if rotatedOK {
+			chosen = rotated
+		}
+		dpiEvasionDropCache.activatePlainFallbackIfUnverified(chosen.String(), "dns_redirect_storm")
+		logDpiEvasionThrottled("dns-redirect-storm",
+			"lvl=WARN comp=dns-redirect-storm epoch=%d iface=%s net_type=%s host=%s sni=%s resolved=%s redirects_10s=%d rotated=%t reason=reconnect_storm",
+			epoch, iface, netType, origHost, cfg.sni, net.JoinHostPort(chosen.String(), port), count10s, rotatedOK)
 	}
 	logDpiEvasionThrottled("dns-redirect", "dns-redirect target=%s resolved=%s sni=%s",
 		origAddr, net.JoinHostPort(chosen.String(), port), cfg.sni)
@@ -2563,6 +2671,32 @@ func (dc *ttlCache) worked(host, drop string, usedTtl int) {
 // workedWithReason clears failure counters for the drop mode that completed a verified TLS handshake.
 // For drop="ttl", eofFails is only cleared when usedTtl matches the current entry TTL (or either is 0),
 // preventing an in-flight connection with a stale TTL from resetting EOF tracking after eof-step.
+// diagFields returns compact diagnostic counters for ssl-fail/fallback-drop/eof-reset/fallback-plain.
+func (dc *ttlCache) diagFields(host string, rttMs int64, reason string) string {
+	var plainRemS, ipoptCdS, ttlFails, ipoptFails, eofFails int64
+	if host != "" {
+		now := time.Now()
+		dc.mu.RLock()
+		if e, ok := dc.entries[host]; ok {
+			if !e.plainUntil.IsZero() && now.Before(e.plainUntil) {
+				plainRemS = int64(e.plainUntil.Sub(now).Seconds())
+			}
+			if !e.ipoptCooldownUntil.IsZero() && now.Before(e.ipoptCooldownUntil) {
+				ipoptCdS = int64(e.ipoptCooldownUntil.Sub(now).Seconds())
+			}
+			ttlFails = int64(e.ttlFails)
+			ipoptFails = int64(e.ipoptFails)
+			eofFails = int64(e.eofFails)
+		}
+		dc.mu.RUnlock()
+	}
+	if reason == "" {
+		reason = "-"
+	}
+	return fmt.Sprintf("rtt_ms=%d plain_rem_s=%d ipopt_cd_s=%d ttl_fails=%d ipopt_fails=%d eof_fails=%d redirects_10s=%d reason=%s",
+		rttMs, plainRemS, ipoptCdS, ttlFails, ipoptFails, eofFails, currentRedirects10s(), reason)
+}
+
 func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason string) {
 	if host == "" {
 		return
@@ -2584,9 +2718,13 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 		if e.eofFails > 0 && (e.ttl == 0 || usedTtl == 0 || usedTtl == e.ttl) {
 			oldEOF := e.eofFails
 			e.eofFails = 0
+			epoch, iface, _ := currentNetContext()
+			if iface == "" {
+				iface = "-"
+			}
 			logDpiEvasionThrottled("eof-reset",
-				"eof-reset host=%s drop=%s old_eof_fails=%d used_ttl=%d cur_ttl=%d reason=%s",
-				host, drop, oldEOF, usedTtl, e.ttl, reason)
+				"lvl=WARN comp=eof-reset epoch=%d iface=%s host=%s drop=%s old_eof_fails=%d used_ttl=%d cur_ttl=%d ttl_fails=%d ipopt_fails=%d eof_fails=0 redirects_10s=%d reason=%s",
+				epoch, iface, host, drop, oldEOF, usedTtl, e.ttl, e.ttlFails, e.ipoptFails, currentRedirects10s(), reason)
 		}
 		if e.ttl == 0 && usedTtl >= 1 && usedTtl <= 255 {
 			e.ttl = usedTtl
@@ -2645,7 +2783,7 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 			// If ipopt is in cooldown after failing with rx_bytes=0, recover back to verified ttl
 			// instead of dead-looping into ipopt.
 			if !ipv6 && dc.isIPOptInCooldownLocked(e, now) {
-				if e.ttlVerified && e.verifiedTtl >= 1 {
+				if e.ttlVerified && e.verifiedTtl >= 1 && e.eofFails < ttlStrikeLimit {
 					delete(e.struck, "ttl")
 					e.ttlFails = 0
 					e.eofFails = 0
@@ -2658,8 +2796,11 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 					e.drop = "md5"
 					return "md5", true, false
 				}
-				dc.forgiveLocked(host)
-				return "ttl", false, true
+				epoch, _, _ := currentNetContext()
+				e.ttlVerified = false
+				e.struck["ttl"] = true
+				dc.setPlainFallbackLocked(e, now, epoch, "eof_ipopt_cooldown_exhausted")
+				return "plain", true, false
 			}
 			e.struck["ttl"] = true
 			if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
@@ -2669,6 +2810,12 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 			if md5OK && !dc.isStruckLocked(e, "md5") {
 				e.drop = "md5"
 				return "md5", true, false
+			}
+			if dc.isStruckLocked(e, "ipopt") || dc.isIPOptInCooldownLocked(e, now) {
+				epoch, _, _ := currentNetContext()
+				e.ttlVerified = false
+				dc.setPlainFallbackLocked(e, now, epoch, "eof_ipopt_forgive_exhausted")
+				return "plain", true, false
 			}
 			dc.forgiveLocked(host)
 			return "ttl", false, true
@@ -2682,6 +2829,12 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 				e.drop = "md5"
 				return "md5", true, false
 			}
+			if dc.isStruckLocked(e, "ttl") || e.ttlFails >= ttlStrikeLimit || e.eofFails >= ttlStrikeLimit {
+				epoch, _, _ := currentNetContext()
+				e.ttlVerified = false
+				dc.setPlainFallbackLocked(e, now, epoch, "eof_ipopt_forgive_exhausted")
+				return "plain", true, false
+			}
 			if e.ttlVerified && e.verifiedTtl >= 1 {
 				delete(e.struck, "ttl")
 				e.ttlFails = 0
@@ -2694,8 +2847,10 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 				e.drop = "ttl"
 				return "ttl", true, false
 			}
-			dc.forgiveLocked(host)
-			return "ttl", false, true
+			epoch, _, _ := currentNetContext()
+			e.ttlVerified = false
+			dc.setPlainFallbackLocked(e, now, epoch, "eof_ipopt_forgive_exhausted")
+			return "plain", true, false
 		}
 	case "md5":
 		e.md5Fails++
@@ -2880,9 +3035,13 @@ func (dc *ttlCache) forgiveLocked(host string) {
 	if e.eofFails > 0 {
 		oldEOF := e.eofFails
 		e.eofFails = 0
+		epoch, iface, _ := currentNetContext()
+		if iface == "" {
+			iface = "-"
+		}
 		logDpiEvasionThrottled("eof-reset",
-			"eof-reset host=%s drop=%s old_eof_fails=%d used_ttl=0 cur_ttl=%d reason=forgive",
-			host, e.drop, oldEOF, e.ttl)
+			"lvl=WARN comp=eof-reset epoch=%d iface=%s host=%s drop=%s old_eof_fails=%d used_ttl=0 cur_ttl=%d ttl_fails=%d ipopt_fails=%d eof_fails=0 redirects_10s=%d reason=forgive",
+			epoch, iface, host, e.drop, oldEOF, e.ttl, e.ttlFails, e.ipoptFails, currentRedirects10s())
 	}
 	e.drop = "ttl"
 	if e.ttl > 1 {
@@ -3536,9 +3695,17 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 	}
 	rx := c.rxBytes.Load()
 	errClass := classifySSLError(err, rx, rst, c.sawAlert.Load())
+	if errClass == "alert" {
+		c.sawAlert.Store(true)
+	}
+	var rttMs int64
+	if att.hasBaseline && att.baseInfo != nil {
+		rttMs = int64(att.baseInfo.Rtt) / 1000
+	}
+	diag := dpiEvasionDropCache.diagFields(att.host, rttMs, errClass)
 	logDpiEvasionThrottled("ssl-fail",
-		"ssl_fail conn_id=%d net_epoch=%d iface=%s net_type=%s dst_ip=%s real_sni=%s decoy_sni=%s path=%s eff_ttl=%d hops=%d swap_ms=%d settle_ms=%d rx_bytes=%d rst=%t match=%s err_class=%s",
-		c.connID, epoch, iface, netType, att.host, realSni, att.sni, path, att.ttl, att.hops, att.swapMs, att.settleMs, rx, rst, match, errClass)
+		"lvl=WARN comp=ssl-fail epoch=%d iface=%s net_type=%s ssl_fail conn_id=%d dst_ip=%s real_sni=%s decoy_sni=%s path=%s eff_ttl=%d hops=%d swap_ms=%d settle_ms=%d rx_bytes=%d rst=%t match=%s err_class=%s %s",
+		epoch, iface, netType, c.connID, att.host, realSni, att.sni, path, att.ttl, att.hops, att.swapMs, att.settleMs, rx, rst, match, errClass, diag)
 	if errClass == "eof" && rx == 0 && !rst && c.allowFallback {
 		switch att.drop {
 		case "ttl":
@@ -3550,13 +3717,25 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 			}
 			// Escalate away from memfd+ttl on repeated EOF with rx_bytes=0 (or when TTL cannot step further).
 			nextDrop, fellBack, forgiven := dpiEvasionDropCache.failedWithCaps(att.host, "ttl", true, c.ipv6, dpiEvasionMD5Supported())
-			if fellBack || forgiven {
-				logDpiEvasionThrottled("fallback-drop", "fallback-drop tcp=%v sni=%s from=ttl to=%s forgiven=%t reason=eof",
-					c.RemoteAddr(), att.sni, nextDrop, forgiven)
-				if forgiven && dpiEvasionDropCache.activatePlainFallbackIfUnverified(att.host, "eof_exhausted") {
+			if nextDrop == "plain" {
+				_, plainReason := dpiEvasionDropCache.shouldBypassPlain(att.host, "auto")
+				if plainReason == "" {
+					plainReason = "eof_ipopt_cooldown_exhausted"
+				}
+				logDpiEvasionThrottled("fallback-plain",
+					"lvl=WARN comp=fallback-plain epoch=%d iface=%s net_type=%s host=%s sni=%s ttl_s=%d %s",
+					epoch, iface, netType, att.host, att.sni, int(plainFallbackTTL.Seconds()),
+					dpiEvasionDropCache.diagFields(att.host, rttMs, plainReason))
+			} else if fellBack || forgiven {
+				logDpiEvasionThrottled("fallback-drop",
+					"lvl=WARN comp=fallback-drop epoch=%d iface=%s tcp=%v sni=%s from=ttl to=%s forgiven=%t %s",
+					epoch, iface, c.RemoteAddr(), att.sni, nextDrop, forgiven,
+					dpiEvasionDropCache.diagFields(att.host, rttMs, "eof"))
+				if forgiven && dpiEvasionDropCache.activatePlainFallbackIfUnverified(att.host, "eof_ipopt_forgive_exhausted") {
 					logDpiEvasionThrottled("fallback-plain",
-						"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=eof_exhausted ttl_s=%d",
-						att.host, att.sni, iface, netType, int(plainFallbackTTL.Seconds()))
+						"lvl=WARN comp=fallback-plain epoch=%d iface=%s net_type=%s host=%s sni=%s ttl_s=%d %s",
+						epoch, iface, netType, att.host, att.sni, int(plainFallbackTTL.Seconds()),
+						dpiEvasionDropCache.diagFields(att.host, rttMs, "eof_ipopt_forgive_exhausted"))
 				}
 			}
 		case "ipopt":
@@ -3567,21 +3746,27 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 					plainReason = "eof_ttl_ipopt"
 				}
 				logDpiEvasionThrottled("fallback-plain",
-					"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=%s ttl_s=%d",
-					att.host, att.sni, iface, netType, plainReason, int(plainFallbackTTL.Seconds()))
+					"lvl=WARN comp=fallback-plain epoch=%d iface=%s net_type=%s host=%s sni=%s ttl_s=%d %s",
+					epoch, iface, netType, att.host, att.sni, int(plainFallbackTTL.Seconds()),
+					dpiEvasionDropCache.diagFields(att.host, rttMs, plainReason))
 			} else if fellBack || forgiven {
-				logDpiEvasionThrottled("fallback-drop", "fallback-drop tcp=%v sni=%s from=ipopt to=%s forgiven=%t reason=eof_cooldown",
-					c.RemoteAddr(), att.sni, nextDrop, forgiven)
+				logDpiEvasionThrottled("fallback-drop",
+					"lvl=WARN comp=fallback-drop epoch=%d iface=%s tcp=%v sni=%s from=ipopt to=%s forgiven=%t %s",
+					epoch, iface, c.RemoteAddr(), att.sni, nextDrop, forgiven,
+					dpiEvasionDropCache.diagFields(att.host, rttMs, "eof_cooldown"))
 			}
 		case "md5":
 			nextDrop, fellBack, forgiven := dpiEvasionDropCache.failedWithCaps(att.host, att.drop, true, c.ipv6, dpiEvasionMD5Supported())
 			if fellBack || forgiven {
-				logDpiEvasionThrottled("fallback-drop", "fallback-drop tcp=%v sni=%s from=%s to=%s forgiven=%t reason=eof",
-					c.RemoteAddr(), att.sni, att.drop, nextDrop, forgiven)
+				logDpiEvasionThrottled("fallback-drop",
+					"lvl=WARN comp=fallback-drop epoch=%d iface=%s tcp=%v sni=%s from=%s to=%s forgiven=%t %s",
+					epoch, iface, c.RemoteAddr(), att.sni, att.drop, nextDrop, forgiven,
+					dpiEvasionDropCache.diagFields(att.host, rttMs, "eof"))
 				if forgiven && dpiEvasionDropCache.activatePlainFallbackIfUnverified(att.host, "eof_ttl_ipopt_md5") {
 					logDpiEvasionThrottled("fallback-plain",
-						"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=eof_ttl_ipopt_md5 ttl_s=%d",
-						att.host, att.sni, iface, netType, int(plainFallbackTTL.Seconds()))
+						"lvl=WARN comp=fallback-plain epoch=%d iface=%s net_type=%s host=%s sni=%s ttl_s=%d %s",
+						epoch, iface, netType, att.host, att.sni, int(plainFallbackTTL.Seconds()),
+						dpiEvasionDropCache.diagFields(att.host, rttMs, "eof_ttl_ipopt_md5"))
 				}
 			}
 		}
@@ -3590,12 +3775,14 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 		if fellBack {
 			if nextDrop == "plain" {
 				logDpiEvasionThrottled("fallback-plain",
-					"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=%s ttl_s=%d",
-					att.host, att.sni, iface, netType, fbReason, int(plainFallbackTTL.Seconds()))
+					"lvl=WARN comp=fallback-plain epoch=%d iface=%s net_type=%s host=%s sni=%s ttl_s=%d %s",
+					epoch, iface, netType, att.host, att.sni, int(plainFallbackTTL.Seconds()),
+					dpiEvasionDropCache.diagFields(att.host, rttMs, fbReason))
 			} else {
 				logDpiEvasionThrottled("fallback-drop",
-					"fallback-drop tcp=%v sni=%s from=ttl to=%s forgiven=false reason=%s",
-					c.RemoteAddr(), att.sni, nextDrop, fbReason)
+					"lvl=WARN comp=fallback-drop epoch=%d iface=%s tcp=%v sni=%s from=ttl to=%s forgiven=false %s",
+					epoch, iface, c.RemoteAddr(), att.sni, nextDrop,
+					dpiEvasionDropCache.diagFields(att.host, rttMs, fbReason))
 			}
 		}
 	}
@@ -3663,7 +3850,9 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 					c.stopVerdictTimer()
 				}
 			} else if c.realHelloVerified.Load() {
-				if !c.sawAlert.Load() && err == nil {
+				matchStr, _ := c.lastMatch.Load().(string)
+				fatalAlert := c.sawAlert.Load() || (c.rxBytes.Load() <= 16 && matchStr == "neither")
+				if !fatalAlert && err == nil {
 					shEnd := c.shRecordEnd.Load()
 					hasExtraBytes := shEnd > 0 && c.rxBytes.Load() > shEnd
 					subsequentRead := wasChecked && n > 0
