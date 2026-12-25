@@ -4450,17 +4450,14 @@ func (c *decoySniConn) emitConnTrace(stage, reason string) {
 		return
 	}
 	dstIP := c.host
-	if dstIP == "" && c.RemoteAddr() != nil {
-		dstIP = c.RemoteAddr().String()
-	}
-	if dstIP == "" {
-		dstIP = "-"
-	}
 	realSni := "-"
 	dropMode := c.drop
 	effTtl := c.ttl
 	measuredHops := c.cachedHops
 	if att := c.attempt.Load(); att != nil {
+		if dstIP == "" && att.host != "" {
+			dstIP = att.host
+		}
 		if att.realSni != "" {
 			realSni = att.realSni
 		}
@@ -4473,6 +4470,9 @@ func (c *decoySniConn) emitConnTrace(stage, reason string) {
 		if att.hops > 0 {
 			measuredHops = att.hops
 		}
+	}
+	if dstIP == "" {
+		dstIP = "-"
 	}
 	if dropMode == "" {
 		dropMode = "-"
