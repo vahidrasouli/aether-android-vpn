@@ -2921,18 +2921,24 @@ func TestDpiEvasionSmartInitialEffTTLAndPersistedProfile(t *testing.T) {
 	dc.recordMeasuredForSNI("172.64.155.209", "chatgpt.com", 13)
 	dc.workedWithReason("172.64.155.209", "ttl", 11, "verified_reply")
 
-	// Rotating to another IP on the same (iface, netType, hops) reuses the proven good_ttl (clamped <= hops-2).
+	// Rotating to another IP on the same (iface, netType, hops) reuses the proven good_ttl (clamped <= min(cfgTtl, hops-2)).
 	dc.recordMeasuredForSNI("104.18.32.47", "chatgpt.com", 13)
-	if drop, ttl, hops := dc.pickDropWithHopsForSNI("104.18.32.47", "chatgpt.com", "auto", 10, false, true); drop != "ttl" || ttl != 11 || hops != 13 {
-		t.Fatalf("expected shared good_ttl=11 on rotated IP, got (%s, %d, %d)", drop, ttl, hops)
+	if drop, ttl, hops := dc.pickDropWithHopsForSNI("104.18.32.47", "chatgpt.com", "auto", 12, false, true); drop != "ttl" || ttl != 11 || hops != 13 {
+		t.Fatalf("expected shared good_ttl=11 on rotated IP with cfgTtl=12, got (%s, %d, %d)", drop, ttl, hops)
+	}
+	if drop, ttl, hops := dc.pickDropWithHopsForSNI("104.18.32.47", "chatgpt.com", "auto", 10, false, true); drop != "ttl" || ttl != 10 || hops != 13 {
+		t.Fatalf("expected good_ttl=11 capped to cfgTtl=10, got (%s, %d, %d)", drop, ttl, hops)
 	}
 
-	// A fresh ttlCache loading the same profile file recovers good_ttl=11 without re-probing.
+	// A fresh ttlCache loading the same profile file recovers good_ttl=11 without re-probing (clamped <= min(cfgTtl, hops-2)).
 	dc2 := newTTLCache(16)
 	dc2.profilePath = profileFile
 	dc2.recordMeasuredForSNI("104.18.33.47", "chatgpt.com", 13)
-	if _, ttl := dc2.pickDrop("104.18.33.47", "auto", 10, false, true); ttl != 11 {
-		t.Fatalf("expected persisted good_ttl=11 after reload, got %d", ttl)
+	if _, ttl := dc2.pickDrop("104.18.33.47", "auto", 12, false, true); ttl != 11 {
+		t.Fatalf("expected persisted good_ttl=11 after reload with cfgTtl=12, got %d", ttl)
+	}
+	if _, ttl := dc2.pickDrop("104.18.33.47", "auto", 10, false, true); ttl != 10 {
+		t.Fatalf("expected persisted good_ttl=11 capped to cfgTtl=10 after reload, got %d", ttl)
 	}
 
 	// Consecutive handshake failures evict the persisted good_ttl entry.
