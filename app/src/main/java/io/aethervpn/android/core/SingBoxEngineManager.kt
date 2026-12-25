@@ -166,7 +166,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         // Allow Xray/HEV listener to bind before issuing the first SOCKS5 readiness probe.
         delay(INITIAL_READINESS_DELAY_MS)
         val deadline = System.currentTimeMillis() + effectiveReadinessTimeoutMs
-        var backoffMs = 100L
+        var backoffMs = 50L
         var attempts = 0
         while (System.currentTimeMillis() < deadline && attempts < MAX_READINESS_ATTEMPTS) {
             attempts++
@@ -181,7 +181,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 return Result.success(Unit)
             }
             delay(backoffMs)
-            backoffMs = (backoffMs + 50L).coerceAtMost(350L)
+            backoffMs = (backoffMs + 30L).coerceAtMost(250L)
         }
 
         stop()
@@ -237,7 +237,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
 
     companion object {
         internal const val STOP_GRACE_MS = 150L
-        internal const val INITIAL_READINESS_DELAY_MS = 150L
+        internal const val INITIAL_READINESS_DELAY_MS = 50L
         internal const val MAX_READINESS_ATTEMPTS = 100
         internal const val DEFAULT_READINESS_TIMEOUT_MS = 15_000L
         internal const val REMOTE_RULESET_READINESS_TIMEOUT_MS = 40_000L

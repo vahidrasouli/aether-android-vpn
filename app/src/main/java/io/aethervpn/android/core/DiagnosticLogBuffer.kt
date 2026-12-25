@@ -169,8 +169,23 @@ class DiagnosticLogBuffer(
             "connection refused",
             "timed out",
             "timeout",
-            "crash",
             "exited"
+        )
+
+        private val CRASH_WORD_REGEX = Regex("\\bcrash(?:ed|ing)?\\b")
+
+        private val ACCEPTED_TRAFFIC_ERROR_MARKERS = listOf(
+            "rejected",
+            "failed",
+            "error",
+            "exception",
+            "fatal",
+            "ssl_fail",
+            "sslhandshake",
+            "connection reset",
+            "connection refused",
+            "timed out",
+            "timeout"
         )
 
         private val DPI_KEYWORDS = listOf(
@@ -247,10 +262,16 @@ class DiagnosticLogBuffer(
         fun classifyCategory(tag: String, message: String): LogCategory {
             val t = tag.trim().lowercase(Locale.US)
             val m = message.lowercase(Locale.US)
+            val isAcceptedTraffic = m.contains("accepted tcp:") || m.contains("accepted udp:")
+            val isError = if (isAcceptedTraffic) {
+                ACCEPTED_TRAFFIC_ERROR_MARKERS.any { m.contains(it) }
+            } else {
+                ERROR_KEYWORDS.any { m.contains(it) } || CRASH_WORD_REGEX.containsMatchIn(m)
+            }
             return when {
                 t == "update" || t == "updater" || m.contains("split delta") || m.contains("xraydelta") -> LogCategory.UPDATER
                 DPI_KEYWORDS.any { m.contains(it) } || t == "dpievasion" -> LogCategory.DPI_EVASION
-                ERROR_KEYWORDS.any { m.contains(it) } -> LogCategory.ERROR
+                isError -> LogCategory.ERROR
                 t == "tunnel" || t == "hev" || t == "tun" || t == "chain" || t == "network" -> LogCategory.TUNNEL
                 t == "xray" || m.contains("xray-core") -> LogCategory.XRAY
                 else -> LogCategory.SYSTEM

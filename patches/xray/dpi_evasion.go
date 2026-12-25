@@ -80,8 +80,9 @@ const (
 	// TLS alert content type
 	tlsRecordAlert = 0x15
 	// Upstream hops.go constants.
-	hopLast         = 30
-	hopFineTries    = 2
+	hopLast            = 30
+	hopOutlierMaxDelta = 6
+	hopFineTries       = 2
 	hopWait         = 2500 * time.Millisecond
 	hopWaitMin      = 400 * time.Millisecond
 	hopWaitMax      = 2500 * time.Millisecond
@@ -687,7 +688,7 @@ func bucketDefaultLevel(bucket string) int32 {
 	switch bucket {
 	case "invalid-spec", "strict-close", "close-decoy":
 		return dpiLogError
-	case "fallback-drop", "fallback-plain", "no-answer", "net-reset", "ssl-fail", "churn", "dns-redirect-fail", "dns-redirect-storm", "settle-cap", "fallback-decoy", "unrelated-target", "eof-step", "eof-reset":
+	case "fallback-drop", "fallback-plain", "no-answer", "net-reset", "ssl-fail", "churn", "dns-redirect-fail", "dns-redirect-storm", "settle-cap", "fallback-decoy", "unrelated-target", "eof-step", "eof-reset", "hops-outlier":
 		return dpiLogWarn
 	case "wrap-decoy", "fire-decoy", "sh-classify", "swap-timing", "wrap-step":
 		return dpiLogDebug
@@ -1121,12 +1122,12 @@ func shouldSkipDpiEvasionAddr(addr string, skipPort80 bool) bool {
 }
 
 const (
-	dnsRedirectStormWindow    = 10 * time.Second
-	dnsRedirectStormThreshold = 200
-	dnsRedirectStormCooldown        = 8 * time.Second
+	dnsRedirectStormWindow          = 10 * time.Second
+	dnsRedirectStormThreshold       = 400
+	dnsRedirectStormCooldown        = 15 * time.Second
 	dnsRedirectStormBackoffMax      = 60 * time.Second
 	dnsRedirectStormSummaryInterval = 10 * time.Second
-	dnsRedirectStickyLockTTL        = 20 * time.Second
+	dnsRedirectStickyLockTTL        = 60 * time.Second
 	dnsRedirectFailedIPCooldown     = 45 * time.Second
 )
 
@@ -1429,13 +1430,12 @@ func resolveDpiEvasionTarget(ctx context.Context, origAddr string, preferIPv6 bo
 		if netType == "" {
 			netType = "-"
 		}
-		rotated, rotatedOK := rotateDpiEvasionCoalesced(origHost, cfg.sni, chosen, addrs, preferIPv6, now)
-		if rotated.IsValid() && rotated != chosen {
-			chosen = rotated
-		}
+		// Keep the active pinned IP sticky during volume-only reconnect storms so
+		// persistent sessions (e.g. Telegram/streaming) are not needlessly rotated.
+		setStickyTargetIP(origHost, chosen, netip.Addr{}, now)
 		logDpiEvasionThrottled("dns-redirect-storm",
-			"net_type=%s host=%s sni=%s resolved=%s redirects_10s=%d rotated=%t reason=reconnect_storm",
-			netType, origHost, cfg.sni, net.JoinHostPort(chosen.String(), port), count10s, rotatedOK)
+			"net_type=%s host=%s sni=%s resolved=%s redirects_10s=%d rotated=false reason=reconnect_storm",
+			netType, origHost, cfg.sni, net.JoinHostPort(chosen.String(), port), count10s)
 	} else if count10s > dnsRedirectStormThreshold {
 		maybeLogStormSummary(now)
 		return chosen, true
@@ -2401,6 +2401,7 @@ type goodTTLKey struct {
 
 type goodTTLEntry struct {
 	TTL       int       `json:"ttl"`
+	Drop      string    `json:"drop,omitempty"`
 	Fails     int       `json:"-"`
 	UpdatedAt time.Time `json:"updated_at,omitempty"`
 }
@@ -2410,6 +2411,7 @@ type persistedTTLProfileEntry struct {
 	Iface        string    `json:"iface"`
 	MeasuredHops int       `json:"measured_hops"`
 	GoodTTL      int       `json:"good_ttl"`
+	GoodDrop     string    `json:"good_drop,omitempty"`
 	UpdatedAt    time.Time `json:"updated_at,omitempty"`
 }
 
@@ -2484,12 +2486,13 @@ func (dc *ttlCache) loadProfileLocked() {
 		dc.goodTTLs = make(map[goodTTLKey]*goodTTLEntry)
 	}
 	for _, it := range items {
-		if it.MeasuredHops < 1 || it.MeasuredHops > hopLast || it.GoodTTL < 1 || it.GoodTTL > 255 {
+		if it.MeasuredHops < 1 || it.MeasuredHops >= hopLast || it.GoodTTL < 1 || it.GoodTTL > 255 {
 			continue
 		}
 		k := goodTTLKey{iface: it.Iface, netType: it.NetType, hops: it.MeasuredHops}
 		dc.goodTTLs[k] = &goodTTLEntry{
 			TTL:       it.GoodTTL,
+			Drop:      it.GoodDrop,
 			UpdatedAt: it.UpdatedAt,
 		}
 	}
@@ -2511,7 +2514,7 @@ func (dc *ttlCache) saveProfileLocked() {
 	}
 	items := make([]persistedTTLProfileEntry, 0, len(dc.goodTTLs))
 	for k, v := range dc.goodTTLs {
-		if v == nil || v.TTL < 1 || v.TTL > 255 || k.hops < 1 {
+		if v == nil || v.TTL < 1 || v.TTL > 255 || k.hops < 1 || k.hops >= hopLast {
 			continue
 		}
 		items = append(items, persistedTTLProfileEntry{
@@ -2519,6 +2522,7 @@ func (dc *ttlCache) saveProfileLocked() {
 			Iface:        k.iface,
 			MeasuredHops: k.hops,
 			GoodTTL:      v.TTL,
+			GoodDrop:     v.Drop,
 			UpdatedAt:    v.UpdatedAt,
 		})
 	}
@@ -2569,8 +2573,39 @@ func (dc *ttlCache) lookupGoodTTLLocked(iface, netType string, hops int) (int, b
 	return 0, false
 }
 
+func (dc *ttlCache) lookupLastGoodProfileLocked(iface, netType string) (hops int, ttl int, drop string, ok bool) {
+	dc.ensureProfileLoadedLocked()
+	if len(dc.goodTTLs) == 0 {
+		return 0, 0, "", false
+	}
+	var bestTime time.Time
+	for k, g := range dc.goodTTLs {
+		if g == nil || g.TTL < 1 || g.TTL > 255 || k.hops < 1 || k.hops >= hopLast {
+			continue
+		}
+		if iface != "" && k.iface != iface {
+			continue
+		}
+		if netType != "" && k.netType != netType {
+			continue
+		}
+		if !ok || g.UpdatedAt.After(bestTime) {
+			hops = k.hops
+			ttl = g.TTL
+			drop = g.Drop
+			bestTime = g.UpdatedAt
+			ok = true
+		}
+	}
+	return hops, ttl, drop, ok
+}
+
 func (dc *ttlCache) recordGoodTTLLocked(iface, netType string, hops, ttl int) {
-	if hops <= 0 || hops > hopLast || ttl < 1 || ttl > 255 {
+	dc.recordGoodProfileLocked(iface, netType, hops, ttl, "ttl")
+}
+
+func (dc *ttlCache) recordGoodProfileLocked(iface, netType string, hops, ttl int, drop string) {
+	if hops <= 0 || hops >= hopLast || ttl < 1 || ttl > 255 {
 		return
 	}
 	dc.ensureProfileLoadedLocked()
@@ -2581,16 +2616,20 @@ func (dc *ttlCache) recordGoodTTLLocked(iface, netType string, hops, ttl int) {
 	cur, ok := dc.goodTTLs[k]
 	if ok && cur != nil {
 		cur.Fails = 0
-		if cur.TTL == ttl {
+		if cur.TTL == ttl && (drop == "" || cur.Drop == drop) {
 			return
 		}
 		cur.TTL = ttl
+		if drop != "" {
+			cur.Drop = drop
+		}
 		cur.UpdatedAt = time.Now()
 		dc.saveProfileLocked()
 		return
 	}
 	dc.goodTTLs[k] = &goodTTLEntry{
 		TTL:       ttl,
+		Drop:      drop,
 		UpdatedAt: time.Now(),
 	}
 	dc.saveProfileLocked()
@@ -2853,18 +2892,27 @@ func (dc *ttlCache) recordMeasured(host string, hops int) int {
 // When initial hops arrive or eff_ttl changes from the previous value, any active
 // fallback strike on "ttl" is cleared so drop=ttl is re-tested once with the new TTL.
 func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
-	if host == "" || hops < 1 || hops > hopLast {
+	if host == "" || hops < 1 || hops >= hopLast {
+		if host != "" && hops >= hopLast {
+			logDpiEvasionThrottled("hops-outlier", "hops-outlier host=%s measured=%d reason=hit_probe_ceiling", host, hops)
+		}
 		return 0
 	}
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	e := dc.getOrCreateLocked(host)
+	curEpoch := dpiEvasionNetEpoch.Load()
+	if !e.guessed && e.hops > 0 && e.hops < hopLast && e.measuredEpoch == curEpoch && hops-e.hops > hopOutlierMaxDelta {
+		logDpiEvasionThrottled("hops-outlier", "hops-outlier host=%s measured=%d baseline=%d eff_ttl=%d reason=sharp_spike",
+			host, hops, e.hops, e.ttl)
+		return 0
+	}
 	prevTtl := e.ttl
 	hadMeasured := !e.guessed && e.hops > 0
 	e.hops = hops
 	e.guessed = false
 	e.gone = 0
-	e.measuredEpoch = dpiEvasionNetEpoch.Load()
+	e.measuredEpoch = curEpoch
 	_, iface, netType := currentNetContext()
 	if e.margin < 1 {
 		e.margin = 1
@@ -2879,7 +2927,7 @@ func (dc *ttlCache) recordMeasuredForSNI(host, sni string, hops int) int {
 		delete(e.struck, "ttl")
 		e.ttlFails = 0
 		e.bad = 0
-		if e.drop == "" || e.drop == "ipopt" || e.drop == "md5" {
+		if e.drop == "" || ((e.drop == "ipopt" || e.drop == "md5") && eff != prevTtl) {
 			e.drop = "ttl"
 		}
 	}
@@ -3024,6 +3072,18 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 			e.margin = h.margin
 			e.ttl = seedTTL
 			e.guessed = true
+		}
+	}
+	// Fast startup: seed (eff_ttl, drop) from the last known working persisted profile
+	// for this (iface, netType) before initial hop measurement completes.
+	if e.hops == 0 && e.ttl == 0 && e.drop == "" {
+		if pHops, pTTL, pDrop, ok := dc.lookupLastGoodProfileLocked(iface, netType); ok {
+			e.hops = pHops
+			e.ttl = pTTL
+			e.guessed = true
+			if pDrop == "ttl" || (pDrop == "ipopt" && !ipv6) || (pDrop == "md5" && md5OK) {
+				e.drop = pDrop
+			}
 		}
 	}
 	hops = e.hops
@@ -3182,8 +3242,16 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 		e.ipoptFails = 0
 		e.ipoptCooldownUntil = time.Time{}
 		e.ipoptCooldownCount = 0
+		if e.hops > 0 && e.hops < hopLast && e.ttl >= 1 && e.ttl <= 255 {
+			_, iface, netType := currentNetContext()
+			dc.recordGoodProfileLocked(iface, netType, e.hops, e.ttl, "ipopt")
+		}
 	case "md5":
 		e.md5Fails = 0
+		if e.hops > 0 && e.hops < hopLast && e.ttl >= 1 && e.ttl <= 255 {
+			_, iface, netType := currentNetContext()
+			dc.recordGoodProfileLocked(iface, netType, e.hops, e.ttl, "md5")
+		}
 	}
 	e.drop = drop
 	dc.recordNeighborLocked(host, e)
@@ -3447,7 +3515,7 @@ func (dc *ttlCache) recordEOFForSNI(host, sni string, usedTtl int) (nextTtl int,
 		base = e.ttl
 	}
 	resetAdaptiveSettle()
-	if e.hops > 0 {
+	if e.hops > 0 && e.hops < hopLast {
 		_, iface, netType := currentNetContext()
 		dc.recordGoodTTLFailureLocked(iface, netType, e.hops)
 		if base < e.hops {
@@ -4733,8 +4801,9 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 					}
 					if ok {
 						statHopsMeasured.Add(1)
-						eff := dpiEvasionDropCache.recordMeasuredForSNI(host, sni, hops)
-						logDpiEvasionThrottled("hops-measured", "hops host=%s measured=%d eff_ttl=%d mark=%d", host, hops, eff, mark)
+						if eff := dpiEvasionDropCache.recordMeasuredForSNI(host, sni, hops); eff > 0 {
+							logDpiEvasionThrottled("hops-measured", "hops host=%s measured=%d eff_ttl=%d mark=%d", host, hops, eff, mark)
+						}
 					} else {
 						statHopsFailed.Add(1)
 						dpiEvasionDropCache.recordMeasureFailed(host)

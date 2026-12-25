@@ -286,4 +286,31 @@ class DiagnosticLogBufferTest {
         val lastLine = cappedBundle.fullLog.lines().last()
         assertTrue("Last line must not be truncated mid-line: $lastLine", lastLine.endsWith("eff_ttl=12"))
     }
+
+    @Test
+    fun acceptedCrashlyticsTrafficIsNotClassifiedAsError() {
+        val cat1 = DiagnosticLogBuffer.classifyCategory(
+            "Xray",
+            "2026/12/25 20:03:01.123 from 127.0.0.1:43210 accepted tcp:firebase-crashlytics.googleapis.com:443 [socks-in -> proxy]"
+        )
+        assertEquals(LogCategory.XRAY, cat1)
+
+        val cat2 = DiagnosticLogBuffer.classifyCategory(
+            "Xray",
+            "2026/12/25 20:03:02.456 from 127.0.0.1:43211 accepted udp:crashlyticssettings.googleapis.com:443 [socks-in -> proxy]"
+        )
+        assertEquals(LogCategory.XRAY, cat2)
+
+        val catRealCrash = DiagnosticLogBuffer.classifyCategory(
+            "Xray",
+            "process crashed with signal 11"
+        )
+        assertEquals(LogCategory.ERROR, catRealCrash)
+
+        val catConnRefused = DiagnosticLogBuffer.classifyCategory(
+            "Xray",
+            "dial tcp 1.2.3.4:443: connection refused"
+        )
+        assertEquals(LogCategory.ERROR, catConnRefused)
+    }
 }

@@ -2969,5 +2969,70 @@ func TestDpiEvasionAdaptiveSettleFloorAndReset(t *testing.T) {
 	}
 }
 
+func TestDpiEvasionRejectsCeilingAndOutlierHopSpikes(t *testing.T) {
+	dc := newTTLCache(16)
+	host := "104.18.32.47"
+	sni := "chatgpt.com"
+
+	// Establish a healthy baseline: hops=13 -> eff_ttl=12.
+	eff := dc.recordMeasuredForSNI(host, sni, 13)
+	if eff != 12 {
+		t.Fatalf("expected baseline eff_ttl=12, got %d", eff)
+	}
+
+	// Ceiling value (hopLast=30) must be rejected without modifying baseline.
+	if got := dc.recordMeasuredForSNI(host, sni, hopLast); got != 0 {
+		t.Fatalf("expected probe ceiling hopLast=%d rejected (0), got %d", hopLast, got)
+	}
+	drop, ttl, hops := dc.pickDropWithHopsForSNI(host, sni, "auto", 10, false, true)
+	if drop != "ttl" || ttl != 12 || hops != 13 {
+		t.Fatalf("expected baseline preserved after ceiling reject (ttl,12,13), got (%s,%d,%d)", drop, ttl, hops)
+	}
+
+	// Sharp upward spike (> hopOutlierMaxDelta above baseline) must also be rejected.
+	if got := dc.recordMeasuredForSNI(host, sni, 25); got != 0 {
+		t.Fatalf("expected outlier spike hops=25 rejected (0), got %d", got)
+	}
+	_, ttl, hops = dc.pickDropWithHopsForSNI(host, sni, "auto", 10, false, true)
+	if ttl != 12 || hops != 13 {
+		t.Fatalf("expected baseline preserved after spike reject (12,13), got (%d,%d)", ttl, hops)
+	}
+
+	// Subsequent EOF must step only to valid baseline hops=13, never 30.
+	next, stepped, _ := dc.recordEOF(host, ttl)
+	if !stepped || next != 13 {
+		t.Fatalf("expected eof-step to baseline hops=13, got next=%d stepped=%t", next, stepped)
+	}
+}
+
+func TestDpiEvasionPersistsGoodDropModeForFastStartup(t *testing.T) {
+	tmpDir := t.TempDir()
+	profilePath := filepath.Join(tmpDir, "dpi_ttl_profile.json")
+	dc := newTTLCache(16)
+	dc.profilePath = profilePath
+
+	_, iface, netType := currentNetContext()
+	host := "172.64.155.209"
+	sni := "chatgpt.com"
+	dc.recordMeasuredForSNI(host, sni, 13)
+	dc.workedWithReason(host, "ipopt", 12, "verdict_handshake_progress")
+
+	// Cold cache loading the persisted profile should immediately seed (ipopt, 12) before hop probing.
+	dcCold := newTTLCache(16)
+	dcCold.profilePath = profilePath
+	dcCold.mu.Lock()
+	pHops, pTTL, pDrop, ok := dcCold.lookupLastGoodProfileLocked(iface, netType)
+	dcCold.mu.Unlock()
+	if !ok || pHops != 13 || pTTL != 12 || pDrop != "ipopt" {
+		t.Fatalf("expected persisted profile (13,12,ipopt,true), got (%d,%d,%q,%t)", pHops, pTTL, pDrop, ok)
+	}
+
+	drop, ttl, hops := dcCold.pickDropWithHopsForSNI("104.18.33.47", sni, "auto", 10, false, true)
+	if drop != "ipopt" || ttl != 12 || hops != 13 {
+		t.Fatalf("expected cold pick pre-seeded to (ipopt,12,13), got (%s,%d,%d)", drop, ttl, hops)
+	}
+}
+
+
 
 
