@@ -2985,26 +2985,33 @@ func (dc *ttlCache) recordMeasuredForSNICapped(host, sni string, hops, cfgTtl in
 	if eff > ceiling {
 		eff = ceiling
 	}
+	now := time.Now()
 	if eff < 1 {
 		eff = 1
+	}
+	// Preserve an eof-stepped TTL up to safeAutoEffTTLCeiling(hops) so repeated EOFs
+	// do not loop on the same cfgTtl-capped value.
+	if e.eofFails > 0 && e.ttl > eff && e.ttl <= safeAutoEffTTLCeiling(hops) {
+		eff = e.ttl
+		src = "eof"
 	}
 	e.margin = max(2, hops-eff)
 	e.ttl = eff
 	logDpiEvasionDiag("hops-measured",
 		"host=%s sni=%s cfg_ttl=%d measured=%d ceiling=%d cached_ttl=%d eof_fails=%d final_eff_ttl=%d src=%s prev_ttl=%d",
 		host, sni, cfgTtl, hops, ceiling, cachedTTL, e.eofFails, eff, src, prevTtl)
-	if !hadMeasured || (eff != prevTtl && e.eofFails == 0) {
-		delete(e.struck, "ttl")
-		e.ttlFails = 0
-		e.bad = 0
-		if e.drop == "" || ((e.drop == "ipopt" || e.drop == "md5") && eff != prevTtl) {
+	if e.eofFails == 0 && e.drop != "plain" && !dc.isPlainFallbackLocked(e, now, curEpoch) && (!hadMeasured || eff != prevTtl) {
+		rearmTTL := e.drop == "" || ((e.drop == "ipopt" || e.drop == "md5") && eff != prevTtl)
+		if e.drop == "ttl" || rearmTTL {
+			delete(e.struck, "ttl")
+			e.ttlFails = 0
+			e.bad = 0
 			e.drop = "ttl"
 		}
 	}
 	if !hadMeasured && e.eofFails == 0 {
 		e.eofFails = 0
 	}
-	now := time.Now()
 	e.expiresAt = now.Add(ttlLifetime)
 	dc.recordNeighborLocked(host, e)
 	if sni != "" {
@@ -3173,7 +3180,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 		ceiling = safeAutoEffTTLCeiling(e.hops)
 		initTTL := computeInitialEffTTL(cfgTtl, e.hops)
 		if !e.ttlVerified {
-			if goodTTL, ok := dc.lookupGoodTTLLocked(iface, netType, e.hops); ok {
+			if goodTTL, ok := dc.lookupGoodTTLLocked(iface, netType, e.hops); ok && e.eofFails == 0 {
 				cachedTTL = goodTTL
 				ttlSrc = "cached"
 				effTtl = goodTTL
@@ -3407,6 +3414,14 @@ func (dc *ttlCache) failedWithCaps(host, drop string, allowFallback, ipv6, md5OK
 	e.bad++
 	switch drop {
 	case "ttl":
+		epoch, _, _ := currentNetContext()
+		if e.drop == "plain" || dc.isPlainFallbackLocked(e, now, epoch) {
+			return "plain", false, false
+		}
+		// Do not downgrade an already-escalated md5 drop back to ipopt/ttl from a stale in-flight ttl failure.
+		if e.drop == "md5" {
+			return "md5", false, false
+		}
 		e.ttlFails++
 		if allowFallback && (e.ttlFails >= ttlStrikeLimit || e.eofFails >= ttlStrikeLimit) {
 			// Avoid locking into ipopt/md5 fallback while initial hop discovery is still in flight,
@@ -3619,6 +3634,11 @@ func (dc *ttlCache) recordEOFForSNI(host, sni string, usedTtl int) (nextTtl int,
 		m[usedTtl] = true
 	}
 	e := dc.getOrCreateLocked(host)
+	// Ignore stale in-flight ttl EOFs once the host has already escalated away from ttl.
+	if e.drop == "ipopt" || e.drop == "md5" || e.drop == "plain" ||
+		dc.isStruckLocked(e, "ttl") || dc.isPlainFallbackLocked(e, time.Now(), dpiEvasionNetEpoch.Load()) {
+		return e.ttl, false, e.eofFails
+	}
 	e.eofFails++
 	eofCount = e.eofFails
 	if e.guessed || e.hops == 0 || e.measuredEpoch != dpiEvasionNetEpoch.Load() {
@@ -3885,6 +3905,12 @@ func (dc *ttlCache) recordWindowedFailure(host, curDrop, reason string, force, a
 	if curDrop == "plain" || dc.isPlainFallbackLocked(e, now, epoch) {
 		dc.mu.Unlock()
 		return "plain", false, false
+	}
+	// Do not let a stale in-flight ttl failure re-trigger ttl escalation or downgrade md5/ipopt.
+	if curDrop == "ttl" && (e.drop == "ipopt" || e.drop == "md5") {
+		cur := e.drop
+		dc.mu.Unlock()
+		return cur, false, false
 	}
 	dc.mu.Unlock()
 

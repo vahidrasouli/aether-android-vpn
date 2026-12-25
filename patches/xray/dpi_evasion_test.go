@@ -3207,3 +3207,84 @@ func TestDecoySniConnCloseAfterUnverifiedReplyEmitsSSLFailAndFallback(t *testing
 	}
 }
 
+func TestFallbackDropIPOptDoesNotRevertOnInFlightEOFOrHopsMeasured(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() { dpiEvasionDropCache = origCache }()
+
+	host := "104.18.32.47"
+	sni := "chatgpt.com"
+	_, iface, netType := currentNetContext()
+	dpiEvasionDropCache.mu.Lock()
+	dpiEvasionDropCache.profileLoaded = true
+	dpiEvasionDropCache.recordGoodTTLLocked(iface, netType, 13, 10)
+	dpiEvasionDropCache.mu.Unlock()
+
+	// Seed measured hops=13, cfgTtl=10 -> eff_ttl=10.
+	if eff := dpiEvasionDropCache.recordMeasuredForSNICapped(host, sni, 13, 10); eff != 10 {
+		t.Fatalf("expected initial eff_ttl=10, got %d", eff)
+	}
+
+	// Simulate fallback-drop ttl -> ipopt via no_answer_window (exact b211 full_5.log flow).
+	var nextDrop string
+	var fellBack bool
+	for i := 0; i < dpiEvasionFailWindowThreshold; i++ {
+		nextDrop, fellBack, _ = dpiEvasionDropCache.recordWindowedFailure(
+			host, "ttl", "no_answer_window", false, true, false, true,
+		)
+	}
+	if !fellBack || nextDrop != "ipopt" {
+		t.Fatalf("expected fallback-drop ttl -> ipopt, got next=%s fellBack=%t", nextDrop, fellBack)
+	}
+
+	// Simulate stale in-flight ttl connection failing with EOF after fallback-drop to ipopt.
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+	c := &decoySniConn{
+		Conn:          clientConn,
+		host:          host,
+		sni:           sni,
+		ttl:           10,
+		cfgTtl:        10,
+		drop:          "ttl",
+		allowFallback: true,
+		openedAt:      time.Now(),
+	}
+	att := &decoyAttempt{
+		host: host,
+		sni:  sni,
+		drop: "ttl",
+		ttl:  10,
+		hops: 13,
+	}
+	c.attempt.Store(att)
+	c.emitSSLFail(att, io.EOF, false)
+
+	// Direct recordEOFForSNI must also be a no-op once host escalated to ipopt.
+	if _, stepped, eofCount := dpiEvasionDropCache.recordEOFForSNI(host, sni, 10); stepped || eofCount != 0 {
+		t.Fatalf("expected stale recordEOFForSNI ignored after ipopt fallback, got stepped=%t eofCount=%d", stepped, eofCount)
+	}
+
+	// Simulate hops-measured arriving after fallback-drop (even with prior guessed/eof state).
+	dpiEvasionDropCache.mu.Lock()
+	e := dpiEvasionDropCache.entries[host]
+	e.guessed = true
+	e.eofFails = 1
+	e.ttl = 11
+	dpiEvasionDropCache.mu.Unlock()
+	if eff := dpiEvasionDropCache.recordMeasuredForSNICapped(host, sni, 13, 10); eff != 11 {
+		t.Fatalf("expected stepped ttl=11 preserved under eofFails=1, got %d", eff)
+	}
+
+	// Next pickDropWithHopsForSNI must STILL return ipopt (never reverting to ttl).
+	drop, ttl, hops := dpiEvasionDropCache.pickDropWithHopsForSNI(host, sni, "auto", 10, false, true)
+	if drop != "ipopt" {
+		t.Fatalf("expected drop=ipopt after in-flight EOF and hops-measured, got drop=%s ttl=%d hops=%d", drop, ttl, hops)
+	}
+	if ttl != 11 || hops != 13 {
+		t.Fatalf("expected preserved (ttl=11, hops=13), got (ttl=%d, hops=%d)", ttl, hops)
+	}
+}
+
+
