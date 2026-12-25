@@ -3,6 +3,7 @@ package io.aethervpn.android
 import io.aethervpn.android.core.AetherProtocol
 import io.aethervpn.android.core.ChainMode
 import io.aethervpn.android.core.PsiphonMode
+import io.aethervpn.android.core.SingBoxEngineManager
 import io.aethervpn.android.core.SingBoxProfileRepository
 import io.aethervpn.android.core.SoarPhase
 import io.aethervpn.android.core.SoarProfile
