@@ -410,8 +410,9 @@ func TestDpiEvasionDropCacheAdaptiveLoop(t *testing.T) {
 	// Neighbor subnet seeding (/24 IPv4, /48 IPv6) marks entry as guessed.
 	dc.recordMeasured("198.51.100.1", 12)
 	_, neighborTtl := dc.pickDrop("198.51.100.42", "auto", 10, false, true)
-	if neighborTtl != 12-ttlMargin {
-		t.Fatalf("expected /24 neighbor TTL %d, got %d", 12-ttlMargin, neighborTtl)
+	wantNeighborTtl := computeInitialEffTTL(10, 12)
+	if neighborTtl != wantNeighborTtl {
+		t.Fatalf("expected /24 neighbor TTL %d, got %d", wantNeighborTtl, neighborTtl)
 	}
 	dc.mu.Lock()
 	guessed := dc.entries["198.51.100.42"].guessed
@@ -1366,9 +1367,11 @@ func TestDpiEvasionForgivePreservesLearnedHopsAndTTL(t *testing.T) {
 	}
 	dc := newTTLCache(16)
 	host := "104.18.32.47"
+	wantEff := computeInitialEffTTL(dpiEvasionDefaultTtl, 14)
+	wantMargin := max(1, 14-wantEff)
 	eff := dc.recordMeasuredForSNI(host, "chatgpt.com", 14)
-	if eff != 14-ttlMargin {
-		t.Fatalf("expected eff_ttl=%d, got %d", 14-ttlMargin, eff)
+	if eff != wantEff {
+		t.Fatalf("expected eff_ttl=%d, got %d", wantEff, eff)
 	}
 
 	// Strike all drop modes until forgive triggers.
@@ -1393,7 +1396,7 @@ func TestDpiEvasionForgivePreservesLearnedHopsAndTTL(t *testing.T) {
 	gotDrop := e.drop
 	dc.mu.Unlock()
 
-	if gotHops != 14 || gotTTL != 14-ttlMargin-1 || gotMargin != ttlMargin {
+	if gotHops != 14 || gotTTL != wantEff-1 || gotMargin != wantMargin {
 		t.Fatalf("expected learned hops/margin preserved and ttl decremented by 1, got hops=%d ttl=%d margin=%d", gotHops, gotTTL, gotMargin)
 	}
 	if gotBad != 0 || gotGone != 0 || gotStruck != 0 || gotDrop != "ttl" {
@@ -1420,9 +1423,10 @@ func TestDpiEvasionSNITTLHintCrossSubnetAndReset(t *testing.T) {
 	}()
 
 	// Measure on one Cloudflare /24.
+	wantEff := computeInitialEffTTL(dpiEvasionDefaultTtl, 13)
 	eff := dpiEvasionDropCache.recordMeasuredForSNI("104.18.32.47", "chatgpt.com", 13)
-	if eff != 13-ttlMargin {
-		t.Fatalf("expected eff_ttl=%d, got %d", 13-ttlMargin, eff)
+	if eff != wantEff {
+		t.Fatalf("expected eff_ttl=%d, got %d", wantEff, eff)
 	}
 
 	// Rotated IPs in completely different /24s inherit max(1, eff-1) safety margin.
@@ -2743,11 +2747,11 @@ func TestDpiEvasionNoDoubleIncrementOnSingleConnNoAnswerThenEOF(t *testing.T) {
 	if eofFails != 1 {
 		t.Fatalf("expected eofFails=1, got %d", eofFails)
 	}
-	if curTTL != 14-ttlMargin+1 {
-		t.Fatalf("expected stepped eff_ttl=%d so next conn tries it, got %d", 14-ttlMargin+1, curTTL)
+	if curTTL != 14 {
+		t.Fatalf("expected stepped eff_ttl=%d (measured hops) so next conn tries it, got %d", 14, curTTL)
 	}
 	if curDrop != "ttl" {
-		t.Fatalf("expected drop=ttl so stepped eff_ttl=12 is tried before fallback, got %q", curDrop)
+		t.Fatalf("expected drop=ttl so stepped eff_ttl=14 is tried before fallback, got %q", curDrop)
 	}
 }
 

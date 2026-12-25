@@ -1362,7 +1362,7 @@ func rotateDpiEvasionCoalesced(origHost, domain string, failing netip.Addr, addr
 	if flight, ok := dpiEvasionRotateFlights[origHost]; ok {
 		dpiEvasionRotateMu.Unlock()
 		<-flight.done
-		return flight.chosen, flight.rotated
+		return flight.chosen, false
 	}
 	// Double-check sticky lock under flight coordination before rotating.
 	if sticky, locked, _ := getStickyTargetIP(origHost, now); locked {
@@ -1430,7 +1430,7 @@ func resolveDpiEvasionTarget(ctx context.Context, origAddr string, preferIPv6 bo
 			netType = "-"
 		}
 		rotated, rotatedOK := rotateDpiEvasionCoalesced(origHost, cfg.sni, chosen, addrs, preferIPv6, now)
-		if rotatedOK {
+		if rotated.IsValid() && rotated != chosen {
 			chosen = rotated
 		}
 		logDpiEvasionThrottled("dns-redirect-storm",
