@@ -116,13 +116,25 @@ class DiagnosticLogBuffer(
         const val DEFAULT_MAX_ENTRIES = 4500
         const val DEFAULT_MAX_PINNED_STARTUP = 120
         const val DEFAULT_UI_EMIT_INTERVAL_MS = 180L
-        const val DEFAULT_FULL_LOG_MAX_BYTES = 768 * 1024
+        const val DEFAULT_FULL_LOG_MAX_BYTES = 1536 * 1024
         private const val MAX_TIMELINE_LINES = 160
         private const val MAX_ERROR_LINES = 80
+        private const val MAX_UPDATER_LINES = 5
+        private const val MAX_HOST_STATES = 20
+        private const val MAX_TOP_DESTS = 5
 
         val shared: DiagnosticLogBuffer by lazy { DiagnosticLogBuffer() }
 
         private val REDIRECTS_10S_REGEX = Regex("\\bredirects_10s=(\\d+)\\b")
+        private val HOST_KV_REGEX = Regex("\\b(?:dst_ip|host)=([^\\s]+)")
+        private val TCP_ADDR_REGEX = Regex("\\btcp=([^\\s]+)")
+        private val DROP_KV_REGEX = Regex("\\b(?:to|drop)=([^\\s]+)")
+        private val PATH_KV_REGEX = Regex("\\bpath=([^\\s]+)")
+        private val EFF_TTL_REGEX = Regex("\\b(?:new_ttl|cur_ttl|eff_ttl)=(\\d+)\\b")
+        private val TTL_KV_REGEX = Regex("\\bttl=(\\d+)\\b")
+        private val TTL_FAILS_REGEX = Regex("\\bttl_fails=(\\d+)\\b")
+        private val IPOPT_FAILS_REGEX = Regex("\\bipopt_fails=(\\d+)\\b")
+        private val DEST_ADDR_REGEX = Regex("\\b(?:\\d{1,3}\\.){3}\\d{1,3}:\\d{2,5}\\b")
 
         private val COUNTER_KEYS = listOf(
             "ssl-fail" to listOf("ssl_fail", "ssl-fail"),
@@ -484,12 +496,24 @@ class DiagnosticLogBuffer(
         val counters = linkedMapOf<String, Int>()
         COUNTER_KEYS.forEach { (key, _) -> counters[key] = 0 }
 
+        data class HostState(
+            val host: String,
+            var drop: String = "-",
+            var effTtl: String = "-",
+            var ttlFails: String = "-",
+            var ipoptFails: String = "-"
+        )
+
         val dpiTimeline = ArrayList<String>()
         val errorLines = ArrayList<String>()
+        val updaterLines = ArrayList<String>()
+        val hostStates = LinkedHashMap<String, HostState>()
+        val destCounts = HashMap<String, Int>()
         var redirects10sPeak = 0
 
         for (entry in allOrdered) {
-            val lower = entry.message.lowercase(Locale.US)
+            val msg = entry.message
+            val lower = msg.lowercase(Locale.US)
             for ((key, patterns) in COUNTER_KEYS) {
                 if (patterns.any { lower.contains(it) }) {
                     counters[key] = (counters[key] ?: 0) + entry.repeatCount
@@ -498,14 +522,49 @@ class DiagnosticLogBuffer(
             REDIRECTS_10S_REGEX.find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { v ->
                 if (v > redirects10sPeak) redirects10sPeak = v
             }
+            DEST_ADDR_REGEX.find(msg)?.value?.let { addr ->
+                destCounts[addr] = (destCounts[addr] ?: 0) + entry.repeatCount
+            }
             if (entry.category == LogCategory.DPI_EVASION) {
                 dpiTimeline.add(entry.formatFullLine())
+                val rawHost = HOST_KV_REGEX.find(msg)?.groupValues?.getOrNull(1)
+                    ?: TCP_ADDR_REGEX.find(msg)?.groupValues?.getOrNull(1)?.substringBeforeLast(':')
+                if (!rawHost.isNullOrBlank() && rawHost != "-") {
+                    val st = hostStates.remove(rawHost) ?: HostState(rawHost)
+                    if (lower.contains("fallback-plain")) {
+                        st.drop = "plain"
+                    } else {
+                        DROP_KV_REGEX.find(msg)?.groupValues?.getOrNull(1)?.let { st.drop = it }
+                            ?: PATH_KV_REGEX.find(msg)?.groupValues?.getOrNull(1)?.let {
+                                if (st.drop == "-") st.drop = it
+                            }
+                    }
+                    EFF_TTL_REGEX.find(msg)?.groupValues?.getOrNull(1)?.let { st.effTtl = it }
+                        ?: TTL_KV_REGEX.find(msg)?.groupValues?.getOrNull(1)?.let { st.effTtl = it }
+                    TTL_FAILS_REGEX.find(msg)?.groupValues?.getOrNull(1)?.let { st.ttlFails = it }
+                    IPOPT_FAILS_REGEX.find(msg)?.groupValues?.getOrNull(1)?.let { st.ipoptFails = it }
+                    hostStates[rawHost] = st
+                }
             }
             if (entry.category == LogCategory.ERROR) {
                 errorLines.add(entry.formatFullLine())
             }
+            if (entry.category == LogCategory.UPDATER) {
+                updaterLines.add(entry.formatFullLine())
+            }
         }
         counters["redirects_10s (peak)"] = redirects10sPeak
+
+        val recentUpdater = if (updaterLines.size > MAX_UPDATER_LINES) {
+            updaterLines.takeLast(MAX_UPDATER_LINES)
+        } else {
+            updaterLines
+        }
+        val finalHostStates = hostStates.values.toList().takeLast(MAX_HOST_STATES)
+        val topDests = destCounts.entries
+            .filter { it.value >= 2 }
+            .sortedByDescending { it.value }
+            .take(MAX_TOP_DESTS)
 
         val cappedTimeline = if (dpiTimeline.size > MAX_TIMELINE_LINES) {
             val head = dpiTimeline.take(40)
@@ -546,6 +605,29 @@ class DiagnosticLogBuffer(
             appendLine("| Metric | Count |")
             appendLine("|---|---|")
             counters.forEach { (k, v) -> appendLine("| `$k` | $v |") }
+            if (finalHostStates.isNotEmpty()) {
+                appendLine()
+                appendLine("## Per-Host End-of-Session State")
+                appendLine("| Host | Drop | eff_ttl | ttl_fails | ipopt_fails |")
+                appendLine("|---|---|---|---|---|")
+                finalHostStates.forEach { st ->
+                    appendLine("| `${st.host}` | `${st.drop}` | `${st.effTtl}` | `${st.ttlFails}` | `${st.ipoptFails}` |")
+                }
+            }
+            if (topDests.isNotEmpty()) {
+                appendLine()
+                appendLine("## Top Repeated Destinations")
+                topDests.forEach { (dest, count) -> appendLine("- `$dest` — ${count}x") }
+            }
+            appendLine()
+            appendLine("## Updater (Last 5)")
+            if (recentUpdater.isEmpty()) {
+                appendLine("_No UPDATER lines recorded._")
+            } else {
+                appendLine("```text")
+                recentUpdater.forEach { appendLine(it) }
+                appendLine("```")
+            }
             appendLine()
             appendLine("## DPI_EVASION Timeline ($totalDpi events)")
             if (cappedTimeline.isEmpty()) {
@@ -605,7 +687,7 @@ class DiagnosticLogBuffer(
                 result.add(r)
             }
         }
-        return result
+        return result.sortedBy { it.timestampMs }
     }
 
     private fun buildFullLog(
@@ -617,40 +699,52 @@ class DiagnosticLogBuffer(
         if (merged.isEmpty()) return "No diagnostic events yet."
 
         var totalBytes = merged.sumOf { it.formatFullLine().toByteArray(Charsets.UTF_8).size + 1 }
+        var dropped = 0
         if (totalBytes > maxBytes) {
-            // Pass 1: drop oldest noisy traffic lines first.
+            // Pass 1: drop oldest noisy traffic lines first (clean line boundaries).
             val iter = merged.iterator()
             while (iter.hasNext() && totalBytes > maxBytes) {
                 val e = iter.next()
                 if (!e.pinned && !isNonCollapsibleCategory(e.category) && isNoisyTrafficLine(e.message)) {
                     totalBytes -= (e.formatFullLine().toByteArray(Charsets.UTF_8).size + 1)
                     iter.remove()
+                    dropped++
                 }
             }
         }
         if (totalBytes > maxBytes) {
-            // Pass 2: drop oldest non-pinned, non-critical lines.
+            // Pass 2: drop oldest non-pinned, non-critical lines (preserve tail DPI_EVASION & ERROR).
             val iter = merged.iterator()
             while (iter.hasNext() && totalBytes > maxBytes) {
                 val e = iter.next()
                 if (!e.pinned && e.category != LogCategory.ERROR && e.category != LogCategory.DPI_EVASION) {
                     totalBytes -= (e.formatFullLine().toByteArray(Charsets.UTF_8).size + 1)
                     iter.remove()
+                    dropped++
                 }
             }
         }
         if (totalBytes > maxBytes) {
-            // Pass 3: hard cap fallback keeping pinned startup + newest lines.
+            // Pass 3: hard cap fallback keeping pinned startup + newest tail lines on clean line boundaries.
             val iter = merged.iterator()
             while (iter.hasNext() && totalBytes > maxBytes) {
                 val e = iter.next()
                 if (!e.pinned) {
                     totalBytes -= (e.formatFullLine().toByteArray(Charsets.UTF_8).size + 1)
                     iter.remove()
+                    dropped++
                 }
             }
         }
 
-        return merged.joinToString("\n") { it.formatFullLine() }
+        val body = merged.joinToString("\n") { it.formatFullLine() }
+        if (dropped > 0) {
+            val note = "... ($dropped older lines omitted to keep tail within ${maxBytes}B) ...\n"
+            val noteBytes = note.toByteArray(Charsets.UTF_8).size
+            if (body.toByteArray(Charsets.UTF_8).size + noteBytes <= maxBytes) {
+                return note + body
+            }
+        }
+        return body
     }
 }

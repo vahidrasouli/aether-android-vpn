@@ -230,4 +230,60 @@ class DiagnosticLogBufferTest {
         )
         assertEquals("✗ Failed DPI_EVASION • 11:06:01 (401 Unauthorized)", fail.formatBadgeText())
     }
+
+    @Test
+    fun summaryIncludesUpdaterLast5HostStatesAndTopDestinations() {
+        val buf = DiagnosticLogBuffer(startAsyncConsumer = false)
+        for (i in 1..7) {
+            buf.appendSync("Update", "Split delta failed (attempt $i)", 1000L + i)
+        }
+        buf.appendSync("Xray", "[DpiEvasion] lvl=WARN comp=ssl-fail dst_ip=172.64.155.209 path=ttl eff_ttl=11 ttl_fails=1 ipopt_fails=0", 2000L)
+        buf.appendSync("Xray", "[DpiEvasion] lvl=WARN comp=fallback-drop tcp=172.64.155.209:443 from=ttl to=ipopt ttl_fails=2 ipopt_fails=0", 2010L)
+        buf.appendSync("Xray", "[DpiEvasion] lvl=WARN comp=eof-step host=104.18.32.47 old_ttl=11 new_ttl=12 eof_fails=1", 2020L)
+        for (i in 1..4) {
+            buf.appendSync("Xray", "dial tcp 194.221.250.50:443 failed", 3000L + i)
+        }
+
+        val bundle = buf.buildBundle(sampleMeta(), nowMs = 4000L)
+        val md = bundle.summaryMarkdown
+
+        assertTrue(md.contains("## Updater (Last 5)"))
+        assertFalse(md.contains("attempt 1"))
+        assertFalse(md.contains("attempt 2"))
+        assertTrue(md.contains("attempt 3"))
+        assertTrue(md.contains("attempt 7"))
+
+        assertTrue(md.contains("## Per-Host End-of-Session State"))
+        assertTrue(md.contains("| `172.64.155.209` | `ipopt` | `11` | `2` | `0` |"))
+        assertTrue(md.contains("| `104.18.32.47` | `-` | `12` | `-` | `-` |"))
+
+        assertTrue(md.contains("## Top Repeated Destinations"))
+        assertTrue(md.contains("`194.221.250.50:443` — 4x"))
+    }
+
+    @Test
+    fun fullLogKeepsChronologicalOrderAndCleanTailLineBoundaries() {
+        val buf = DiagnosticLogBuffer(startAsyncConsumer = false)
+        buf.appendSync("Update", "Checking app update 14:58:20", 1000L)
+        buf.appendSync("Xray", "[DpiEvasion] loaded-spec=dns.auto.chatgpt.com", 2000L)
+        buf.appendSync("Xray", "[DpiEvasion] hops-measured host=104.18.32.47 hops=14 eff_ttl=11", 2010L)
+        for (i in 1..20) {
+            buf.appendSync("Xray", "accepted tcp:10.0.0.$i:443 -> proxy payload_${"z".repeat(40)}", 3000L + i)
+        }
+        buf.appendSync("Xray", "[DpiEvasion] ssl-fail dst_ip=172.64.155.209 eff_ttl=12", 4000L)
+        buf.appendSync("Xray", "[DpiEvasion] ssl-fail dst_ip=104.18.32.47 eff_ttl=12", 4010L)
+
+        // Chronological order: 14:58:20 update line must precede later pinned DPI_EVASION line.
+        val fullBundle = buf.buildBundle(sampleMeta(), nowMs = 5000L)
+        val updIdx = fullBundle.fullLog.indexOf("Checking app update 14:58:20")
+        val loadedIdx = fullBundle.fullLog.indexOf("loaded-spec=dns.auto.chatgpt.com")
+        assertTrue("Expected updater line before later pinned DPI_EVASION line", updIdx in 0 until loadedIdx)
+
+        // Under tight byte cap, latest tail events must survive intact on clean line boundaries.
+        val cappedBundle = buf.buildBundle(sampleMeta(), nowMs = 5000L, maxFullLogBytes = 700)
+        assertTrue(cappedBundle.fullLog.contains("172.64.155.209"))
+        assertTrue(cappedBundle.fullLog.contains("104.18.32.47 eff_ttl=12"))
+        val lastLine = cappedBundle.fullLog.lines().last()
+        assertTrue("Last line must not be truncated mid-line: $lastLine", lastLine.endsWith("eff_ttl=12"))
+    }
 }

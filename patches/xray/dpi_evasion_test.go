@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -2694,5 +2695,124 @@ func TestDpiEvasionDNSRedirectStormDetector(t *testing.T) {
 		t.Fatalf("expected reset to count=1 storm=false in new window, got count=%d storm=%t", cntAfter, stormAfter)
 	}
 }
+
+func TestDpiEvasionNoDoubleIncrementOnSingleConnNoAnswerThenEOF(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+	}()
+
+	host := "172.64.155.209"
+	dpiEvasionDropCache.recordMeasuredForSNI(host, "chatgpt.com", 14)
+
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	c := &decoySniConn{
+		Conn:          clientConn,
+		allowFallback: true,
+	}
+	att := &decoyAttempt{
+		host: host,
+		sni:  "chatgpt.com",
+		drop: "ttl",
+		ttl:  11,
+		hops: 14,
+	}
+	c.attempt.Store(att)
+
+	// 1) Simulate watchDecoy / Close no-answer verdict first.
+	c.finishVerdict(att, false, false, "tcp_info_ack")
+	// 2) Simulate EOF ssl-fail arriving ~15ms later on the same connection.
+	c.emitSSLFail(att, io.EOF, false)
+
+	dpiEvasionDropCache.mu.RLock()
+	e := dpiEvasionDropCache.entries[host]
+	ttlFails := e.ttlFails
+	eofFails := e.eofFails
+	curDrop := e.drop
+	curTTL := e.ttl
+	dpiEvasionDropCache.mu.RUnlock()
+
+	if ttlFails != 1 {
+		t.Fatalf("expected ttlFails=1 after single conn no-answer+eof, got %d (double-incremented)", ttlFails)
+	}
+	if eofFails != 1 {
+		t.Fatalf("expected eofFails=1, got %d", eofFails)
+	}
+	if curTTL != 12 {
+		t.Fatalf("expected stepped eff_ttl=12 so next conn tries it, got %d", curTTL)
+	}
+	if curDrop != "ttl" {
+		t.Fatalf("expected drop=ttl so stepped eff_ttl=12 is tried before fallback, got %q", curDrop)
+	}
+}
+
+func TestDpiEvasionSinglePrefixInThrottledLogs(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	dpiEvasionLogMu.Lock()
+	origLogState := dpiEvasionLogState
+	dpiEvasionLogState = make(map[string]*dpiEvasionLogBucket)
+	dpiEvasionLogMu.Unlock()
+	defer func() {
+		dpiEvasionDropCache = origCache
+		dpiEvasionLogMu.Lock()
+		dpiEvasionLogState = origLogState
+		dpiEvasionLogMu.Unlock()
+	}()
+
+	// Capture stderr.
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe failed: %v", err)
+	}
+	os.Stderr = w
+
+	host := "104.18.32.47"
+	dpiEvasionDropCache.recordMeasuredForSNI(host, "chatgpt.com", 14)
+	// Pre-seed ttlFails=1 so the next EOF triggers both ssl-fail and fallback-drop.
+	dpiEvasionDropCache.mu.Lock()
+	dpiEvasionDropCache.entries[host].ttlFails = 1
+	dpiEvasionDropCache.mu.Unlock()
+
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+	c := &decoySniConn{
+		Conn:          clientConn,
+		allowFallback: true,
+	}
+	c.emitSSLFail(&decoyAttempt{
+		host: host,
+		sni:  "chatgpt.com",
+		drop: "ttl",
+		ttl:  11,
+		hops: 14,
+	}, io.EOF, false)
+
+	_ = w.Close()
+	os.Stderr = origStderr
+	outBytes, _ := io.ReadAll(r)
+	_ = r.Close()
+	out := string(outBytes)
+
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if strings.Contains(line, "comp=ssl-fail") {
+			if n := strings.Count(line, "lvl=WARN comp=ssl-fail"); n != 1 {
+				t.Fatalf("expected exactly 1 ssl-fail prefix, got %d in: %s", n, line)
+			}
+		}
+		if strings.Contains(line, "comp=fallback-drop") {
+			if n := strings.Count(line, "lvl=WARN comp=fallback-drop"); n != 1 {
+				t.Fatalf("expected exactly 1 fallback-drop prefix, got %d in: %s", n, line)
+			}
+		}
+	}
+}
+
 
 
