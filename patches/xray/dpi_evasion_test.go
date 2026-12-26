@@ -3673,6 +3673,29 @@ func TestDpiEvasionShortConfirmedCloseEscalationAndNoPoison(t *testing.T) {
 	}
 }
 
+type fakeReadConn struct {
+	net.Conn
+	data []byte
+	off  int
+}
+
+func (f *fakeReadConn) Read(p []byte) (int, error) {
+	if f.off >= len(f.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, f.data[f.off:])
+	f.off += n
+	return n, nil
+}
+
+func (f *fakeReadConn) Write(p []byte) (int, error)       { return len(p), nil }
+func (f *fakeReadConn) Close() error                      { return nil }
+func (f *fakeReadConn) LocalAddr() net.Addr               { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 12345} }
+func (f *fakeReadConn) RemoteAddr() net.Addr              { return &net.TCPAddr{IP: net.IPv4(104, 18, 32, 52), Port: 443} }
+func (f *fakeReadConn) SetDeadline(time.Time) error       { return nil }
+func (f *fakeReadConn) SetReadDeadline(time.Time) error   { return nil }
+func (f *fakeReadConn) SetWriteDeadline(time.Time) error  { return nil }
+
 func TestDpiEvasionSustainedProgressWorked(t *testing.T) {
 	origCache := dpiEvasionDropCache
 	dpiEvasionDropCache = newTTLCache(16)
