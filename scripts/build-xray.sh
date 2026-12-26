@@ -55,9 +55,9 @@ if [ -d "${DPI_PATCH_DIR}" ]; then
   fi
 fi
 
-echo "[*] Running host unit tests for DPI Evasion..."
-GOTOOLCHAIN=local CGO_ENABLED=0 go test -count=1 ./transport/internet -run TestDpiEvasion
-echo "[+] Host TestDpiEvasion passed."
+echo "[*] Running host unit tests for DPI Evasion (with -race)..."
+GOTOOLCHAIN=local CGO_ENABLED=1 go test -race -count=1 ./transport/internet -run TestDpiEvasion
+echo "[+] Host TestDpiEvasion (-race) passed."
 
 LDFLAGS="-s -w -buildid= -X github.com/xtls/xray-core/core.build=${XRAY_VERSION#v}"
 if go version | grep -qE "go1\.(2[3-9]|[3-9][0-9])"; then

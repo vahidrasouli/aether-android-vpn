@@ -3373,4 +3373,166 @@ func TestFallbackDropIPOptDoesNotRevertOnInFlightEOFOrHopsMeasured(t *testing.T)
 	}
 }
 
+type fakeRawConn struct{}
+
+func (fakeRawConn) Control(f func(fd uintptr)) error   { return nil }
+func (fakeRawConn) Read(f func(fd uintptr) bool) error { return nil }
+func (fakeRawConn) Write(f func(fd uintptr) bool) error { return nil }
+
+func TestDpiEvasionWaitLoopsPromptOnDeadlineAndClose(t *testing.T) {
+	// Expired deadline returns promptly with os.ErrDeadlineExceeded.
+	start := time.Now()
+	ok, err := waitNotSentEmptyWithPollDeadline(fakeRawConn{}, time.Second, 16*time.Millisecond, start.Add(-time.Millisecond), nil)
+	if ok || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("expected deadline exceeded, got ok=%v err=%v", ok, err)
+	}
+	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+		t.Fatalf("expected prompt return on expired deadline, took %v", elapsed)
+	}
+
+	// Closed socket returns promptly with net.ErrClosed.
+	start = time.Now()
+	ok, err = waitNotSentEmptyWithPollDeadline(fakeRawConn{}, time.Second, 16*time.Millisecond, time.Time{}, func() bool { return true })
+	if ok || !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("expected net.ErrClosed, got ok=%v err=%v", ok, err)
+	}
+	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+		t.Fatalf("expected prompt return on closed conn, took %v", elapsed)
+	}
+
+	// Short deadline caps settle sleep in waitDecoyFlushedWithPollDeadline.
+	start = time.Now()
+	ok, err = waitDecoyFlushedWithPollDeadline(fakeRawConn{}, 200*time.Millisecond, 16*time.Millisecond, start, start.Add(25*time.Millisecond), nil)
+	if ok || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("expected deadline exceeded during settle, got ok=%v err=%v", ok, err)
+	}
+	if elapsed := time.Since(start); elapsed > 150*time.Millisecond {
+		t.Fatalf("expected settle sleep capped by short deadline, took %v", elapsed)
+	}
+}
+
+func TestDpiEvasionPollBackoffCapAndSettleRemainder(t *testing.T) {
+	if dpiEvasionPollInterval > time.Millisecond {
+		t.Fatalf("expected first poll sleep <= 1ms, got %v", dpiEvasionPollInterval)
+	}
+	for _, rtt := range []time.Duration{0, 2 * time.Millisecond, 20 * time.Millisecond, 80 * time.Millisecond, 1200 * time.Millisecond} {
+		capD := rttPollBackoffCap(rtt)
+		if capD < dpiEvasionPollInterval || capD > 16*time.Millisecond {
+			t.Fatalf("rtt=%v: expected backoff cap in [1ms, 16ms], got %v", rtt, capD)
+		}
+	}
+	if got := normalizePollCap(100 * time.Millisecond); got != 16*time.Millisecond {
+		t.Fatalf("expected normalizePollCap(100ms)=16ms, got %v", got)
+	}
+
+	t0 := time.Unix(1000, 0)
+	if rem := settleRemaining(50*time.Millisecond, t0, t0.Add(18*time.Millisecond)); rem != 32*time.Millisecond {
+		t.Fatalf("expected remaining 32ms, got %v", rem)
+	}
+	if rem := settleRemaining(50*time.Millisecond, t0, t0.Add(60*time.Millisecond)); rem != 0 {
+		t.Fatalf("expected remaining 0 when drain exceeds settle, got %v", rem)
+	}
+}
+
+func TestDpiEvasionKeyedAdaptiveSettleIsolation(t *testing.T) {
+	dpiEvasionSettleMu.Lock()
+	origTable := dpiEvasionSettleTable
+	dpiEvasionSettleTable = make(map[settleKey]*settleState)
+	dpiEvasionSettleMu.Unlock()
+	defer func() {
+		dpiEvasionSettleMu.Lock()
+		dpiEvasionSettleTable = origTable
+		dpiEvasionSettleMu.Unlock()
+	}()
+
+	wifiKey := settleKey{iface: "wlan0", netType: "wifi", drop: "ttl"}
+	cellKey := settleKey{iface: "rmnet0", netType: "cellular", drop: "ttl"}
+
+	base := rttSettleDurationForKey(160*time.Millisecond, wifiKey)
+	for i := 0; i < dpiEvasionSettleStableAfter+2; i++ {
+		recordSettleSuccessForKey(wifiKey)
+		recordSettleSuccessForKey(cellKey)
+	}
+	wifiReduced := rttSettleDurationForKey(160*time.Millisecond, wifiKey)
+	cellReduced := rttSettleDurationForKey(160*time.Millisecond, cellKey)
+	if wifiReduced >= base || cellReduced >= base {
+		t.Fatalf("expected both keys reduced below %v, got wifi=%v cell=%v", base, wifiReduced, cellReduced)
+	}
+	// Resetting wifiKey must NOT reset cellKey.
+	resetAdaptiveSettleForKey(wifiKey)
+	if got := rttSettleDurationForKey(160*time.Millisecond, wifiKey); got != base {
+		t.Fatalf("expected wifiKey reset to %v, got %v", base, got)
+	}
+	if got := rttSettleDurationForKey(160*time.Millisecond, cellKey); got != cellReduced {
+		t.Fatalf("expected cellKey unchanged at %v, got %v", cellReduced, got)
+	}
+}
+
+func TestDpiEvasionConcurrentReadWriteCloseRaceFree(t *testing.T) {
+	srv, cli := net.Pipe()
+	defer srv.Close()
+
+	c := &decoySniConn{
+		Conn:     cli,
+		host:     "1.2.3.4",
+		sni:      "chatgpt.com",
+		drop:     "ttl",
+		ttl:      10,
+		cfgTtl:   10,
+		connID:   42,
+		openedAt: time.Now(),
+	}
+	c.phase.Store(2)
+	c.fastPath.Store(true)
+	c.attempt.Store(&decoyAttempt{
+		host:    "1.2.3.4",
+		sni:     "chatgpt.com",
+		realSni: "example.com",
+		drop:    "ttl",
+		ttl:     10,
+		hops:    12,
+		sentAt:  time.Now(),
+	})
+
+	var wg sync.WaitGroup
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		buf := make([]byte, 32)
+		for i := 0; i < 20; i++ {
+			_, _ = c.Read(buf)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			_, _ = c.Write([]byte("ping"))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			_ = c.SetWriteDeadline(time.Now().Add(10 * time.Millisecond))
+			_ = c.SetDeadline(time.Now().Add(20 * time.Millisecond))
+			c.emitConnTrace("race_test", "none")
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		time.Sleep(2 * time.Millisecond)
+		_ = c.Close()
+	}()
+	// Drain server side briefly so pipe writes don't deadlock.
+	go func() {
+		buf := make([]byte, 64)
+		for {
+			if _, err := srv.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	wg.Wait()
+}
+
+
 
