@@ -1287,8 +1287,7 @@ object UpdateManager {
         release: ReleaseInfo,
         currentVersionCode: Int,
         baseIdentity: BaseApkIdentity? = null,
-        hasBaseXray: Boolean = true,
-        requireBaseIdentity: Boolean = false
+        hasBaseXray: Boolean = true
     ): SelectedUpdatePlan {
         val delta = release.deltaManifest
         val fullName = delta?.fullAssetName?.takeIf { it.isNotBlank() }
@@ -1312,15 +1311,15 @@ object UpdateManager {
 
         val threshold = if (fullBytes > 0L) (fullBytes * DELTA_MAX_RATIO_PERCENT) / 100L else Long.MAX_VALUE
         val split = delta.matchedSplitPatch
+        var splitFallbackReason: String? = null
         if (split != null && split.fromVersionCode == currentVersionCode) {
             val splitHasIdentity = split.fromApkSize > 0L && normalizeSha256(split.fromApkSha256) != null
-            val identityOk = if (requireBaseIdentity || splitHasIdentity) {
+            val splitHasXrayIdentity = split.xrayUnchanged || normalizeSha256(split.oldXrayRawSha256) != null
+            val identityOk = splitHasIdentity &&
                 matchesBaseIdentity(split.fromVersionCode, split.fromApkSize, split.fromApkSha256, baseIdentity)
-            } else {
-                true
-            }
             val splitReason = when {
-                !splitHasIdentity && requireBaseIdentity -> "split_missing_base_identity"
+                !splitHasIdentity -> "split_missing_base_identity"
+                !splitHasXrayIdentity -> "split_missing_xray_identity"
                 !identityOk -> "split_base_mismatch"
                 !split.xrayUnchanged && !hasBaseXray -> "split_missing_xray_base"
                 split.apkNoXrayPatchDownloadUrl.isNullOrBlank() -> "split_missing_url"
@@ -1354,18 +1353,16 @@ object UpdateManager {
                     fullDownloadUrl = release.apkDownloadUrl
                 )
             }
+            splitFallbackReason = splitReason
         }
 
         val patch = delta.matchedPatch
         if (patch != null && patch.fromVersionCode == currentVersionCode) {
             val patchHasIdentity = patch.fromApkSize > 0L && normalizeSha256(patch.fromApkSha256) != null
-            val identityOk = if (requireBaseIdentity || patchHasIdentity) {
+            val identityOk = patchHasIdentity &&
                 matchesBaseIdentity(patch.fromVersionCode, patch.fromApkSize, patch.fromApkSha256, baseIdentity)
-            } else {
-                true
-            }
             val patchReason = when {
-                !patchHasIdentity && requireBaseIdentity -> "full_delta_missing_base_identity"
+                !patchHasIdentity -> "full_delta_missing_base_identity"
                 !identityOk -> "full_delta_base_mismatch"
                 patch.patchDownloadUrl.isNullOrBlank() -> "full_delta_missing_url"
                 patch.patchSize >= threshold -> "full_delta_exceeds_65pct"
@@ -1392,7 +1389,7 @@ object UpdateManager {
             return fullPlan(patchReason)
         }
 
-        val fallbackReason = if (split == null) "no_split_entry" else "split_skipped"
+        val fallbackReason = splitFallbackReason ?: if (split == null) "no_split_entry" else "split_skipped"
         return fullPlan(fallbackReason)
     }
 
@@ -1516,12 +1513,12 @@ object UpdateManager {
             } else {
                 val baseXray = baseXrayFile?.takeIf { it.isFile }
                     ?: throw IllegalStateException("Base libxray.so missing for split delta")
-                val expectedOldXraySha = normalizeSha256(split.oldXrayRawSha256)
-                if (expectedOldXraySha != null) {
-                    val actualOldXraySha = BsPatch.sha256Hex(baseXray)
-                    require(actualOldXraySha == expectedOldXraySha) {
-                        "Base libxray.so SHA-256 mismatch (expected $expectedOldXraySha, got $actualOldXraySha)"
-                    }
+                val expectedOldXraySha = requireNotNull(normalizeSha256(split.oldXrayRawSha256)) {
+                    "Missing base libxray.so SHA-256 identity in split manifest"
+                }
+                val actualOldXraySha = BsPatch.sha256Hex(baseXray)
+                require(actualOldXraySha == expectedOldXraySha) {
+                    "Base libxray.so SHA-256 mismatch (expected $expectedOldXraySha, got $actualOldXraySha)"
                 }
                 val xPatch = xrayPatchFile?.takeIf { it.isFile }
                     ?: throw IllegalStateException("xray-delta patch missing")
@@ -1732,11 +1729,10 @@ object UpdateManager {
 
         // 2. Full-APK delta fallback (only when base identity matches and space allows).
         val fullDelta = if (plan.path == UpdatePath.FULL_DELTA) plan.fullDeltaEntry else matchedPatch
-        val fullDeltaHasIdentity = fullDelta != null &&
-            fullDelta.fromApkSize > 0L &&
-            normalizeSha256(fullDelta.fromApkSha256) != null
         val fullDeltaIdentityOk = fullDelta != null &&
-            (!fullDeltaHasIdentity || matchesBaseIdentity(fullDelta.fromVersionCode, fullDelta.fromApkSize, fullDelta.fromApkSha256, baseIdentity))
+            fullDelta.fromApkSize > 0L &&
+            normalizeSha256(fullDelta.fromApkSha256) != null &&
+            matchesBaseIdentity(fullDelta.fromVersionCode, fullDelta.fromApkSize, fullDelta.fromApkSha256, baseIdentity)
         val fullDeltaThreshold = if (delta != null && delta.fullSize > 0L) {
             (delta.fullSize * DELTA_MAX_RATIO_PERCENT) / 100L
         } else {

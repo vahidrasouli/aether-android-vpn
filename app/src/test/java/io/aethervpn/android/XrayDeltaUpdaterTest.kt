@@ -58,14 +58,13 @@ class XrayDeltaUpdaterTest {
                 )
             )
         )
-        val okPlan = UpdateManager.selectUpdatePlan(rel, 216, baseIdentity = baseId, requireBaseIdentity = true)
+        val okPlan = UpdateManager.selectUpdatePlan(rel, 216, baseIdentity = baseId)
         assertEquals(UpdatePath.FULL_DELTA, okPlan.path)
 
         val mismatchPlan = UpdateManager.selectUpdatePlan(
             rel,
             216,
-            baseIdentity = baseId.copy(sha256 = shaWrong),
-            requireBaseIdentity = true
+            baseIdentity = baseId.copy(sha256 = shaWrong)
         )
         assertEquals(UpdatePath.FULL_APK, mismatchPlan.path)
         assertEquals("full_delta_base_mismatch", mismatchPlan.reasonCode)
@@ -78,11 +77,54 @@ class XrayDeltaUpdaterTest {
         val missingPlan = UpdateManager.selectUpdatePlan(
             missingIdentityRel,
             216,
-            baseIdentity = baseId,
-            requireBaseIdentity = true
+            baseIdentity = baseId
         )
         assertEquals(UpdatePath.FULL_APK, missingPlan.path)
         assertEquals("full_delta_missing_base_identity", missingPlan.reasonCode)
+
+        val splitEntry = SplitDeltaPatchEntry(
+            fromVersionCode = 216,
+            apkNoXrayPatchAssetName = "apk-no-xray-b216-to-b217.patch",
+            apkNoXrayPatchSize = 200_000L,
+            apkNoXrayPatchSha256 = shaPatch,
+            apkNoXrayPatchDownloadUrl = "https://example.com/no-xray.patch",
+            xrayPatchAssetName = "xray-delta-b216-to-b217.patch",
+            xrayPatchSize = 150_000L,
+            xrayPatchSha256 = shaPatch,
+            xrayPatchDownloadUrl = "https://example.com/xray.patch",
+            xrayUnchanged = false,
+            combinedSize = 350_000L,
+            oldXrayDataOffset = 10L,
+            oldXrayCompressedSize = 100L,
+            newXrayDataOffset = 10L,
+            newXrayCompressedSize = 100L,
+            newXrayCompressedSha256 = shaTarget,
+            newXrayRawSha256 = shaTarget,
+            xrayDeflateLevel = 6,
+            xrayDeflateMemLevel = 8,
+            fromApkSize = 35_000_000L,
+            fromApkSha256 = shaBase,
+            oldXrayRawSha256 = shaBase
+        )
+        val splitMissingBaseRel = rel.copy(
+            deltaManifest = rel.deltaManifest!!.copy(
+                matchedPatch = null,
+                matchedSplitPatch = splitEntry.copy(fromApkSize = -1L, fromApkSha256 = "")
+            )
+        )
+        val splitMissingBasePlan = UpdateManager.selectUpdatePlan(splitMissingBaseRel, 216, baseIdentity = baseId)
+        assertEquals(UpdatePath.FULL_APK, splitMissingBasePlan.path)
+        assertEquals("split_missing_base_identity", splitMissingBasePlan.reasonCode)
+
+        val splitMissingXrayRel = rel.copy(
+            deltaManifest = rel.deltaManifest!!.copy(
+                matchedPatch = null,
+                matchedSplitPatch = splitEntry.copy(oldXrayRawSha256 = "")
+            )
+        )
+        val splitMissingXrayPlan = UpdateManager.selectUpdatePlan(splitMissingXrayRel, 216, baseIdentity = baseId)
+        assertEquals(UpdatePath.FULL_APK, splitMissingXrayPlan.path)
+        assertEquals("split_missing_xray_identity", splitMissingXrayPlan.reasonCode)
     }
 
     @Test
@@ -378,12 +420,16 @@ class XrayDeltaUpdaterTest {
                     newXrayCompressedSha256 = sha,
                     newXrayRawSha256 = sha,
                     xrayDeflateLevel = 6,
-                    xrayDeflateMemLevel = 8
+                    xrayDeflateMemLevel = 8,
+                    fromApkSize = 35_000_000L,
+                    fromApkSha256 = sha,
+                    oldXrayRawSha256 = sha
                 )
             )
         )
 
-        val plan = UpdateManager.selectUpdatePlan(release, 216, hasBaseXray = true)
+        val baseIdentity = BaseApkIdentity(versionCode = 216, size = 35_000_000L, sha256 = sha)
+        val plan = UpdateManager.selectUpdatePlan(release, 216, baseIdentity = baseIdentity, hasBaseXray = true)
         assertEquals(UpdatePath.SPLIT_DELTA, plan.path)
         assertEquals(350_000L, plan.downloadBytes)
         assertEquals(99, plan.savedPercent)
@@ -557,7 +603,10 @@ class XrayDeltaUpdaterTest {
             newXrayCompressedSha256 = BsPatch.sha256Hex(newXrayDefl),
             newXrayRawSha256 = BsPatch.sha256Hex(newXrayFile),
             xrayDeflateLevel = 6,
-            xrayDeflateMemLevel = 8
+            xrayDeflateMemLevel = 8,
+            fromApkSize = baseApkFile.length(),
+            fromApkSha256 = BsPatch.sha256Hex(baseApkFile),
+            oldXrayRawSha256 = BsPatch.sha256Hex(oldXrayFile)
         )
 
         val outputApk = File(tmpDir.root, "out/target.apk")
@@ -790,7 +839,10 @@ class XrayDeltaUpdaterTest {
                 newXrayCompressedSha256 = BsPatch.sha256Hex(newXrayDefl),
                 newXrayRawSha256 = BsPatch.sha256Hex(newXrayFile),
                 xrayDeflateLevel = 6,
-                xrayDeflateMemLevel = 8
+                xrayDeflateMemLevel = 8,
+                fromApkSize = baseApkFile.length(),
+                fromApkSha256 = BsPatch.sha256Hex(baseApkFile),
+                oldXrayRawSha256 = BsPatch.sha256Hex(oldXrayFile)
             )
             val delta = DeltaManifest(
                 toVersionCode = 217,
