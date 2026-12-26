@@ -65,6 +65,8 @@ const (
 	dpiEvasionSummaryWindow  = 10 * time.Second
 	dpiEvasionChurnWindow         = 10 * time.Second
 	dpiEvasionChurnThreshold      = 15
+	dpiEvasionChurnMaxFailDurMs   = 3000
+	dpiEvasionChurnMaxFailRxBytes = 65536
 	dpiEvasionFailWindow          = 12 * time.Second
 	dpiEvasionFailWindowThreshold = 2
 	dpiEvasionRequestBytes   = 1200
@@ -4033,6 +4035,9 @@ func recordDpiEvasionChurn(dst string, durMs, rxBytes, txBytes int64, reason str
 		fbReason := "churn_" + reason
 		if reason == "" {
 			fbReason = "churn"
+		}
+		if fbReason == "churn_close" && (avgDur >= dpiEvasionChurnMaxFailDurMs || totalRx >= dpiEvasionChurnMaxFailRxBytes) {
+			return
 		}
 		nextDrop, fellBack, plainActivated := dpiEvasionDropCache.recordWindowedFailure(
 			host, curDrop, fbReason, true, true, ipv6, dpiEvasionMD5Supported(),
