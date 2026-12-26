@@ -422,4 +422,212 @@ class XrayDeltaUpdaterTest {
         arm64Xray.delete()
         assertEquals(arm64V8aXray.absolutePath, UpdateManager.resolveBaseXrayFile(baseApk, null)?.absolutePath)
     }
+
+    @Test
+    fun downloadUpdateSplitDeltaWithChangedXrayPreservesFirstPatchAndSkipsFullDelta() = runBlocking {
+        val oldPrefix = "OLD-PREFIX-DEX-RES-".toByteArray(Charsets.US_ASCII)
+        val oldXrayRaw = "OLD-LIBXRAY-UNCOMPRESSED-PAYLOAD-1234567890".repeat(16).toByteArray(Charsets.US_ASCII)
+        val oldSuffix = "-OLD-SUFFIX-SIGBLOCK-EOCD".toByteArray(Charsets.US_ASCII)
+
+        val newPrefix = "NEW-PREFIX-DEX-RES-V2-".toByteArray(Charsets.US_ASCII)
+        val newXrayRaw = "NEW-LIBXRAY-UNCOMPRESSED-PAYLOAD-ABCDEFGHIJ".repeat(16).toByteArray(Charsets.US_ASCII)
+        val newSuffix = "-NEW-SUFFIX-SIGBLOCK-EOCD-V2".toByteArray(Charsets.US_ASCII)
+
+        val oldXrayFile = tmpDir.newFile("split-old-xray.so").apply { writeBytes(oldXrayRaw) }
+        val oldXrayDefl = tmpDir.newFile("split-old-xray.deflate")
+        UpdateManager.deflateRaw(oldXrayFile, oldXrayDefl, 6)
+        val baseApkFile = tmpDir.newFile("split-base.apk").apply {
+            writeBytes(oldPrefix + oldXrayDefl.readBytes() + oldSuffix)
+        }
+
+        val newXrayFile = tmpDir.newFile("split-new-xray.so").apply { writeBytes(newXrayRaw) }
+        val newXrayDefl = tmpDir.newFile("split-new-xray.deflate")
+        UpdateManager.deflateRaw(newXrayFile, newXrayDefl, 6)
+        val newXrayDeflBytes = newXrayDefl.readBytes()
+        val targetApkBytes = newPrefix + newXrayDeflBytes + newSuffix
+        val targetApkSha = BsPatch.sha256Hex(
+            tmpDir.newFile("split-ref-target.apk").apply { writeBytes(targetApkBytes) }
+        )
+
+        val apkNoXrayPatchBytes = makeBsdiffReplacePatch(newPrefix + newSuffix)
+        val xrayPatchBytes = makeBsdiffReplacePatch(newXrayRaw)
+        val apkPatchFileRef = tmpDir.newFile("split-apk-no-xray.patch").apply { writeBytes(apkNoXrayPatchBytes) }
+        val xrayPatchFileRef = tmpDir.newFile("split-xray.patch").apply { writeBytes(xrayPatchBytes) }
+
+        val cacheDir = tmpDir.newFolder("split-seq-cache")
+        val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+        val apkPatchName = "apk-no-xray-b216-to-b217.patch"
+        val xrayPatchName = "xray-delta-b216-to-b217.patch"
+        val fullDeltaName = "delta-b216-to-b217.patch"
+        val fullApkName = "aether-android-arm64-v1.1.0-debug-b217.apk"
+
+        val requestedPaths = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val firstPatchExistedWhenSecondRequested = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        val routes = mapOf(
+            "/$apkPatchName" to apkNoXrayPatchBytes,
+            "/$xrayPatchName" to xrayPatchBytes,
+            "/$fullDeltaName" to "unexpected-full-delta".toByteArray(Charsets.US_ASCII),
+            "/$fullApkName" to "unexpected-full-apk".toByteArray(Charsets.US_ASCII)
+        )
+
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val serverThread = Thread {
+            while (running.get()) {
+                try {
+                    server.accept().use { sock ->
+                        val reader = java.io.BufferedReader(java.io.InputStreamReader(sock.getInputStream()))
+                        val requestLine = reader.readLine() ?: return@use
+                        val parts = requestLine.split(" ")
+                        val method = parts.getOrNull(0) ?: "GET"
+                        val path = parts.getOrNull(1)?.substringBefore("?") ?: "/"
+                        var line = reader.readLine()
+                        while (!line.isNullOrEmpty()) {
+                            line = reader.readLine()
+                        }
+                        requestedPaths.add("$method $path")
+                        if (path == "/$xrayPatchName") {
+                            firstPatchExistedWhenSecondRequested.set(File(updatesDir, apkPatchName).isFile)
+                        }
+                        val payload = routes[path]
+                        val out = sock.getOutputStream()
+                        if (payload != null) {
+                            out.write(
+                                ("HTTP/1.1 200 OK\r\n" +
+                                    "Content-Length: ${payload.size}\r\n" +
+                                    "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                            )
+                            if (method != "HEAD") {
+                                out.write(payload)
+                            }
+                        } else {
+                            out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                        }
+                        out.flush()
+                    }
+                } catch (_: Exception) {
+                    if (!running.get()) break
+                }
+            }
+        }
+        serverThread.isDaemon = true
+        serverThread.start()
+
+        try {
+            val baseUrl = "http://127.0.0.1:${server.localPort}"
+            val split = SplitDeltaPatchEntry(
+                fromVersionCode = 216,
+                apkNoXrayPatchAssetName = apkPatchName,
+                apkNoXrayPatchSize = apkNoXrayPatchBytes.size.toLong(),
+                apkNoXrayPatchSha256 = BsPatch.sha256Hex(apkPatchFileRef),
+                apkNoXrayPatchDownloadUrl = "$baseUrl/$apkPatchName",
+                xrayPatchAssetName = xrayPatchName,
+                xrayPatchSize = xrayPatchBytes.size.toLong(),
+                xrayPatchSha256 = BsPatch.sha256Hex(xrayPatchFileRef),
+                xrayPatchDownloadUrl = "$baseUrl/$xrayPatchName",
+                xrayUnchanged = false,
+                combinedSize = (apkNoXrayPatchBytes.size + xrayPatchBytes.size).toLong(),
+                oldXrayDataOffset = oldPrefix.size.toLong(),
+                oldXrayCompressedSize = oldXrayDefl.length(),
+                newXrayDataOffset = newPrefix.size.toLong(),
+                newXrayCompressedSize = newXrayDeflBytes.size.toLong(),
+                newXrayCompressedSha256 = BsPatch.sha256Hex(newXrayDefl),
+                newXrayRawSha256 = BsPatch.sha256Hex(newXrayFile),
+                xrayDeflateLevel = 6,
+                xrayDeflateMemLevel = 8
+            )
+            val delta = DeltaManifest(
+                toVersionCode = 217,
+                toVersionName = "1.1.0-debug-b217",
+                fullAssetName = fullApkName,
+                fullSize = targetApkBytes.size.toLong() + 10_000L,
+                targetApkSha256 = targetApkSha,
+                matchedPatch = DeltaPatchEntry(
+                    fromVersionCode = 216,
+                    patchAssetName = fullDeltaName,
+                    patchSize = 13_300_000L,
+                    patchSha256 = "0".repeat(64),
+                    patchDownloadUrl = "$baseUrl/$fullDeltaName"
+                ),
+                matchedSplitPatch = split
+            )
+            val release = ReleaseInfo(
+                tagName = "debug-latest",
+                versionName = "1.1.0-debug-b217",
+                releaseNotes = "split delta regression test",
+                apkDownloadUrl = "$baseUrl/$fullApkName",
+                apkFileName = fullApkName,
+                htmlUrl = "https://example.com/release",
+                deltaManifest = delta
+            )
+
+            val nativeDir = tmpDir.newFolder("split-native-lib")
+            File(nativeDir, XrayConfigBuilder.BINARY_NAME).writeBytes(oldXrayRaw)
+
+            val result = UpdateManager.downloadUpdate(
+                release = release,
+                baseApkPath = baseApkFile.absolutePath,
+                currentVersionCode = 216,
+                cacheDir = cacheDir,
+                nativeLibraryDir = nativeDir.absolutePath,
+                onProgress = {}
+            )
+
+            assertTrue("Expected split downloadUpdate to succeed: ${result.exceptionOrNull()}", result.isSuccess)
+            val outApk = result.getOrThrow()
+            assertEquals(fullApkName, outApk.name)
+            assertEquals(targetApkSha, BsPatch.sha256Hex(outApk))
+            assertArrayEquals(targetApkBytes, outApk.readBytes())
+            assertTrue(
+                "First split patch must survive second patch download",
+                firstPatchExistedWhenSecondRequested.get()
+            )
+            assertFalse(
+                "Full-APK delta must not be requested after valid split success: $requestedPaths",
+                requestedPaths.any { it.contains(fullDeltaName) }
+            )
+            assertFalse(
+                "Full APK must not be requested after valid split success: $requestedPaths",
+                requestedPaths.any { it.contains(fullApkName) }
+            )
+            assertTrue(requestedPaths.any { it.contains(apkPatchName) })
+            assertTrue(requestedPaths.any { it.contains(xrayPatchName) })
+            assertFalse(File(updatesDir, apkPatchName).exists())
+            assertFalse(File(updatesDir, xrayPatchName).exists())
+        } finally {
+            running.set(false)
+            runCatching { server.close() }
+        }
+    }
+
+    @Test
+    fun cleanupRemovesStaleLibxrayAndRespectsProtectedSessionFiles() {
+        val cacheDir = tmpDir.newFolder("cleanup-session-cache")
+        val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+        val staleLibxray = File(updatesDir, XrayConfigBuilder.BINARY_NAME).apply { writeText("stale-so") }
+        val activeApkPatch = File(updatesDir, "apk-no-xray-b216-to-b217.patch").apply { writeText("patch1") }
+        val reconstructedApk = File(updatesDir, "aether-android-arm64-v1.1.0-debug-b217.apk").apply { writeText("apk") }
+        val activePart = File(updatesDir, "xray-delta-b216-to-b217.patch.part").apply { writeText("part") }
+        val activeChunks = File(updatesDir, "xray-delta-b216-to-b217.patch.part.chunks").apply { writeText("chunks") }
+        val unrelatedPatch = File(updatesDir, "old.patch").apply { writeText("old") }
+
+        UpdateManager.cleanupUpdatesDir(
+            updatesDir = updatesDir,
+            keepPartFileName = activePart.name,
+            protectedFileNames = setOf(activeApkPatch.name, reconstructedApk.name)
+        )
+        assertFalse(staleLibxray.exists())
+        assertFalse(unrelatedPatch.exists())
+        assertTrue(activeApkPatch.exists())
+        assertTrue(reconstructedApk.exists())
+        assertTrue(activePart.exists())
+        assertTrue(activeChunks.exists())
+
+        val staleLibxrayAgain = File(updatesDir, XrayConfigBuilder.BINARY_NAME).apply { writeText("stale-so-2") }
+        UpdateManager.cleanupInstalledApks(cacheDir)
+        assertFalse(staleLibxrayAgain.exists())
+        assertFalse(activeApkPatch.exists())
+        assertFalse(reconstructedApk.exists())
+    }
 }

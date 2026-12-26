@@ -1103,7 +1103,8 @@ object UpdateManager {
         val updatesDir = File(cacheDir, "updates")
         if (!updatesDir.exists() || !updatesDir.isDirectory) return
         updatesDir.listFiles()?.forEach { file ->
-            if (file.isFile && (file.name.endsWith(".apk", ignoreCase = true) ||
+            if (file.isFile && (file.name == XrayConfigBuilder.BINARY_NAME ||
+                    file.name.endsWith(".apk", ignoreCase = true) ||
                     file.name.endsWith(".tmp", ignoreCase = true) ||
                     file.name.endsWith(".patch", ignoreCase = true))
             ) {
@@ -1112,7 +1113,11 @@ object UpdateManager {
         }
     }
 
-    internal fun cleanupUpdatesDir(updatesDir: File, keepPartFileName: String? = null) {
+    internal fun cleanupUpdatesDir(
+        updatesDir: File,
+        keepPartFileName: String? = null,
+        protectedFileNames: Set<String> = emptySet()
+    ) {
         val keepPartFile = keepPartFileName?.let { File(updatesDir, it) }
         val keepPartExists = keepPartFile != null && keepPartFile.isFile && keepPartFile.length() > 0L
         val keepChunksName = if (keepPartExists) "${keepPartFileName}$CHUNKS_META_SUFFIX" else null
@@ -1120,8 +1125,9 @@ object UpdateManager {
             if (!file.isFile) return@forEach
             val isSamePart = keepPartExists && file.name == keepPartFileName
             val isSameChunks = keepChunksName != null && file.name == keepChunksName
-            if (isSamePart || isSameChunks) return@forEach
-            if (file.name.endsWith(".apk", ignoreCase = true) ||
+            if (isSamePart || isSameChunks || file.name in protectedFileNames) return@forEach
+            if (file.name == XrayConfigBuilder.BINARY_NAME ||
+                file.name.endsWith(".apk", ignoreCase = true) ||
                 file.name.endsWith(".tmp", ignoreCase = true) ||
                 file.name.endsWith(".part", ignoreCase = true) ||
                 file.name.endsWith(".patch", ignoreCase = true) ||
@@ -1363,6 +1369,7 @@ object UpdateManager {
             onStatus("Downloading split patch...")
             val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
             val splitWorkDir = File(updatesDir, "split-work-$targetVersionCode")
+            val safeTargetName = sanitizeFileName(delta.fullAssetName)
             val totalSplitBytes = matchedSplit.combinedSize
             var apkPatchFile: File? = null
             var xrayPatchFile: File? = null
@@ -1373,6 +1380,7 @@ object UpdateManager {
                     cacheDir = cacheDir,
                     expectedTotalBytes = matchedSplit.apkNoXrayPatchSize,
                     preservePartialOnCancel = false,
+                    protectedFileNames = setOf(safeTargetName),
                     onProgress = { p ->
                         val pct = if (totalSplitBytes > 0L) ((p.downloadedBytes * 100L) / totalSplitBytes).toInt().coerceIn(0, 99) else p.percent
                         onProgress(DownloadProgress(p.downloadedBytes, totalSplitBytes, pct, p.speedBytesPerSec))
@@ -1392,6 +1400,7 @@ object UpdateManager {
                         cacheDir = cacheDir,
                         expectedTotalBytes = matchedSplit.xrayPatchSize,
                         preservePartialOnCancel = false,
+                        protectedFileNames = setOf(apkPatchFile.name, safeTargetName),
                         onProgress = { p ->
                             val combinedDown = baseOffset + p.downloadedBytes
                             val pct = if (totalSplitBytes > 0L) ((combinedDown * 100L) / totalSplitBytes).toInt().coerceIn(0, 100) else p.percent
@@ -1405,7 +1414,6 @@ object UpdateManager {
                 }
 
                 onStatus("Reassembling signed APK...")
-                val safeTargetName = sanitizeFileName(delta.fullAssetName)
                 val targetFile = File(updatesDir, safeTargetName)
                 val splitRes = withContext(Dispatchers.IO) {
                     applySplitDeltaPatch(
@@ -1443,23 +1451,6 @@ object UpdateManager {
                 "Update",
                 "Split delta skipped ($splitSkipReason); falling back to next update path"
             )
-        }
-
-        if (release.tagName == "debug-latest" && baseApkFile != null) {
-            val stagedXrayOut = File(File(cacheDir, "updates"), XrayConfigBuilder.BINARY_NAME)
-            val xrayDeltaResult = checkAndApplyXrayDelta(
-                baseXrayFile = baseXrayCandidate,
-                outputFile = stagedXrayOut,
-                cacheDir = cacheDir
-            )
-            when (xrayDeltaResult) {
-                is XrayDeltaResult.AlreadyCurrent ->
-                    DiagnosticsLog.record("Update", "libxray.so already current (sha=${xrayDeltaResult.sha256.take(12)})")
-                is XrayDeltaResult.Patched ->
-                    DiagnosticsLog.record("Update", "libxray.so delta applied (${xrayDeltaResult.entry.patchAssetName})")
-                is XrayDeltaResult.FallbackToFull ->
-                    DiagnosticsLog.record("Update", "libxray.so delta skipped (${xrayDeltaResult.reason}); using APK update")
-            }
         }
 
         if (delta != null &&
@@ -1603,13 +1594,18 @@ object UpdateManager {
         partFileNameOverride: String? = null,
         expectedTotalBytes: Long = -1L,
         preservePartialOnCancel: Boolean = false,
+        protectedFileNames: Set<String> = emptySet(),
         onProgress: (DownloadProgress) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
         val safeName = sanitizeFileName(fileName)
         val targetFile = File(updatesDir, safeName)
         val partFile = File(updatesDir, partFileNameOverride ?: "$safeName.part")
-        cleanupUpdatesDir(updatesDir, keepPartFileName = partFile.name)
+        cleanupUpdatesDir(
+            updatesDir,
+            keepPartFileName = partFile.name,
+            protectedFileNames = protectedFileNames
+        )
 
         var completed = false
         var cancelled = false
@@ -1656,7 +1652,11 @@ object UpdateManager {
                 } else {
                     null
                 }
-                cleanupUpdatesDir(updatesDir, keepPartFileName = keepName)
+                cleanupUpdatesDir(
+                    updatesDir,
+                    keepPartFileName = keepName,
+                    protectedFileNames = protectedFileNames
+                )
             }
         }
     }
