@@ -456,19 +456,19 @@ class UpdateManagerTest {
                 {
                   "fromVersionCode": 65,
                   "patchAssetName": "delta-b65-to-b66.patch",
-                  "patchSize": 500000,
+                  "patchSize": 10,
                   "patchSha256": "$wrongPatchSha"
                 },
                 {
                   "fromVersionCode": 61,
                   "patchAssetName": "delta-b61-to-b66.patch",
-                  "patchSize": 650000,
+                  "patchSize": 12,
                   "patchSha256": "$wrongPatchSha"
                 },
                 {
                   "fromVersionCode": 56,
                   "patchAssetName": "delta-b56-to-b66.patch",
-                  "patchSize": 800000,
+                  "patchSize": 15,
                   "patchSha256": "$wrongPatchSha"
                 }
               ]

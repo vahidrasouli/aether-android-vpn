@@ -1010,7 +1010,12 @@ object UpdateManager {
         targetVersionCode: Int = -1,
         isPatch: Boolean = false
     ): String = if (targetVersionCode > 0) {
-        if (isPatch) "b$targetVersionCode.patch.part" else "b$targetVersionCode.apk.part"
+        when {
+            !isPatch -> "b$targetVersionCode.apk.part"
+            fileName.startsWith("apk-no-xray-") -> "b$targetVersionCode.apk-no-xray.patch.part"
+            fileName.startsWith("xray-delta-") -> "b$targetVersionCode.xray.patch.part"
+            else -> "b$targetVersionCode.patch.part"
+        }
     } else {
         "${sanitizeFileName(fileName)}.part"
     }
