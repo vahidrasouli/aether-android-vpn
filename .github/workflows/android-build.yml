@@ -417,10 +417,11 @@ jobs:
           restore-keys: |
             apk-history-
 
-      - name: Publish rolling debug-latest pre-release
+      - name: Generate and verify delta patches
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
+          XRAY_CACHE_HIT: ${{ steps.cache-xray.outputs.cache-hit }}
         run: |
           TAG="debug-latest"
           TITLE="v${DEBUG_VERSION}"
@@ -652,6 +653,20 @@ jobs:
             fi
           done
 
+      - name: Generate and verify split delta patches
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XRAY_CACHE_HIT: ${{ steps.cache-xray.outputs.cache-hit }}
+        run: |
+          CURR_VERSION_CODE="${GITHUB_RUN_NUMBER}"
+          APK_NAME="aether-android-arm64-v${DEBUG_VERSION}.apk"
+          APK_PATH="release-artifacts/${APK_NAME}"
+          MANIFEST_PATH="release-artifacts/delta-manifest.json"
+          FULL_SIZE=$(stat -c%s "$APK_PATH")
+          TARGET_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          THRESHOLD=$((FULL_SIZE * 65 / 100))
+
           # Generate split apk-no-xray + xray-delta patches
           # (with mandatory round-trip bspatch + bit-exact signed APK SHA-256 verification).
           CURR_XRAY_SO="app/src/main/jniLibs/arm64-v8a/libxray.so"
@@ -661,7 +676,6 @@ jobs:
           XRAY_FULL_SIZE=$(stat -c%s "$CURR_XRAY_SO")
           XRAY_TARGET_SHA=$(sha256sum "$CURR_XRAY_SO" | awk '{print $1}')
           XRAY_THRESHOLD=$((XRAY_FULL_SIZE * 65 / 100))
-          XRAY_CACHE_HIT="${{ steps.cache-xray.outputs.cache-hit }}"
           LAST_PREV_XRAY_SHA="N/A"
           if ls .apk-history/b*.apk >/dev/null 2>&1; then
             XRAY_WORK=$(mktemp -d)
@@ -940,20 +954,29 @@ jobs:
           echo "  new  libxray.so sha256: ${XRAY_TARGET_SHA}"
           echo "  full APK size: ${FULL_SIZE} B"
 
-          ASSET_FILES=("$APK_PATH" "$SUMS_PATH")
-          if [ "${#PATCH_FILES[@]}" -gt 0 ]; then
-            ASSET_FILES+=("${PATCH_FILES[@]}")
-          fi
-          if [ "${#XRAY_PATCH_FILES[@]}" -gt 0 ]; then
-            ASSET_FILES+=("${XRAY_PATCH_FILES[@]}")
-          fi
-          if [ "${#SPLIT_PATCH_FILES[@]}" -gt 0 ]; then
-            ASSET_FILES+=("${SPLIT_PATCH_FILES[@]}")
+      - name: Publish rolling debug-latest pre-release
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="debug-latest"
+          TITLE="v${DEBUG_VERSION}"
+          MANIFEST_PATH="release-artifacts/delta-manifest.json"
+          NOTES="Rolling automated ARM64 Debug build from \`main\` (${GITHUB_SHA::7})."$'\n\n'"**Version:** \`${TITLE}\`"
+
+          RELEASE_EXISTS=false
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            RELEASE_EXISTS=true
           fi
 
-          KEEP_ASSETS=()
-          for f in "${ASSET_FILES[@]}" "$MANIFEST_PATH"; do
-            KEEP_ASSETS+=("$(basename "$f")")
+          ASSET_FILES=()
+          KEEP_ASSETS=("delta-manifest.json")
+          for f in release-artifacts/*; do
+            [ -f "$f" ] || continue
+            base=$(basename "$f")
+            [ "$base" = "delta-manifest.json" ] && continue
+            ASSET_FILES+=("$f")
+            KEEP_ASSETS+=("$base")
           done
 
           if [ "$RELEASE_EXISTS" = true ]; then
