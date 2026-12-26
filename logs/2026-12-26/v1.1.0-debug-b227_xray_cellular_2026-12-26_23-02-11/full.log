@@ -1,0 +1,196 @@
+23:58:18.948 [HYBRID][TUNNEL] [Chain] TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (ws+tls)
+23:58:18.976 [XRAY][DPI_EVASION] [Xray] Starting xray-core on 127.0.0.1:1825 [dpiEvasion=Decoy SNI (chatgpt.com, swap, TTL 10, DNS redirect)]
+23:58:19.034 [XRAY][XRAY] [Xray] Xray 26.12.22 (Xray, Penetrates Everything.) 26.12.22 (go1.27.5 android/arm64)
+23:58:19.036 [XRAY][XRAY] [Xray] A unified platform for anti-censorship.
+23:58:19.039 [XRAY][XRAY] [Xray] 2026/12/26 22:58:19.033919 [Info] infra/conf/serial: Reading config: &{Name:/data/user/0/io.aethervpn.android/files/xray/xray-config.json Format:json}
+23:58:19.042 [XRAY][ERROR] [Xray] 2026/12/26 22:58:19.039685 [Warning] common/errors: The feature WebSocket transport (with ALPN http/1.1, etc.) is deprecated, not recommended for using and might be removed. Please migrate to XHTTP H2 & H3 as soon as possible.
+23:58:19.044 [XRAY][ERROR] [Xray] 2026/12/26 22:58:19.040706 [Warning] common/errors: This feature "host" in "headers" is deprecated, will be removed soon and being migrated to independent "host". Please update your config(s) according to release note and documentation before removal.
+23:58:19.066 [XRAY][XRAY] [Xray] 2026/12/26 22:58:19.065349 [Warning] core: Xray 26.12.22 started
+23:58:19.100 [XRAY][XRAY] [Xray] Ready on 127.0.0.1:1825
+23:58:19.101 [XRAY][ERROR] [Xray] 2026/12/26 22:58:19.101018 from tcp:127.0.0.1:47716 rejected  proxy/socks: failed to read request > EOF
+23:58:19.108 [APP][TUNNEL] [Tunnel] HEV mapdns active (198.18.0.2:53)
+23:58:19.113 [APP][TUNNEL] [Tunnel] Per-app routing before establish(): mode=ALL_APPS, selfExcluded=true
+23:58:19.116 [APP][TUNNEL] [Tunnel] Split tunnel: All apps (self io.aethervpn.android excluded)
+23:58:19.347 [APP][TUNNEL] [Tunnel] HEV config (Xray Only): mtu=1400 (cellular=true), tcpBuf=131072, socks=127.0.0.1:1825, mapdns=true
+23:58:19.404 [XRAY][XRAY] [Xray] 2026/12/26 22:58:19.402333 from tcp:127.0.0.1:47718 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+23:58:19.634 [XRAY][XRAY] [Xray] 2026/12/26 22:58:19.633534 from tcp:127.0.0.1:47726 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+23:58:23.400 [XRAY][XRAY] [Xray] 2026/12/26 22:58:23.397937 from tcp:127.0.0.1:47764 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+23:58:24.032 [APP][ERROR] [TunnelValidator] probe_fail target=cloudflare.com:443 (1.1.1.1) attempt=1/3 duration_ms=4661 localProxy=127.0.0.1:1825 err=javax.net.ssl.SSLHandshakeException: Connection closed by peer cause=none
+23:58:24.409 [XRAY][XRAY] [Xray] 2026/12/26 22:58:24.407812 from tcp:127.0.0.1:47770 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+23:58:25.255 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=churn epoch=0 iface=rmnet0 churn ip=172.64.155.209:443 count=15 window=10s avg_dur_ms=359 rx_bytes=59282 tx_bytes=23925 reason=close
+23:58:25.270 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 net_type=cellular host=172.64.155.209 ttl_s=600 rotated=true rtt_ms=0 plain_rem_s=599 ipopt_cd_s=59 ttl_fails=0 ipopt_fails=0 eof_fails=0 redirects_10s=15 reason=churn_close
+23:58:25.566 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600
+23:58:25.589 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600
+23:58:26.705 [XRAY][XRAY] [Xray] Connected (Xray Only • F&F SG 🇸🇬 | @Raydikalx | BE1932 | 621916) | IP=138.2.131.138 | WARP=off | Colo=FRA | 2281ms
+23:58:32.904 [XRAY][XRAY] [Xray] 2026/12/26 22:58:32.903852 from tcp:127.0.0.1:47782 accepted tcp:cp.cloudflare.com:443 [socks-in >> proxy]
+23:58:33.117 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600
+23:58:33.777 [XRAY][XRAY] [Xray] 2026/12/26 22:58:33.774446 from tcp:127.0.0.1:47788 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+23:58:33.883 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600
+23:58:39.024 [XRAY][XRAY] [Xray] 2026/12/26 22:58:39.021748 from tcp:127.0.0.1:47798 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+23:58:39.162 [XRAY][XRAY] [Xray] 2026/12/26 22:58:39.161921 from tcp:127.0.0.1:47802 accepted tcp:play.googleapis.com:443 [socks-in >> proxy]
+23:58:39.491 [XRAY][XRAY] [Xray] 2026/12/26 22:58:39.490364 from tcp:127.0.0.1:47808 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+23:58:41.069 [XRAY][XRAY] [Xray] 2026/12/26 22:58:41.069053 from tcp:127.0.0.1:47814 accepted tcp:www.googleapis.com:443 [socks-in >> proxy]
+23:58:43.834 [XRAY][XRAY] [Xray] 2026/12/26 22:58:43.833125 from tcp:127.0.0.1:47820 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+23:58:43.966 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600 count=5 suppressed=4 iface=rmnet0
+23:58:57.214 [XRAY][XRAY] [Xray] 2026/12/26 22:58:57.213657 from tcp:127.0.0.1:47826 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+23:58:57.318 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600
+23:59:06.013 [XRAY][XRAY] [Xray] 2026/12/26 22:59:06.011430 from tcp:127.0.0.1:47832 accepted tcp:play-fe.googleapis.com:443 [socks-in >> proxy]
+23:59:07.253 [XRAY][XRAY] [Xray] 2026/12/26 22:59:07.252375 from tcp:127.0.0.1:47838 accepted tcp:connectivitycheck.gstatic.com:443 [socks-in >> proxy]
+23:59:07.265 [XRAY][XRAY] [Xray] 2026/12/26 22:59:07.263284 from tcp:127.0.0.1:47844 accepted tcp:connectivitycheck.gstatic.com:443 [socks-in >> proxy]
+23:59:07.348 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600 count=2 suppressed=1 iface=rmnet0
+23:59:08.595 [XRAY][XRAY] [Xray] 2026/12/26 22:59:08.594682 from tcp:127.0.0.1:47850 accepted tcp:play.googleapis.com:443 [socks-in >> proxy]
+23:59:09.899 [XRAY][XRAY] [Xray] 2026/12/26 22:59:09.899213 from tcp:127.0.0.1:47856 accepted tcp:play.googleapis.com:443 [socks-in >> proxy]
+23:59:11.859 [XRAY][XRAY] [Xray] 2026/12/26 22:59:11.858259 from tcp:127.0.0.1:47862 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+23:59:12.332 [XRAY][XRAY] [Xray] 2026/12/26 22:59:12.330231 from tcp:127.0.0.1:47868 accepted tcp:play.googleapis.com:443 [socks-in >> proxy]
+23:59:23.976 [XRAY][XRAY] [Xray] 2026/12/26 22:59:23.975070 from tcp:127.0.0.1:47874 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+23:59:24.073 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600 count=6 suppressed=5 iface=rmnet0
+23:59:26.057 [XRAY][XRAY] [Xray] 2026/12/26 22:59:26.055743 from tcp:127.0.0.1:47880 accepted tcp:a.nel.cloudflare.com:443 [socks-in >> proxy]
+23:59:28.598 [XRAY][XRAY] [Xray] 2026/12/26 22:59:28.597717 from tcp:127.0.0.1:47886 accepted tcp:www.google.com:443 [socks-in >> proxy]
+23:59:30.571 [XRAY][XRAY] [Xray] 2026/12/26 22:59:30.570200 from tcp:127.0.0.1:47892 accepted tcp:check-host.net:443 [socks-in >> proxy]
+23:59:31.382 [XRAY][XRAY] [Xray] 2026/12/26 22:59:31.380196 from tcp:127.0.0.1:47898 accepted tcp:play.googleapis.com:443 [socks-in >> proxy]
+23:59:31.980 [XRAY][XRAY] [Xray] 2026/12/26 22:59:31.978936 from udp:127.0.0.1:53527 accepted udp:check-host.net:443 [socks-in -> block]
+23:59:33.596 [XRAY][XRAY] [Xray] 2026/12/26 22:59:33.595540 from tcp:127.0.0.1:47906 accepted tcp:safebrowsing.googleapis.com:443 [socks-in >> proxy]
+23:59:51.262 [XRAY][XRAY] [Xray] 2026/12/26 22:59:51.261646 from tcp:127.0.0.1:47912 accepted tcp:www.google.com:443 [socks-in >> proxy]
+23:59:51.530 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600 count=6 suppressed=5 iface=rmnet0
+23:59:56.737 [XRAY][XRAY] [Xray] 2026/12/26 22:59:56.736676 from tcp:127.0.0.1:47918 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+23:59:59.592 [XRAY][XRAY] [Xray] 2026/12/26 22:59:59.591037 from tcp:127.0.0.1:47924 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+00:00:00.554 [XRAY][XRAY] [Xray] 2026/12/26 23:00:00.553555 from tcp:127.0.0.1:47930 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+00:00:02.867 [XRAY][XRAY] [Xray] 2026/12/26 23:00:02.866633 from tcp:127.0.0.1:47936 accepted tcp:check-host.net:443 [socks-in >> proxy]
+00:00:02.963 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600 count=4 suppressed=3 iface=rmnet0
+00:00:03.175 [XRAY][XRAY] [Xray] 2026/12/26 23:00:03.173871 from tcp:127.0.0.1:47942 accepted tcp:check-host.net:443 [socks-in >> proxy]
+00:00:05.893 [XRAY][XRAY] [Xray] 2026/12/26 23:00:05.893260 from tcp:127.0.0.1:47948 accepted tcp:www.google.com:443 [socks-in >> proxy]
+00:00:09.236 [XRAY][XRAY] [Xray] 2026/12/26 23:00:09.234470 from tcp:127.0.0.1:47956 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+00:00:10.334 [APP][SYSTEM] [System] User requested disconnect
+00:00:20.300 [HYBRID][TUNNEL] [Chain] TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (ws+tls)
+00:00:20.326 [XRAY][DPI_EVASION] [Xray] Starting xray-core on 127.0.0.1:1825 [dpiEvasion=Decoy SNI (chatgpt.com, swap, TTL 10, DNS redirect)]
+00:00:20.440 [XRAY][XRAY] [Xray] Xray 26.12.22 (Xray, Penetrates Everything.) 26.12.22 (go1.27.5 android/arm64)
+00:00:20.443 [XRAY][XRAY] [Xray] A unified platform for anti-censorship.
+00:00:20.446 [XRAY][XRAY] [Xray] 2026/12/26 23:00:20.440174 [Info] infra/conf/serial: Reading config: &{Name:/data/user/0/io.aethervpn.android/files/xray/xray-config.json Format:json}
+00:00:20.449 [XRAY][ERROR] [Xray] 2026/12/26 23:00:20.446158 [Warning] common/errors: The feature WebSocket transport (with ALPN http/1.1, etc.) is deprecated, not recommended for using and might be removed. Please migrate to XHTTP H2 & H3 as soon as possible.
+00:00:20.452 [XRAY][ERROR] [Xray] 2026/12/26 23:00:20.447350 [Warning] common/errors: This feature "host" in "headers" is deprecated, will be removed soon and being migrated to independent "host". Please update your config(s) according to release note and documentation before removal.
+00:00:20.479 [XRAY][XRAY] [Xray] 2026/12/26 23:00:20.478602 [Warning] core: Xray 26.12.22 started
+00:00:20.547 [XRAY][XRAY] [Xray] Ready on 127.0.0.1:1825
+00:00:20.549 [XRAY][ERROR] [Xray] 2026/12/26 23:00:20.548182 from tcp:127.0.0.1:47988 rejected  proxy/socks: failed to read request > EOF
+00:00:20.563 [APP][TUNNEL] [Tunnel] HEV mapdns active (198.18.0.2:53)
+00:00:20.588 [APP][TUNNEL] [Tunnel] Per-app routing before establish(): mode=ALL_APPS, selfExcluded=true
+00:00:20.590 [APP][TUNNEL] [Tunnel] Split tunnel: All apps (self io.aethervpn.android excluded)
+00:00:20.809 [APP][TUNNEL] [Tunnel] HEV config (Xray Only): mtu=1400 (cellular=true), tcpBuf=131072, socks=127.0.0.1:1825, mapdns=true
+00:00:20.859 [XRAY][XRAY] [Xray] 2026/12/26 23:00:20.857099 from tcp:127.0.0.1:47990 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+00:00:21.028 [XRAY][XRAY] [Xray] 2026/12/26 23:00:21.027976 from tcp:127.0.0.1:47998 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+00:00:24.822 [XRAY][XRAY] [Xray] 2026/12/26 23:00:24.821000 from tcp:127.0.0.1:48036 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+00:00:25.078 [APP][ERROR] [TunnelValidator] probe_fail target=cloudflare.com:443 (1.1.1.1) attempt=1/3 duration_ms=4236 localProxy=127.0.0.1:1825 err=javax.net.ssl.SSLHandshakeException: Connection closed by peer cause=none
+00:00:25.442 [XRAY][XRAY] [Xray] 2026/12/26 23:00:25.441597 from tcp:127.0.0.1:48042 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+00:00:25.968 [XRAY][XRAY] [Xray] 2026/12/26 23:00:25.966970 from tcp:127.0.0.1:48052 accepted tcp:a.nel.cloudflare.com:443 [socks-in >> proxy]
+00:00:26.424 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=churn epoch=0 iface=rmnet0 churn ip=172.64.155.209:443 count=15 window=10s avg_dur_ms=355 rx_bytes=59357 tx_bytes=23925 reason=close
+00:00:26.441 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 net_type=cellular host=172.64.155.209 ttl_s=600 rotated=true rtt_ms=0 plain_rem_s=599 ipopt_cd_s=59 ttl_fails=0 ipopt_fails=0 eof_fails=0 redirects_10s=16 reason=churn_close
+00:00:26.605 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600
+00:00:26.736 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600
+00:00:26.907 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600
+00:00:27.769 [XRAY][XRAY] [Xray] Connected (Xray Only • F&F .𖥔 ݁ ˖ִ🛸༄˖°. | [BL] | 8f976f) | IP=138.2.131.138 | WARP=off | Colo=FRA | 2301ms
+00:00:31.599 [XRAY][XRAY] [Xray] 2026/12/26 23:00:31.598322 from tcp:127.0.0.1:48062 accepted tcp:cp.cloudflare.com:443 [socks-in >> proxy]
+00:00:31.727 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600
+00:00:37.028 [XRAY][XRAY] [Xray] 2026/12/26 23:00:37.027889 from tcp:127.0.0.1:48068 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+00:00:38.608 [XRAY][XRAY] [Xray] 2026/12/26 23:00:38.607626 from tcp:127.0.0.1:48076 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+00:00:38.614 [XRAY][XRAY] [Xray] 2026/12/26 23:00:38.610134 from tcp:127.0.0.1:48078 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+00:00:46.460 [XRAY][XRAY] [Xray] 2026/12/26 23:00:46.459648 from tcp:127.0.0.1:48086 accepted tcp:www.google.com:443 [socks-in >> proxy]
+00:00:46.552 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600 count=4 suppressed=3 iface=rmnet0
+00:00:47.539 [XRAY][XRAY] [Xray] 2026/12/26 23:00:47.537119 from tcp:127.0.0.1:48092 accepted tcp:check-host.net:443 [socks-in >> proxy]
+00:00:56.893 [XRAY][XRAY] [Xray] 2026/12/26 23:00:56.891469 from tcp:127.0.0.1:48098 accepted tcp:play.googleapis.com:443 [socks-in >> proxy]
+00:00:56.909 [XRAY][XRAY] [Xray] 2026/12/26 23:00:56.908531 from tcp:127.0.0.1:48102 accepted tcp:play.googleapis.com:443 [socks-in >> proxy]
+00:00:57.012 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 comp=fallback-plain host=172.64.155.209 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=churn_close ttl_s=600 count=2 suppressed=1 iface=rmnet0
+00:00:57.016 [XRAY][XRAY] [Xray] 2026/12/26 23:00:57.014781 from tcp:127.0.0.1:48110 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+00:00:57.122 [XRAY][XRAY] [Xray] 2026/12/26 23:00:57.121190 from tcp:127.0.0.1:48116 accepted tcp:play.googleapis.com:443 [socks-in >> proxy]
+00:00:57.531 [XRAY][XRAY] [Xray] 2026/12/26 23:00:57.531308 from tcp:127.0.0.1:48122 accepted tcp:play.googleapis.com:443 [socks-in >> proxy]
+00:00:59.356 [APP][SYSTEM] [System] User requested disconnect
+00:01:27.816 [HYBRID][TUNNEL] [Chain] TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (ws+tls)
+00:01:27.843 [XRAY][DPI_EVASION] [Xray] Starting xray-core on 127.0.0.1:1825 [dpiEvasion=Decoy SNI (chatgpt.com, swap, TTL 10, DNS redirect)]
+00:01:27.905 [XRAY][XRAY] [Xray] Xray 26.12.22 (Xray, Penetrates Everything.) 26.12.22 (go1.27.5 android/arm64)
+00:01:27.909 [XRAY][XRAY] [Xray] A unified platform for anti-censorship.
+00:01:27.916 [XRAY][XRAY] [Xray] 2026/12/26 23:01:27.904362 [Info] infra/conf/serial: Reading config: &{Name:/data/user/0/io.aethervpn.android/files/xray/xray-config.json Format:json}
+00:01:27.922 [XRAY][ERROR] [Xray] 2026/12/26 23:01:27.909844 [Warning] common/errors: The feature WebSocket transport (with ALPN http/1.1, etc.) is deprecated, not recommended for using and might be removed. Please migrate to XHTTP H2 & H3 as soon as possible.
+00:01:27.924 [XRAY][ERROR] [Xray] 2026/12/26 23:01:27.910274 [Warning] common/errors: This feature "host" in "headers" is deprecated, will be removed soon and being migrated to independent "host". Please update your config(s) according to release note and documentation before removal.
+00:01:27.939 [XRAY][XRAY] [Xray] 2026/12/26 23:01:27.938387 [Warning] core: Xray 26.12.22 started
+00:01:27.969 [XRAY][XRAY] [Xray] Ready on 127.0.0.1:1825
+00:01:27.970 [XRAY][ERROR] [Xray] 2026/12/26 23:01:27.969793 from tcp:127.0.0.1:48156 rejected  proxy/socks: failed to read request > EOF
+00:01:27.982 [APP][TUNNEL] [Tunnel] HEV mapdns active (198.18.0.2:53)
+00:01:27.989 [APP][TUNNEL] [Tunnel] Per-app routing before establish(): mode=ALL_APPS, selfExcluded=true
+00:01:27.995 [APP][TUNNEL] [Tunnel] Split tunnel: All apps (self io.aethervpn.android excluded)
+00:01:28.225 [APP][TUNNEL] [Tunnel] HEV config (Xray Only): mtu=1400 (cellular=true), tcpBuf=131072, socks=127.0.0.1:1825, mapdns=true
+00:01:28.262 [XRAY][XRAY] [Xray] 2026/12/26 23:01:28.262139 from tcp:127.0.0.1:48158 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+00:01:28.456 [XRAY][XRAY] [Xray] 2026/12/26 23:01:28.455599 from tcp:127.0.0.1:48164 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+00:01:28.863 [XRAY][ERROR] [Xray] 2026/12/26 23:01:28.859300 [Error] [3410600602] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:28.877 [XRAY][ERROR] [Xray] 2026/12/26 23:01:28.870656 [Error] [2177120647] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:29.054 [XRAY][XRAY] [Xray] 2026/12/26 23:01:29.052709 from tcp:127.0.0.1:48184 accepted tcp:a.nel.cloudflare.com:443 [socks-in >> proxy]
+00:01:29.333 [XRAY][ERROR] [Xray] 2026/12/26 23:01:29.332439 [Error] [2177120647] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:29.388 [XRAY][ERROR] [Xray] 2026/12/26 23:01:29.386701 [Error] [3410600602] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:29.688 [XRAY][ERROR] [Xray] 2026/12/26 23:01:29.687530 [Error] [1486951439] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:29.993 [XRAY][ERROR] [Xray] 2026/12/26 23:01:29.992057 [Error] [2177120647] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:30.062 [XRAY][ERROR] [Xray] 2026/12/26 23:01:30.061828 [Error] [3410600602] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:30.120 [XRAY][ERROR] [Xray] 2026/12/26 23:01:30.119288 [Error] [1486951439] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:30.851 [XRAY][ERROR] [Xray] 2026/12/26 23:01:30.849369 [Error] [1486951439] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:30.894 [XRAY][ERROR] [Xray] 2026/12/26 23:01:30.893835 [Error] [2177120647] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:30.939 [XRAY][ERROR] [Xray] 2026/12/26 23:01:30.938999 [Error] [3410600602] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:31.670 [XRAY][ERROR] [Xray] 2026/12/26 23:01:31.669408 [Error] [1486951439] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:31.955 [XRAY][ERROR] [Xray] 2026/12/26 23:01:31.953724 [Error] [3410600602] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:32.035 [XRAY][ERROR] [Xray] 2026/12/26 23:01:32.034282 [Error] [2177120647] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:32.287 [XRAY][XRAY] [Xray] 2026/12/26 23:01:32.285882 from tcp:127.0.0.1:48216 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+00:01:32.721 [XRAY][ERROR] [Xray] 2026/12/26 23:01:32.719512 [Error] [1486951439] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:32.757 [APP][ERROR] [TunnelValidator] probe_fail target=cloudflare.com:443 (1.1.1.1) attempt=1/3 duration_ms=4505 localProxy=127.0.0.1:1825 err=javax.net.ssl.SSLHandshakeException: Connection closed by peer cause=none
+00:01:32.777 [XRAY][ERROR] [Xray] 2026/12/26 23:01:32.776710 [Error] [2152373055] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:33.133 [XRAY][XRAY] [Xray] 2026/12/26 23:01:33.132002 from tcp:127.0.0.1:48222 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+00:01:33.295 [XRAY][ERROR] [Xray] 2026/12/26 23:01:33.294066 [Error] [2152373055] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:33.540 [XRAY][XRAY] [Xray] 2026/12/26 23:01:33.539460 from tcp:127.0.0.1:48230 accepted tcp:a.nel.cloudflare.com:443 [socks-in >> proxy]
+00:01:33.596 [XRAY][ERROR] [Xray] 2026/12/26 23:01:33.595813 [Error] [4001054175] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:33.947 [XRAY][ERROR] [Xray] 2026/12/26 23:01:33.946123 [Error] [2152373055] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:33.982 [XRAY][ERROR] [Xray] 2026/12/26 23:01:33.955435 [Error] [2764464246] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:34.045 [XRAY][ERROR] [Xray] 2026/12/26 23:01:34.044587 [Error] [4001054175] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:34.507 [XRAY][ERROR] [Xray] 2026/12/26 23:01:34.505222 [Error] [2764464246] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:34.650 [XRAY][ERROR] [Xray] 2026/12/26 23:01:34.649120 [Error] [4001054175] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:34.877 [XRAY][ERROR] [Xray] 2026/12/26 23:01:34.876473 [Error] [2152373055] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:35.109 [XRAY][ERROR] [Xray] 2026/12/26 23:01:35.108256 [Error] [2764464246] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:35.632 [XRAY][ERROR] [Xray] 2026/12/26 23:01:35.630937 [Error] [4001054175] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:35.923 [XRAY][ERROR] [Xray] 2026/12/26 23:01:35.921440 [Error] [2152373055] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:36.030 [XRAY][ERROR] [Xray] 2026/12/26 23:01:36.029148 [Error] [2764464246] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:36.638 [XRAY][ERROR] [Xray] 2026/12/26 23:01:36.636843 [Error] [4001054175] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:37.132 [XRAY][ERROR] [Xray] 2026/12/26 23:01:37.130784 [Error] [2764464246] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:37.441 [APP][ERROR] [TunnelValidator] probe_fail target=cloudflare.com:443 (1.1.1.1) attempt=2/5 duration_ms=4328 localProxy=127.0.0.1:1825 err=javax.net.ssl.SSLHandshakeException: Connection closed by peer cause=none
+00:01:38.175 [XRAY][XRAY] [Xray] 2026/12/26 23:01:38.172488 from tcp:127.0.0.1:48256 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+00:01:38.633 [XRAY][ERROR] [Xray] 2026/12/26 23:01:38.632115 [Error] [370263022] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:39.100 [XRAY][ERROR] [Xray] 2026/12/26 23:01:39.099260 [Error] [370263022] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:39.731 [XRAY][ERROR] [Xray] 2026/12/26 23:01:39.728224 [Error] [370263022] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:40.620 [XRAY][ERROR] [Xray] 2026/12/26 23:01:40.618986 [Error] [370263022] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:40.776 [XRAY][XRAY] [Xray] 2026/12/26 23:01:40.774159 from tcp:127.0.0.1:48268 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+00:01:41.178 [XRAY][ERROR] [Xray] 2026/12/26 23:01:41.177792 [Error] [372794314] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:41.613 [XRAY][ERROR] [Xray] 2026/12/26 23:01:41.612763 [Error] [370263022] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:41.746 [XRAY][ERROR] [Xray] 2026/12/26 23:01:41.745626 [Error] [372794314] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:42.417 [APP][ERROR] [TunnelValidator] probe_fail target=cloudflare.com:443 (1.1.1.1) attempt=3/5 duration_ms=4269 localProxy=127.0.0.1:1825 err=javax.net.ssl.SSLHandshakeException: Connection closed by peer cause=none
+00:01:42.478 [XRAY][ERROR] [Xray] 2026/12/26 23:01:42.478028 [Error] [372794314] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:43.319 [XRAY][ERROR] [Xray] 2026/12/26 23:01:43.318274 [Error] [372794314] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:43.849 [XRAY][XRAY] [Xray] 2026/12/26 23:01:43.847733 from tcp:127.0.0.1:48280 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+00:01:44.266 [XRAY][XRAY] [Xray] 2026/12/26 23:01:44.265495 from tcp:127.0.0.1:48288 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+00:01:44.335 [XRAY][ERROR] [Xray] 2026/12/26 23:01:44.334011 [Error] [4112096441] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:44.360 [XRAY][ERROR] [Xray] 2026/12/26 23:01:44.359354 [Error] [372794314] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:44.744 [XRAY][ERROR] [Xray] 2026/12/26 23:01:44.743089 [Error] [1795940843] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:44.801 [XRAY][ERROR] [Xray] 2026/12/26 23:01:44.800343 [Error] [4112096441] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:45.155 [XRAY][ERROR] [Xray] 2026/12/26 23:01:45.154183 [Error] [1795940843] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:45.498 [XRAY][ERROR] [Xray] 2026/12/26 23:01:45.497948 [Error] [4112096441] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:45.873 [XRAY][ERROR] [Xray] 2026/12/26 23:01:45.872189 [Error] [1795940843] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:46.401 [XRAY][ERROR] [Xray] 2026/12/26 23:01:46.399835 [Error] [4112096441] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:46.692 [XRAY][ERROR] [Xray] 2026/12/26 23:01:46.691295 [Error] [1795940843] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:47.497 [XRAY][ERROR] [Xray] 2026/12/26 23:01:47.495714 [Error] [4112096441] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:47.705 [XRAY][ERROR] [Xray] 2026/12/26 23:01:47.704807 [Error] [1795940843] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:48.304 [APP][ERROR] [TunnelValidator] probe_fail target=cloudflare.com:443 (1.1.1.1) attempt=4/5 duration_ms=4481 localProxy=127.0.0.1:1825 err=javax.net.ssl.SSLHandshakeException: Connection closed by peer cause=none
+00:01:49.222 [XRAY][XRAY] [Xray] 2026/12/26 23:01:49.220879 from tcp:127.0.0.1:48310 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+00:01:49.779 [XRAY][ERROR] [Xray] 2026/12/26 23:01:49.778428 [Error] [1291808144] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:50.189 [XRAY][ERROR] [Xray] 2026/12/26 23:01:50.188140 [Error] [1291808144] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:50.335 [XRAY][XRAY] [Xray] 2026/12/26 23:01:50.333408 from tcp:127.0.0.1:48316 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+00:01:50.853 [XRAY][ERROR] [Xray] 2026/12/26 23:01:50.852838 [Error] [2673985739] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:50.858 [XRAY][ERROR] [Xray] 2026/12/26 23:01:50.855069 [Error] [1291808144] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:51.312 [XRAY][ERROR] [Xray] 2026/12/26 23:01:51.310295 [Error] [2673985739] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:51.694 [XRAY][ERROR] [Xray] 2026/12/26 23:01:51.691914 [Error] [1291808144] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:51.988 [XRAY][ERROR] [Xray] 2026/12/26 23:01:51.987209 [Error] [2673985739] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:52.731 [XRAY][ERROR] [Xray] 2026/12/26 23:01:52.729250 [Error] [1291808144] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:52.858 [XRAY][ERROR] [Xray] 2026/12/26 23:01:52.856102 [Error] [2673985739] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:53.926 [XRAY][ERROR] [Xray] 2026/12/26 23:01:53.925024 [Error] [2673985739] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+00:01:54.728 [APP][ERROR] [TunnelValidator] probe_fail target=cloudflare.com:443 (1.1.1.1) attempt=5/5 duration_ms=4413 localProxy=127.0.0.1:1825 err=javax.net.ssl.SSLHandshakeException: Connection closed by peer cause=none
+00:01:54.871 [APP][ERROR] [System] Error: SSLHandshakeException: Connection closed by peer (NativeCrypto.java:-2)
