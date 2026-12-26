@@ -350,6 +350,7 @@ class SingBoxTuningActivity : AppCompatActivity() {
             val level = when (checkedIds.firstOrNull()) {
                 R.id.chipSbLogError -> "error"
                 R.id.chipSbLogInfo -> "info"
+                R.id.chipSbLogDebug -> "debug"
                 else -> "warn"
             }
             updateConfig { it.copy(sbLogLevel = level) }
@@ -599,6 +600,7 @@ class SingBoxTuningActivity : AppCompatActivity() {
                 when (cfg.sbLogLevel) {
                     "error" -> R.id.chipSbLogError
                     "info" -> R.id.chipSbLogInfo
+                    "debug" -> R.id.chipSbLogDebug
                     else -> R.id.chipSbLogWarn
                 }
             )

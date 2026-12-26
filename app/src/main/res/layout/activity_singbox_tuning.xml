@@ -1424,9 +1424,7 @@
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text="Error saves I/O; Warn is balanced; Info aids debugging"
+                            android:text="Error saves I/O; Warn is balanced; Info aids logs. Debug is diagnostic-only/heavy — return to Warn after capture."
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
 
@@ -1459,6 +1457,13 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="Info" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipSbLogDebug"
+                                style="@style/Widget.Aether.Chip.Choice.Compact"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Debug" />
                         </com.google.android.material.chip.ChipGroup>
 
                         <View
