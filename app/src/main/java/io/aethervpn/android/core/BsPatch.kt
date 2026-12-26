@@ -24,13 +24,23 @@ object BsPatch {
     )
     private const val HEADER_SIZE = 32L
     private const val IO_BUFFER_SIZE = 64 * 1024
+    const val DEFAULT_MAX_NEW_SIZE = 256L * 1024L * 1024L
 
-    fun patch(oldFile: File, patchFile: File, newFile: File) {
+    fun patch(
+        oldFile: File,
+        patchFile: File,
+        newFile: File,
+        expectedNewSize: Long = -1L,
+        maxNewSize: Long = DEFAULT_MAX_NEW_SIZE
+    ) {
         if (!oldFile.isFile) {
             throw IOException("Base file does not exist: ${oldFile.absolutePath}")
         }
         if (!patchFile.isFile || patchFile.length() < HEADER_SIZE) {
             throw IOException("Patch file is missing or too small: ${patchFile.absolutePath}")
+        }
+        if (maxNewSize <= 0L) {
+            throw IOException("Invalid maxNewSize: $maxNewSize")
         }
 
         val header = ByteArray(HEADER_SIZE.toInt())
@@ -49,11 +59,21 @@ object BsPatch {
         val newSize = offtin(header, 24)
         val patchLen = patchFile.length()
 
-        if (ctrlBlockLen < 0 || diffBlockLen < 0 || newSize < 0) {
+        if (ctrlBlockLen < 0L || diffBlockLen < 0L || newSize < 0L) {
             throw IOException("Negative sizes in bsdiff header")
         }
-        if (HEADER_SIZE + ctrlBlockLen + diffBlockLen > patchLen) {
-            throw IOException("Truncated bsdiff patch file")
+        if (newSize > maxNewSize) {
+            throw IOException("bsdiff target size $newSize exceeds max allowed $maxNewSize")
+        }
+        if (expectedNewSize >= 0L && newSize != expectedNewSize) {
+            throw IOException("bsdiff target size mismatch (expected $expectedNewSize, got $newSize)")
+        }
+        val payloadLen = patchLen - HEADER_SIZE
+        if (ctrlBlockLen > payloadLen) {
+            throw IOException("Truncated bsdiff control block")
+        }
+        if (diffBlockLen > payloadLen - ctrlBlockLen) {
+            throw IOException("Truncated bsdiff diff block")
         }
 
         val diffOffset = HEADER_SIZE + ctrlBlockLen
@@ -63,24 +83,35 @@ object BsPatch {
         newFile.parentFile?.mkdirs()
         val oldSize = oldFile.length()
 
-        openBzip2Section(patchFile, HEADER_SIZE, ctrlBlockLen).use { ctrlStream ->
-            openBzip2Section(patchFile, diffOffset, diffBlockLen).use { diffStream ->
-                openBzip2Section(patchFile, extraOffset, extraBlockLen).use { extraStream ->
-                    RandomAccessFile(oldFile, "r").use { oldRaf ->
-                        BufferedOutputStream(FileOutputStream(newFile), IO_BUFFER_SIZE).use { out ->
-                            applyStreams(
-                                oldRaf = oldRaf,
-                                oldSize = oldSize,
-                                ctrlStream = ctrlStream,
-                                diffStream = diffStream,
-                                extraStream = extraStream,
-                                newSize = newSize,
-                                out = out
-                            )
-                            out.flush()
+        var succeeded = false
+        try {
+            openBzip2Section(patchFile, HEADER_SIZE, ctrlBlockLen).use { ctrlStream ->
+                openBzip2Section(patchFile, diffOffset, diffBlockLen).use { diffStream ->
+                    openBzip2Section(patchFile, extraOffset, extraBlockLen).use { extraStream ->
+                        RandomAccessFile(oldFile, "r").use { oldRaf ->
+                            BufferedOutputStream(FileOutputStream(newFile), IO_BUFFER_SIZE).use { out ->
+                                applyStreams(
+                                    oldRaf = oldRaf,
+                                    oldSize = oldSize,
+                                    ctrlStream = ctrlStream,
+                                    diffStream = diffStream,
+                                    extraStream = extraStream,
+                                    newSize = newSize,
+                                    out = out
+                                )
+                                out.flush()
+                            }
                         }
                     }
                 }
+            }
+            if (newFile.length() != newSize) {
+                throw IOException("bsdiff output size mismatch (expected $newSize, got ${newFile.length()})")
+            }
+            succeeded = true
+        } finally {
+            if (!succeeded && newFile.exists()) {
+                runCatching { newFile.delete() }
             }
         }
     }
@@ -119,7 +150,7 @@ object BsPatch {
             val extraLen = offtin(ctrlBuf, 8)
             val seekLen = offtin(ctrlBuf, 16)
 
-            if (addLen < 0 || extraLen < 0 || newPos + addLen > newSize) {
+            if (addLen < 0L || extraLen < 0L || addLen > newSize - newPos) {
                 throw IOException("Corrupt bsdiff control block (addLen=$addLen, extraLen=$extraLen, newPos=$newPos, newSize=$newSize)")
             }
 
@@ -127,7 +158,7 @@ object BsPatch {
             while (addRemaining > 0L) {
                 val chunk = minOf(addRemaining, diffBuf.size.toLong()).toInt()
                 readFully(diffStream, diffBuf, 0, chunk)
-                if (oldPos >= 0L && oldPos + chunk <= oldSize) {
+                if (oldPos >= 0L && oldPos <= oldSize && chunk.toLong() <= oldSize - oldPos) {
                     oldRaf.seek(oldPos)
                     oldRaf.readFully(oldBuf, 0, chunk)
                     for (i in 0 until chunk) {
@@ -135,7 +166,7 @@ object BsPatch {
                     }
                 } else {
                     for (i in 0 until chunk) {
-                        val pos = oldPos + i
+                        val pos = if (oldPos <= Long.MAX_VALUE - i.toLong()) oldPos + i.toLong() else -1L
                         if (pos in 0L until oldSize) {
                             oldRaf.seek(pos)
                             diffBuf[i] = (diffBuf[i].toInt() + oldRaf.read()).toByte()
@@ -143,12 +174,16 @@ object BsPatch {
                     }
                 }
                 out.write(diffBuf, 0, chunk)
-                oldPos += chunk
+                oldPos = try {
+                    Math.addExact(oldPos, chunk.toLong())
+                } catch (_: ArithmeticException) {
+                    throw IOException("bsdiff oldPos overflow while applying diff block")
+                }
                 newPos += chunk
                 addRemaining -= chunk
             }
 
-            if (newPos + extraLen > newSize) {
+            if (extraLen > newSize - newPos) {
                 throw IOException("Corrupt bsdiff extra block (extraLen=$extraLen, newPos=$newPos, newSize=$newSize)")
             }
 
@@ -161,7 +196,14 @@ object BsPatch {
                 extraRemaining -= chunk
             }
 
-            oldPos += seekLen
+            oldPos = try {
+                Math.addExact(oldPos, seekLen)
+            } catch (_: ArithmeticException) {
+                throw IOException("bsdiff oldPos overflow on seek ($oldPos + $seekLen)")
+            }
+        }
+        if (newPos != newSize) {
+            throw IOException("bsdiff produced unexpected byte count ($newPos != $newSize)")
         }
     }
 

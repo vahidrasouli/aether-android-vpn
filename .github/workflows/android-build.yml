@@ -511,13 +511,27 @@ jobs:
               fi
               PATCH_NAME="delta-b${PREV_VC}-to-b${CURR_VERSION_CODE}.patch"
               CANDIDATE_PATCH="release-artifacts/${PATCH_NAME}"
+              PREV_APK_SIZE=$(stat -c%s "$PREV_APK")
+              PREV_APK_SHA256=$(sha256sum "$PREV_APK" | awk '{print $1}')
               echo "Generating bsdiff patch: b${PREV_VC} -> b${CURR_VERSION_CODE}..."
               bsdiff "$PREV_APK" "$APK_PATH" "$CANDIDATE_PATCH"
               PATCH_SIZE=$(stat -c%s "$CANDIDATE_PATCH")
               echo "  Patch ${PATCH_NAME}: ${PATCH_SIZE} bytes (full: ${FULL_SIZE} bytes, 65% threshold: ${THRESHOLD} bytes)"
               if [ "$PATCH_SIZE" -lt "$THRESHOLD" ]; then
+                if ! command -v bspatch >/dev/null 2>&1; then
+                  echo "::error::bspatch not found; cannot round-trip verify ${PATCH_NAME}"
+                  exit 1
+                fi
+                REBUILT_FULL=$(mktemp)
+                bspatch "$PREV_APK" "$REBUILT_FULL" "$CANDIDATE_PATCH"
+                REBUILT_FULL_SHA=$(sha256sum "$REBUILT_FULL" | awk '{print $1}')
+                rm -f "$REBUILT_FULL"
+                if [ "$REBUILT_FULL_SHA" != "$TARGET_SHA256" ]; then
+                  echo "::error::Full delta round-trip SHA-256 mismatch for ${PATCH_NAME} (expected ${TARGET_SHA256}, got ${REBUILT_FULL_SHA})"
+                  exit 1
+                fi
                 PATCH_SHA256=$(sha256sum "$CANDIDATE_PATCH" | awk '{print $1}')
-                echo "${PREV_VC}|${PATCH_NAME}|${PATCH_SIZE}|${PATCH_SHA256}" >> "$PATCH_RECORDS_FILE"
+                echo "${PREV_VC}|${PATCH_NAME}|${PATCH_SIZE}|${PATCH_SHA256}|${PREV_APK_SIZE}|${PREV_APK_SHA256}" >> "$PATCH_RECORDS_FILE"
                 PATCH_FILES+=("$CANDIDATE_PATCH")
               else
                 echo "  Skipping ${PATCH_NAME} (>= 65% of full APK)"
@@ -544,12 +558,14 @@ jobs:
                   line = line.strip()
                   if not line:
                       continue
-                  from_vc, patch_name, patch_size, patch_sha = line.split("|")
+                  from_vc, patch_name, patch_size, patch_sha, from_apk_size, from_apk_sha = line.split("|")
                   patches.append({
                       "fromVersionCode": int(from_vc),
                       "patchAssetName": patch_name,
                       "patchSize": int(patch_size),
                       "patchSha256": patch_sha,
+                      "fromApkSize": int(from_apk_size),
+                      "fromApkSha256": from_apk_sha,
                   })
 
           manifest = {
@@ -636,18 +652,17 @@ jobs:
             fi
           done
 
-          # Generate standalone libxray.so binary delta patch AND split apk-no-xray delta patch
-          # (with round-trip bspatch + bit-exact signed APK SHA-256 verification).
-          XRAY_MANIFEST_PATH="release-artifacts/xray-delta-manifest.json"
+          # Generate split apk-no-xray + xray-delta patches
+          # (with mandatory round-trip bspatch + bit-exact signed APK SHA-256 verification).
           CURR_XRAY_SO="app/src/main/jniLibs/arm64-v8a/libxray.so"
           XRAY_PATCH_FILES=()
           SPLIT_PATCH_FILES=()
-          XRAY_RECORDS_FILE=$(mktemp)
           SPLIT_RECORDS_FILE=$(mktemp)
           XRAY_FULL_SIZE=$(stat -c%s "$CURR_XRAY_SO")
           XRAY_TARGET_SHA=$(sha256sum "$CURR_XRAY_SO" | awk '{print $1}')
           XRAY_THRESHOLD=$((XRAY_FULL_SIZE * 65 / 100))
-          XRAY_FULL_ASSET="libxray-arm64-b${CURR_VERSION_CODE}.so"
+          XRAY_CACHE_HIT="${{ steps.cache-xray.outputs.cache-hit }}"
+          LAST_PREV_XRAY_SHA="N/A"
           if ls .apk-history/b*.apk >/dev/null 2>&1; then
             XRAY_WORK=$(mktemp -d)
             # Detect exact ZIP local-header raw data offset & deflate level for libxray.so in current APK
@@ -714,6 +729,9 @@ jobs:
               if python3 -c "import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[2],'wb').write(z.read('lib/arm64-v8a/libxray.so'))" "$PREV_APK" "$PREV_XRAY_SO" 2>/dev/null; then
                 XRAY_COUNT=$((XRAY_COUNT + 1))
                 PREV_XRAY_SHA=$(sha256sum "$PREV_XRAY_SO" | awk '{print $1}')
+                if [ "$XRAY_COUNT" -eq 1 ]; then
+                  LAST_PREV_XRAY_SHA="$PREV_XRAY_SHA"
+                fi
                 XRAY_UNCHANGED=false
                 XRAY_PATCH_NAME=""
                 XRAY_PATCH_SIZE=0
@@ -727,19 +745,20 @@ jobs:
                   bsdiff "$PREV_XRAY_SO" "$CURR_XRAY_SO" "$XRAY_PATCH_PATH"
                   XRAY_PATCH_SIZE=$(stat -c%s "$XRAY_PATCH_PATH")
                   echo "  libxray delta b${PREV_VC} -> b${CURR_VERSION_CODE}: ${XRAY_PATCH_SIZE} bytes (full: ${XRAY_FULL_SIZE} bytes)"
-                  if command -v bspatch >/dev/null 2>&1; then
-                    REBUILT_XRAY="${XRAY_WORK}/rebuilt-b${PREV_VC}.so"
-                    bspatch "$PREV_XRAY_SO" "$REBUILT_XRAY" "$XRAY_PATCH_PATH"
-                    REBUILT_SHA=$(sha256sum "$REBUILT_XRAY" | awk '{print $1}')
-                    if [ "$REBUILT_SHA" != "$XRAY_TARGET_SHA" ]; then
-                      echo "::error::bspatch round-trip SHA-256 mismatch for ${XRAY_PATCH_NAME}"
-                      exit 1
-                    fi
-                    rm -f "$REBUILT_XRAY"
+                  if ! command -v bspatch >/dev/null 2>&1; then
+                    echo "::error::bspatch not found; cannot round-trip verify ${XRAY_PATCH_NAME}"
+                    exit 1
                   fi
+                  REBUILT_XRAY="${XRAY_WORK}/rebuilt-b${PREV_VC}.so"
+                  bspatch "$PREV_XRAY_SO" "$REBUILT_XRAY" "$XRAY_PATCH_PATH"
+                  REBUILT_SHA=$(sha256sum "$REBUILT_XRAY" | awk '{print $1}')
+                  if [ "$REBUILT_SHA" != "$XRAY_TARGET_SHA" ]; then
+                    echo "::error::bspatch round-trip SHA-256 mismatch for ${XRAY_PATCH_NAME}"
+                    exit 1
+                  fi
+                  rm -f "$REBUILT_XRAY"
                   if [ "$XRAY_PATCH_SIZE" -lt "$XRAY_THRESHOLD" ]; then
                     XRAY_PATCH_SHA=$(sha256sum "$XRAY_PATCH_PATH" | awk '{print $1}')
-                    echo "${PREV_VC}|${PREV_XRAY_SHA}|${XRAY_PATCH_NAME}|${XRAY_PATCH_SIZE}|${XRAY_PATCH_SHA}" >> "$XRAY_RECORDS_FILE"
                     XRAY_PATCH_FILES+=("$XRAY_PATCH_PATH")
                   else
                     rm -f "$XRAY_PATCH_PATH"
@@ -794,11 +813,14 @@ jobs:
                     bsdiff "$OLD_STRIPPED" "$NEW_STRIPPED" "$SPLIT_PATCH_PATH"
                     SPLIT_PATCH_SIZE=$(stat -c%s "$SPLIT_PATCH_PATH")
                     COMBINED_SIZE=$((SPLIT_PATCH_SIZE + XRAY_PATCH_SIZE))
-                    if command -v bspatch >/dev/null 2>&1; then
-                      REBUILT_STRIPPED="${XRAY_WORK}/rebuilt_stripped_b${PREV_VC}.bin"
-                      REBUILT_APK="${XRAY_WORK}/rebuilt_apk_b${PREV_VC}.apk"
-                      bspatch "$OLD_STRIPPED" "$REBUILT_STRIPPED" "$SPLIT_PATCH_PATH"
-                      python3 - "$PREV_APK" "$OLD_XRAY_OFF" "$OLD_XRAY_COMP_SZ" "$PREV_XRAY_SO" "${XRAY_PATCH_PATH:-}" "$XRAY_UNCHANGED" "$REBUILT_STRIPPED" "$NEW_XRAY_OFF" "$NEW_XRAY_COMP_SHA" "$NEW_XRAY_LVL" "$TARGET_SHA256" "$REBUILT_APK" <<'VERIFYEOF'
+                    if ! command -v bspatch >/dev/null 2>&1; then
+                      echo "::error::bspatch not found; cannot round-trip verify ${SPLIT_PATCH_NAME}"
+                      exit 1
+                    fi
+                    REBUILT_STRIPPED="${XRAY_WORK}/rebuilt_stripped_b${PREV_VC}.bin"
+                    REBUILT_APK="${XRAY_WORK}/rebuilt_apk_b${PREV_VC}.apk"
+                    bspatch "$OLD_STRIPPED" "$REBUILT_STRIPPED" "$SPLIT_PATCH_PATH"
+                    python3 - "$PREV_APK" "$OLD_XRAY_OFF" "$OLD_XRAY_COMP_SZ" "$PREV_XRAY_SO" "${XRAY_PATCH_PATH:-}" "$XRAY_UNCHANGED" "$REBUILT_STRIPPED" "$NEW_XRAY_OFF" "$NEW_XRAY_COMP_SHA" "$NEW_XRAY_LVL" "$TARGET_SHA256" "$REBUILT_APK" <<'VERIFYEOF'
           import hashlib, subprocess, sys, zlib
           prev_apk, old_off, old_sz, prev_xray, xray_patch, unchanged, rebuilt_stripped, new_off, new_comp_sha, lvl, target_sha, out_apk = sys.argv[1:13]
           old_off, old_sz, new_off, lvl = int(old_off), int(old_sz), int(new_off), int(lvl)
@@ -822,11 +844,12 @@ jobs:
               raise SystemExit(f"Reassembled APK SHA mismatch: expected {target_sha}, got {got_apk_sha}")
           open(out_apk, "wb").write(reassembled)
           VERIFYEOF
-                      rm -f "$REBUILT_STRIPPED" "$REBUILT_APK" "${REBUILT_APK}.xray"
-                    fi
+                    rm -f "$REBUILT_STRIPPED" "$REBUILT_APK" "${REBUILT_APK}.xray"
                     if [ "$COMBINED_SIZE" -lt "$THRESHOLD" ]; then
+                      PREV_APK_SIZE=$(stat -c%s "$PREV_APK")
+                      PREV_APK_SHA256=$(sha256sum "$PREV_APK" | awk '{print $1}')
                       SPLIT_PATCH_SHA=$(sha256sum "$SPLIT_PATCH_PATH" | awk '{print $1}')
-                      echo "${PREV_VC}|${SPLIT_PATCH_NAME}|${SPLIT_PATCH_SIZE}|${SPLIT_PATCH_SHA}|${XRAY_PATCH_NAME}|${XRAY_PATCH_SIZE}|${XRAY_PATCH_SHA}|${XRAY_UNCHANGED}|${COMBINED_SIZE}|${OLD_XRAY_OFF}|${OLD_XRAY_COMP_SZ}|${NEW_XRAY_OFF}|${NEW_XRAY_COMP_SZ}|${NEW_XRAY_COMP_SHA}|${NEW_XRAY_RAW_SHA}|${NEW_XRAY_LVL}|8" >> "$SPLIT_RECORDS_FILE"
+                      echo "${PREV_VC}|${SPLIT_PATCH_NAME}|${SPLIT_PATCH_SIZE}|${SPLIT_PATCH_SHA}|${XRAY_PATCH_NAME}|${XRAY_PATCH_SIZE}|${XRAY_PATCH_SHA}|${XRAY_UNCHANGED}|${COMBINED_SIZE}|${OLD_XRAY_OFF}|${OLD_XRAY_COMP_SZ}|${NEW_XRAY_OFF}|${NEW_XRAY_COMP_SZ}|${NEW_XRAY_COMP_SHA}|${NEW_XRAY_RAW_SHA}|${NEW_XRAY_LVL}|8|${PREV_APK_SIZE}|${PREV_APK_SHA256}|${PREV_XRAY_SHA}" >> "$SPLIT_RECORDS_FILE"
                       SPLIT_PATCH_FILES+=("$SPLIT_PATCH_PATH")
                       echo "  split delta b${PREV_VC} -> b${CURR_VERSION_CODE}: apk-no-xray=${SPLIT_PATCH_SIZE} B + xray=${XRAY_PATCH_SIZE} B = ${COMBINED_SIZE} B (deflate level=${NEW_XRAY_LVL})"
                     else
@@ -871,6 +894,9 @@ jobs:
                       "newXrayRawSha256": parts[14],
                       "xrayDeflateLevel": int(parts[15]),
                       "xrayDeflateMemLevel": int(parts[16]),
+                      "fromApkSize": int(parts[17]),
+                      "fromApkSha256": parts[18],
+                      "oldXrayRawSha256": parts[19],
                   })
           manifest["splitPatches"] = split_patches
           with open(manifest_path, "w", encoding="utf-8") as mf:
@@ -908,69 +934,60 @@ jobs:
           SPLITEOF
           rm -f "$SPLIT_RECORDS_FILE"
 
-          python3 - "$CURR_VERSION_CODE" "$XRAY_FULL_ASSET" "$XRAY_FULL_SIZE" "$XRAY_TARGET_SHA" "$XRAY_RECORDS_FILE" "$XRAY_MANIFEST_PATH" <<'XRAYEOF'
-          import json, sys
-          to_vc = int(sys.argv[1])
-          full_name = sys.argv[2]
-          full_size = int(sys.argv[3])
-          target_sha = sys.argv[4]
-          records_path = sys.argv[5]
-          manifest_path = sys.argv[6]
-          patches = []
-          with open(records_path, "r", encoding="utf-8") as rf:
-              for line in rf:
-                  line = line.strip()
-                  if not line:
-                      continue
-                  from_vc, from_sha, name, size, sha = line.split("|")
-                  patches.append({
-                      "fromVersionCode": int(from_vc),
-                      "fromSha256": from_sha,
-                      "patchAssetName": name,
-                      "patchSize": int(size),
-                      "patchSha256": sha,
-                  })
-          with open(manifest_path, "w", encoding="utf-8") as mf:
-              json.dump({
-                  "toVersionCode": to_vc,
-                  "fullAssetName": full_name,
-                  "fullSize": full_size,
-                  "targetSha256": target_sha,
-                  "patches": patches,
-              }, mf, indent=2)
-              mf.write("\n")
-          XRAYEOF
-          rm -f "$XRAY_RECORDS_FILE"
+          echo "=== Xray & Delta Summary ==="
+          echo "  libxray.so cache hit: ${XRAY_CACHE_HIT:-false}"
+          echo "  prev libxray.so sha256: ${LAST_PREV_XRAY_SHA}"
+          echo "  new  libxray.so sha256: ${XRAY_TARGET_SHA}"
+          echo "  full APK size: ${FULL_SIZE} B"
 
-          UPLOAD_FILES=("$APK_PATH" "$SUMS_PATH" "$MANIFEST_PATH" "$XRAY_MANIFEST_PATH")
+          ASSET_FILES=("$APK_PATH" "$SUMS_PATH")
           if [ "${#PATCH_FILES[@]}" -gt 0 ]; then
-            UPLOAD_FILES+=("${PATCH_FILES[@]}")
+            ASSET_FILES+=("${PATCH_FILES[@]}")
           fi
           if [ "${#XRAY_PATCH_FILES[@]}" -gt 0 ]; then
-            UPLOAD_FILES+=("${XRAY_PATCH_FILES[@]}")
+            ASSET_FILES+=("${XRAY_PATCH_FILES[@]}")
           fi
           if [ "${#SPLIT_PATCH_FILES[@]}" -gt 0 ]; then
-            UPLOAD_FILES+=("${SPLIT_PATCH_FILES[@]}")
+            ASSET_FILES+=("${SPLIT_PATCH_FILES[@]}")
           fi
 
+          KEEP_ASSETS=()
+          for f in "${ASSET_FILES[@]}" "$MANIFEST_PATH"; do
+            KEEP_ASSETS+=("$(basename "$f")")
+          done
+
           if [ "$RELEASE_EXISTS" = true ]; then
-            EXISTING_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-            for asset in $EXISTING_ASSETS; do
-              echo "Deleting stale asset: $asset"
-              gh release delete-asset "$TAG" "$asset" --yes
-            done
+            # 1. Upload versioned APK, checksums, and patch assets FIRST
+            gh release upload "$TAG" "${ASSET_FILES[@]}" --clobber
+            # 2. Publish delta-manifest.json LAST so clients never see references to missing assets
+            gh release upload "$TAG" "$MANIFEST_PATH" --clobber
             gh release edit "$TAG" \
               --title "$TITLE" \
               --notes "$NOTES" \
               --prerelease \
               --latest=false \
               --target "$GITHUB_SHA"
-            gh release upload "$TAG" "${UPLOAD_FILES[@]}" --clobber
+            # 3. Prune stale assets only after manifest upload succeeds
+            EXISTING_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+            for asset in $EXISTING_ASSETS; do
+              KEEP=false
+              for k in "${KEEP_ASSETS[@]}"; do
+                if [ "$asset" = "$k" ]; then
+                  KEEP=true
+                  break
+                fi
+              done
+              if [ "$KEEP" = false ]; then
+                echo "Deleting stale asset: $asset"
+                gh release delete-asset "$TAG" "$asset" --yes
+              fi
+            done
           else
-            gh release create "$TAG" "${UPLOAD_FILES[@]}" \
+            gh release create "$TAG" "${ASSET_FILES[@]}" \
               --title "$TITLE" \
               --notes "$NOTES" \
               --prerelease \
               --latest=false \
               --target "$GITHUB_SHA"
+            gh release upload "$TAG" "$MANIFEST_PATH" --clobber
           fi

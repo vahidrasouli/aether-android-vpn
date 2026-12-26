@@ -161,7 +161,9 @@ data class DeltaPatchEntry(
     val patchAssetName: String,
     val patchSize: Long,
     val patchSha256: String,
-    val patchDownloadUrl: String? = null
+    val patchDownloadUrl: String? = null,
+    val fromApkSize: Long = -1L,
+    val fromApkSha256: String = ""
 )
 
 data class SplitDeltaPatchEntry(
@@ -183,7 +185,35 @@ data class SplitDeltaPatchEntry(
     val newXrayCompressedSha256: String,
     val newXrayRawSha256: String,
     val xrayDeflateLevel: Int,
-    val xrayDeflateMemLevel: Int = 8
+    val xrayDeflateMemLevel: Int = 8,
+    val fromApkSize: Long = -1L,
+    val fromApkSha256: String = "",
+    val oldXrayRawSha256: String = ""
+)
+
+data class BaseApkIdentity(
+    val versionCode: Int,
+    val size: Long,
+    val sha256: String
+)
+
+enum class UpdatePath {
+    SPLIT_DELTA,
+    FULL_DELTA,
+    FULL_APK
+}
+
+data class SelectedUpdatePlan(
+    val path: UpdatePath,
+    val downloadBytes: Long,
+    val fullBytes: Long,
+    val savedPercent: Int,
+    val partFiles: List<Pair<String, Boolean>>,
+    val reasonCode: String,
+    val splitEntry: SplitDeltaPatchEntry? = null,
+    val fullDeltaEntry: DeltaPatchEntry? = null,
+    val fullAssetName: String,
+    val fullDownloadUrl: String? = null
 )
 
 data class DeltaManifest(
@@ -320,83 +350,85 @@ object UpdateManager {
         "https://github.com/vahidrasouli/aether-android-vpn/releases/download/debug-latest"
     const val GITHUB_DEBUG_MANIFEST_CDN_URL =
         "$GITHUB_DEBUG_CDN_BASE_URL/delta-manifest.json"
-    const val GITHUB_DEBUG_XRAY_MANIFEST_CDN_URL =
-        "$GITHUB_DEBUG_CDN_BASE_URL/${XrayDeltaUpdater.MANIFEST_ASSET_NAME}"
+    internal const val MAX_APK_SIZE_BYTES = 256L * 1024L * 1024L
+    internal const val DELTA_MAX_RATIO_PERCENT = 65L
+    private const val SPLIT_CACHE_HEADROOM_BYTES = 16L * 1024L * 1024L
+    private val SAFE_ASSET_NAME_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+    private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
+    private val CONTENT_RANGE_REGEX = Regex("""^bytes\s+(\d+)-(\d+)/(\d+|\*)$""", RegexOption.IGNORE_CASE)
 
-    sealed class XrayDeltaResult {
-        data class AlreadyCurrent(val sha256: String) : XrayDeltaResult()
-        data class Patched(val outputFile: File, val entry: XrayDeltaUpdater.PatchEntry) : XrayDeltaResult()
-        data class FallbackToFull(val reason: String) : XrayDeltaResult()
+    internal fun isSafeAssetName(name: String): Boolean {
+        if (name.isBlank() || name.contains("..") || name.contains('/') || name.contains('\\')) {
+            return false
+        }
+        return SAFE_ASSET_NAME_REGEX.matches(name)
     }
 
-    /**
-     * Checks `xray-delta-manifest.json` for a standalone `libxray.so` binary delta patch against
-     * [baseXrayFile], downloads and applies it via [XrayDeltaUpdater.applyDeltaPatch] with full
-     * SHA-256 verification, and returns [XrayDeltaResult.FallbackToFull] on any mismatch,
-     * missing base binary, or download error.
-     */
-    suspend fun checkAndApplyXrayDelta(
-        baseXrayFile: File?,
-        outputFile: File,
-        cacheDir: File,
-        currentVersion: String = BuildConfig.VERSION_NAME,
-        manifestUrl: String = GITHUB_DEBUG_XRAY_MANIFEST_CDN_URL,
-        manifestFetcher: suspend (String) -> String? = { url -> fetchTextSafely(url, currentVersion) },
-        patchDownloader: suspend (String, String, Long) -> Result<File> = { url, fileName, expectedSize ->
-            downloadApk(
-                downloadUrl = url,
-                fileName = fileName,
-                cacheDir = cacheDir,
-                expectedTotalBytes = expectedSize,
-                preservePartialOnCancel = false,
-                onProgress = {}
-            )
+    internal fun normalizeSha256(raw: String?): String? {
+        val norm = raw?.trim()?.lowercase() ?: return null
+        return if (SHA256_HEX_REGEX.matches(norm)) norm else null
+    }
+
+    internal data class ContentRange(
+        val start: Long,
+        val end: Long,
+        val total: Long
+    )
+
+    internal fun parseContentRangeHeader(header: String?): ContentRange? {
+        if (header.isNullOrBlank()) return null
+        val match = CONTENT_RANGE_REGEX.matchEntire(header.trim()) ?: return null
+        val start = match.groupValues[1].toLongOrNull() ?: return null
+        val end = match.groupValues[2].toLongOrNull() ?: return null
+        if (start < 0L || end < start) return null
+        val totalStr = match.groupValues[3]
+        val total = if (totalStr == "*") {
+            -1L
+        } else {
+            val t = totalStr.toLongOrNull() ?: return null
+            if (t <= 0L || end >= t) return null
+            t
         }
-    ): XrayDeltaResult {
-        val manifestJson = runCatching { manifestFetcher(manifestUrl) }.getOrNull()
-            ?: return XrayDeltaResult.FallbackToFull("manifest_unavailable")
-        val manifest = XrayDeltaUpdater.parseManifest(manifestJson).getOrElse {
-            return XrayDeltaResult.FallbackToFull("invalid_manifest")
-        }
-        val installedSha = withContext(Dispatchers.IO) {
-            baseXrayFile?.takeIf { it.isFile }?.let { BsPatch.sha256Hex(it) }
-        }
-        return when (val plan = XrayDeltaUpdater.selectUpdatePlan(manifest, installedSha)) {
-            is XrayDeltaUpdater.UpdatePlan.AlreadyCurrent ->
-                XrayDeltaResult.AlreadyCurrent(plan.sha256)
-            is XrayDeltaUpdater.UpdatePlan.FullDownload ->
-                XrayDeltaResult.FallbackToFull(plan.reason)
-            is XrayDeltaUpdater.UpdatePlan.DeltaPatch -> {
-                val base = baseXrayFile?.takeIf { it.isFile }
-                    ?: return XrayDeltaResult.FallbackToFull("no_base_binary")
-                val cdnBaseUrl = manifestUrl.substringBefore('?').substringBeforeLast('/')
-                val patchUrl = "$cdnBaseUrl/${plan.entry.patchAssetName}"
-                val patchRes = patchDownloader(patchUrl, plan.entry.patchAssetName, plan.entry.patchSize)
-                val patchFile = patchRes.getOrElse {
-                    return XrayDeltaResult.FallbackToFull("patch_download_failed")
-                }
-                try {
-                    val applied = withContext(Dispatchers.IO) {
-                        XrayDeltaUpdater.applyDeltaPatch(
-                            baseBinaryFile = base,
-                            patchFile = patchFile,
-                            expectedBaseSha256 = plan.entry.fromSha256,
-                            expectedPatchSha256 = plan.entry.patchSha256,
-                            expectedTargetSha256 = plan.targetSha256,
-                            outputFile = outputFile
-                        )
-                    }
-                    applied.fold(
-                        onSuccess = { out -> XrayDeltaResult.Patched(out, plan.entry) },
-                        onFailure = { err ->
-                            XrayDeltaResult.FallbackToFull("patch_apply_failed: ${err.message ?: "unknown"}")
-                        }
-                    )
-                } finally {
-                    runCatching { patchFile.delete() }
-                }
-            }
-        }
+        return ContentRange(start = start, end = end, total = total)
+    }
+
+    internal fun computeBaseApkIdentity(baseApkFile: File?, versionCode: Int): BaseApkIdentity? {
+        if (versionCode <= 0 || baseApkFile == null || !baseApkFile.isFile) return null
+        val size = baseApkFile.length()
+        if (size <= 0L || size > MAX_APK_SIZE_BYTES) return null
+        val sha = runCatching { BsPatch.sha256Hex(baseApkFile) }.getOrNull() ?: return null
+        val norm = normalizeSha256(sha) ?: return null
+        return BaseApkIdentity(versionCode = versionCode, size = size, sha256 = norm)
+    }
+
+    internal fun matchesBaseIdentity(
+        fromVersionCode: Int,
+        fromApkSize: Long,
+        fromApkSha256: String,
+        baseIdentity: BaseApkIdentity?
+    ): Boolean {
+        if (baseIdentity == null) return false
+        if (fromVersionCode != baseIdentity.versionCode) return false
+        if (fromApkSize <= 0L || fromApkSize != baseIdentity.size) return false
+        val expectedSha = normalizeSha256(fromApkSha256) ?: return false
+        return expectedSha == baseIdentity.sha256
+    }
+
+    internal fun estimateSplitPeakBytes(
+        split: SplitDeltaPatchEntry,
+        baseApkSize: Long,
+        fullTargetSize: Long
+    ): Long {
+        val oldStripped = (baseApkSize - split.oldXrayCompressedSize).coerceAtLeast(0L)
+        val newStripped = (fullTargetSize - split.newXrayCompressedSize).coerceAtLeast(0L)
+        val xrayWorkspace = split.newXrayCompressedSize.coerceAtLeast(0L) * 2L
+        return split.combinedSize + oldStripped + newStripped + xrayWorkspace + SPLIT_CACHE_HEADROOM_BYTES
+    }
+
+    internal fun hasEnoughCacheSpace(cacheDir: File, requiredBytes: Long): Boolean {
+        if (requiredBytes <= 0L) return true
+        val usable = cacheDir.usableSpace
+        return if (usable <= 0L) true else usable >= requiredBytes
     }
     const val PREFS_UPDATER = "aether_updater"
     const val KEY_LAST_SILENT_CDN_CHECK_MS = "last_silent_cdn_check_ms"
@@ -594,17 +626,17 @@ object UpdateManager {
         val toVersionName = obj.optString("toVersionName", "").trim()
         val fullName = obj.optString("fullAssetName", "").trim()
         val fullSize = obj.optLong("fullSize", -1L)
-        val sha256 = obj.optString("targetApkSha256", "").trim()
+        val sha256 = normalizeSha256(obj.optString("targetApkSha256", ""))
 
-        if (toCode <= 0 || fullName.isEmpty() || sha256.length != 64) {
-            return UpdateCheckResult.Unavailable("Incomplete update manifest from GitHub CDN.")
+        if (toCode <= 0 || !isSafeAssetName(fullName) || fullSize !in 1L..MAX_APK_SIZE_BYTES || sha256 == null) {
+            return UpdateCheckResult.Unavailable("Incomplete or invalid update manifest from GitHub CDN.")
         }
 
         val remoteDebug = DebugBuildVersion.parse(toVersionName)
             ?: DebugBuildVersion.parse(fullName)
             ?: return UpdateCheckResult.Unavailable("Unrecognized debug manifest version.")
 
-        if (!remoteDebug.isNewerThan(currentVersion)) {
+        if (!remoteDebug.isNewerThan(currentVersion) || (currentVersionCode > 0 && toCode <= currentVersionCode)) {
             return UpdateCheckResult.UpToDate(currentVersion)
         }
 
@@ -615,7 +647,7 @@ object UpdateManager {
             for (i in 0 until patchesArray.length()) {
                 val entry = patchesArray.optJSONObject(i) ?: continue
                 val patchName = entry.optString("patchAssetName", "").trim()
-                if (patchName.isNotEmpty()) {
+                if (isSafeAssetName(patchName)) {
                     assetUrls[patchName] = "$normalizedBase/$patchName"
                 }
             }
@@ -625,12 +657,12 @@ object UpdateManager {
             for (i in 0 until splitPatchesArray.length()) {
                 val entry = splitPatchesArray.optJSONObject(i) ?: continue
                 val apkPatchName = entry.optString("apkNoXrayPatchAssetName", "").trim()
-                if (apkPatchName.isNotEmpty()) {
+                if (isSafeAssetName(apkPatchName)) {
                     assetUrls[apkPatchName] = "$normalizedBase/$apkPatchName"
                 }
                 if (!entry.optBoolean("xrayUnchanged", false)) {
                     val xrayPatchName = entry.optString("xrayPatchAssetName", "").trim()
-                    if (xrayPatchName.isNotEmpty()) {
+                    if (isSafeAssetName(xrayPatchName)) {
                         assetUrls[xrayPatchName] = "$normalizedBase/$xrayPatchName"
                     }
                 }
@@ -727,9 +759,11 @@ object UpdateManager {
         val toVersionName = obj.optString("toVersionName", "").trim()
         val fullName = obj.optString("fullAssetName", "").trim()
         val fullSize = obj.optLong("fullSize", -1L)
-        val sha256 = obj.optString("targetApkSha256", "").trim()
+        val sha256 = normalizeSha256(obj.optString("targetApkSha256", ""))
 
-        if (toCode <= 0 || fullName.isEmpty() || sha256.length != 64) return null
+        if (toCode <= 0 || !isSafeAssetName(fullName) || fullSize !in 1L..MAX_APK_SIZE_BYTES || sha256 == null) {
+            return null
+        }
 
         var matchedPatch: DeltaPatchEntry? = null
         val patchesArray = obj.optJSONArray("patches")
@@ -740,15 +774,24 @@ object UpdateManager {
                 if (fromCode != currentVersionCode) continue
                 val patchName = entry.optString("patchAssetName", "").trim()
                 val patchSize = entry.optLong("patchSize", -1L)
-                val patchSha256 = entry.optString("patchSha256", "").trim()
-                val patchUrl = assetUrls[patchName]?.takeIf { it.isNotBlank() }
-                if (patchName.isNotEmpty() && patchSize > 0L && patchSha256.length == 64 && patchUrl != null) {
+                val patchSha256 = normalizeSha256(entry.optString("patchSha256", ""))
+                val patchUrl = if (isSafeAssetName(patchName)) assetUrls[patchName]?.takeIf { it.isNotBlank() } else null
+                val rawFromSize = entry.optLong("fromApkSize", -1L)
+                val fromApkSize = if (rawFromSize in 1L..MAX_APK_SIZE_BYTES) rawFromSize else -1L
+                val fromApkSha256 = normalizeSha256(entry.optString("fromApkSha256", "")) ?: ""
+                if (isSafeAssetName(patchName) &&
+                    patchSize in 1L until fullSize &&
+                    patchSha256 != null &&
+                    patchUrl != null
+                ) {
                     matchedPatch = DeltaPatchEntry(
                         fromVersionCode = fromCode,
                         patchAssetName = patchName,
                         patchSize = patchSize,
                         patchSha256 = patchSha256,
-                        patchDownloadUrl = patchUrl
+                        patchDownloadUrl = patchUrl,
+                        fromApkSize = fromApkSize,
+                        fromApkSha256 = fromApkSha256
                     )
                     break
                 }
@@ -764,38 +807,66 @@ object UpdateManager {
                 if (fromCode != currentVersionCode) continue
                 val apkPatchName = entry.optString("apkNoXrayPatchAssetName", "").trim()
                 val apkPatchSize = entry.optLong("apkNoXrayPatchSize", -1L)
-                val apkPatchSha = entry.optString("apkNoXrayPatchSha256", "").trim().lowercase()
-                val apkPatchUrl = assetUrls[apkPatchName]?.takeIf { it.isNotBlank() }
+                val apkPatchSha = normalizeSha256(entry.optString("apkNoXrayPatchSha256", ""))
+                val apkPatchUrl = if (isSafeAssetName(apkPatchName)) assetUrls[apkPatchName]?.takeIf { it.isNotBlank() } else null
 
                 val xrayUnchanged = entry.optBoolean("xrayUnchanged", false)
                 val xrayPatchName = entry.optString("xrayPatchAssetName", "").trim()
-                val xrayPatchSize = entry.optLong("xrayPatchSize", if (xrayUnchanged) 0L else -1L)
-                val xrayPatchSha = entry.optString("xrayPatchSha256", "").trim().lowercase()
-                val xrayPatchUrl = if (xrayUnchanged) null else assetUrls[xrayPatchName]?.takeIf { it.isNotBlank() }
+                val xrayPatchSize = if (xrayUnchanged) 0L else entry.optLong("xrayPatchSize", -1L)
+                val xrayPatchSha = if (xrayUnchanged) "" else (normalizeSha256(entry.optString("xrayPatchSha256", "")) ?: "")
+                val xrayPatchUrl = if (xrayUnchanged) null else {
+                    if (isSafeAssetName(xrayPatchName)) assetUrls[xrayPatchName]?.takeIf { it.isNotBlank() } else null
+                }
 
                 val oldOffset = entry.optLong("oldXrayDataOffset", -1L)
                 val oldCompSize = entry.optLong("oldXrayCompressedSize", -1L)
                 val newOffset = entry.optLong("newXrayDataOffset", -1L)
                 val newCompSize = entry.optLong("newXrayCompressedSize", -1L)
-                val newCompSha = entry.optString("newXrayCompressedSha256", "").trim().lowercase()
-                val newRawSha = entry.optString("newXrayRawSha256", "").trim().lowercase()
+                val newCompSha = normalizeSha256(entry.optString("newXrayCompressedSha256", ""))
+                val newRawSha = normalizeSha256(entry.optString("newXrayRawSha256", ""))
+                val oldXrayRawSha = normalizeSha256(entry.optString("oldXrayRawSha256", "")) ?: ""
                 val deflateLevel = entry.optInt("xrayDeflateLevel", -1)
                 val deflateMemLevel = entry.optInt("xrayDeflateMemLevel", 8)
-                val combinedSize = entry.optLong("combinedSize", apkPatchSize + xrayPatchSize.coerceAtLeast(0L))
+                val rawFromSize = entry.optLong("fromApkSize", -1L)
+                val fromApkSize = if (rawFromSize in 1L..MAX_APK_SIZE_BYTES) rawFromSize else -1L
+                val fromApkSha256 = normalizeSha256(entry.optString("fromApkSha256", "")) ?: ""
 
-                val xrayOk = xrayUnchanged ||
-                    (xrayPatchName.isNotEmpty() && xrayPatchSize > 0L && xrayPatchSha.length == 64 && xrayPatchUrl != null && deflateLevel in 1..9 && deflateMemLevel == 8 && newRawSha.length == 64)
-                if (apkPatchName.isNotEmpty() &&
-                    apkPatchSize > 0L &&
-                    apkPatchSha.length == 64 &&
+                val recomputedCombined = if (apkPatchSize > 0L && xrayPatchSize >= 0L && apkPatchSize <= Long.MAX_VALUE - xrayPatchSize) {
+                    apkPatchSize + xrayPatchSize
+                } else {
+                    -1L
+                }
+                val combinedOk = recomputedCombined in 1L until fullSize &&
+                    (!entry.has("combinedSize") || entry.optLong("combinedSize", -1L) == recomputedCombined)
+
+                val oldBoundsOk = oldOffset >= 0L &&
+                    oldCompSize >= 0L &&
+                    oldOffset <= MAX_APK_SIZE_BYTES - oldCompSize &&
+                    (fromApkSize <= 0L || oldOffset + oldCompSize <= fromApkSize)
+                val newBoundsOk = newOffset >= 0L &&
+                    newCompSize > 0L &&
+                    newOffset <= fullSize &&
+                    newCompSize <= fullSize - newOffset
+
+                val xrayOk = xrayUnchanged || (
+                    isSafeAssetName(xrayPatchName) &&
+                        xrayPatchSize in 1L until fullSize &&
+                        xrayPatchSha.length == 64 &&
+                        xrayPatchUrl != null &&
+                        deflateLevel in 1..9 &&
+                        deflateMemLevel == 8 &&
+                        newRawSha != null
+                    )
+                if (isSafeAssetName(apkPatchName) &&
+                    apkPatchSize in 1L until fullSize &&
+                    apkPatchSha != null &&
                     apkPatchUrl != null &&
                     xrayOk &&
-                    oldOffset >= 0L &&
-                    oldCompSize >= 0L &&
-                    newOffset >= 0L &&
-                    newCompSize > 0L &&
-                    newCompSha.length == 64 &&
-                    combinedSize > 0L
+                    oldBoundsOk &&
+                    newBoundsOk &&
+                    newCompSha != null &&
+                    deflateMemLevel == 8 &&
+                    combinedOk
                 ) {
                     matchedSplitPatch = SplitDeltaPatchEntry(
                         fromVersionCode = fromCode,
@@ -803,20 +874,23 @@ object UpdateManager {
                         apkNoXrayPatchSize = apkPatchSize,
                         apkNoXrayPatchSha256 = apkPatchSha,
                         apkNoXrayPatchDownloadUrl = apkPatchUrl,
-                        xrayPatchAssetName = xrayPatchName,
+                        xrayPatchAssetName = if (xrayUnchanged) "" else xrayPatchName,
                         xrayPatchSize = xrayPatchSize,
                         xrayPatchSha256 = xrayPatchSha,
                         xrayPatchDownloadUrl = xrayPatchUrl,
                         xrayUnchanged = xrayUnchanged,
-                        combinedSize = combinedSize,
+                        combinedSize = recomputedCombined,
                         oldXrayDataOffset = oldOffset,
                         oldXrayCompressedSize = oldCompSize,
                         newXrayDataOffset = newOffset,
                         newXrayCompressedSize = newCompSize,
                         newXrayCompressedSha256 = newCompSha,
-                        newXrayRawSha256 = newRawSha,
+                        newXrayRawSha256 = newRawSha ?: "",
                         xrayDeflateLevel = deflateLevel,
-                        xrayDeflateMemLevel = deflateMemLevel
+                        xrayDeflateMemLevel = deflateMemLevel,
+                        fromApkSize = fromApkSize,
+                        fromApkSha256 = fromApkSha256,
+                        oldXrayRawSha256 = oldXrayRawSha
                     )
                     break
                 }
@@ -960,7 +1034,9 @@ object UpdateManager {
     private data class ProbeResult(
         val resolvedUrl: String,
         val totalBytes: Long,
-        val acceptRanges: Boolean
+        val acceptRanges: Boolean,
+        val etag: String? = null,
+        val lastModified: String? = null
     )
 
     internal fun chunksFileFor(partFile: File): File =
@@ -981,13 +1057,32 @@ object UpdateManager {
     internal fun loadChunkStates(
         chunksFile: File,
         partFile: File,
-        expectedTotalBytes: Long = -1L
+        expectedTotalBytes: Long = -1L,
+        expectedSha256: String? = null,
+        expectedEtag: String? = null,
+        expectedLastModified: String? = null
     ): List<ChunkState>? {
         if (!chunksFile.isFile || !partFile.isFile) return null
         val obj = runCatching { JSONObject(chunksFile.readText()) }.getOrNull() ?: return null
         val totalBytes = obj.optLong("totalBytes", -1L)
         if (totalBytes <= 0L || partFile.length() != totalBytes) return null
         if (expectedTotalBytes > 0L && totalBytes != expectedTotalBytes) return null
+
+        val normExpSha = normalizeSha256(expectedSha256)
+        if (normExpSha != null) {
+            val savedSha = normalizeSha256(obj.optString("sha256", ""))
+            if (savedSha != normExpSha) return null
+        }
+        val normExpEtag = expectedEtag?.trim()?.takeIf { it.isNotEmpty() }
+        if (normExpEtag != null) {
+            val savedEtag = obj.optString("etag", "").trim().takeIf { it.isNotEmpty() }
+            if (savedEtag != normExpEtag) return null
+        }
+        val normExpLastMod = expectedLastModified?.trim()?.takeIf { it.isNotEmpty() }
+        if (normExpLastMod != null) {
+            val savedLastMod = obj.optString("lastModified", "").trim().takeIf { it.isNotEmpty() }
+            if (savedLastMod != normExpLastMod) return null
+        }
 
         val arr = obj.optJSONArray("chunks") ?: return null
         if (arr.length() != PARALLEL_CHUNK_COUNT) return null
@@ -1012,7 +1107,10 @@ object UpdateManager {
         totalBytes: Long,
         resolvedUrl: String,
         chunks: List<ChunkState>,
-        downloadedPerChunk: AtomicLongArray
+        downloadedPerChunk: AtomicLongArray,
+        expectedSha256: String? = null,
+        etag: String? = null,
+        lastModified: String? = null
     ) {
         val arr = JSONArray()
         for (c in chunks) {
@@ -1028,6 +1126,9 @@ object UpdateManager {
         val root = JSONObject().apply {
             put("totalBytes", totalBytes)
             put("url", resolvedUrl)
+            normalizeSha256(expectedSha256)?.let { put("sha256", it) }
+            etag?.trim()?.takeIf { it.isNotEmpty() }?.let { put("etag", it) }
+            lastModified?.trim()?.takeIf { it.isNotEmpty() }?.let { put("lastModified", it) }
             put("chunks", arr)
         }
         runCatching { chunksFile.writeText(root.toString()) }
@@ -1053,6 +1154,17 @@ object UpdateManager {
     fun getPartialDownloadSize(release: ReleaseInfo, cacheDir: File): Long {
         val delta = release.deltaManifest
         val targetVc = delta?.toVersionCode ?: -1
+        val split = delta?.matchedSplitPatch
+        if (split != null && targetVc > 0) {
+            val apkPart = getPartialDownloadSize(split.apkNoXrayPatchAssetName, cacheDir, targetVc, isPatch = true)
+            val xrayPart = if (!split.xrayUnchanged && split.xrayPatchAssetName.isNotBlank()) {
+                getPartialDownloadSize(split.xrayPatchAssetName, cacheDir, targetVc, isPatch = true)
+            } else {
+                0L
+            }
+            val splitSum = apkPart + xrayPart
+            if (splitSum > 0L) return splitSum
+        }
         val patch = delta?.matchedPatch
         if (patch != null && targetVc > 0) {
             val patchPart = getPartialDownloadSize(patch.patchAssetName, cacheDir, targetVc, isPatch = true)
@@ -1086,6 +1198,12 @@ object UpdateManager {
         cancelPartialDownload(fullName, cacheDir, targetVc, isPatch = false)
         delta?.matchedPatch?.let { patch ->
             cancelPartialDownload(patch.patchAssetName, cacheDir, targetVc, isPatch = true)
+        }
+        delta?.matchedSplitPatch?.let { split ->
+            cancelPartialDownload(split.apkNoXrayPatchAssetName, cacheDir, targetVc, isPatch = true)
+            if (!split.xrayUnchanged && split.xrayPatchAssetName.isNotBlank()) {
+                cancelPartialDownload(split.xrayPatchAssetName, cacheDir, targetVc, isPatch = true)
+            }
         }
     }
 
@@ -1147,12 +1265,130 @@ object UpdateManager {
         if (split.fromVersionCode != currentVersionCode || delta.toVersionCode <= currentVersionCode) {
             return false
         }
+        if (delta.fullSize <= 0L) return false
+        val threshold = (delta.fullSize * DELTA_MAX_RATIO_PERCENT) / 100L
+        if (split.combinedSize <= 0L || split.combinedSize >= threshold) {
+            return false
+        }
         val fullPatchSize = delta.matchedPatch?.patchSize
         return if (fullPatchSize != null && fullPatchSize > 0L) {
             split.combinedSize < fullPatchSize
         } else {
             split.combinedSize < delta.fullSize
         }
+    }
+
+    fun selectUpdatePlan(
+        release: ReleaseInfo,
+        currentVersionCode: Int,
+        baseIdentity: BaseApkIdentity? = null,
+        hasBaseXray: Boolean = true,
+        requireBaseIdentity: Boolean = false
+    ): SelectedUpdatePlan {
+        val delta = release.deltaManifest
+        val fullName = delta?.fullAssetName?.takeIf { it.isNotBlank() }
+            ?: release.apkFileName
+            ?: "aether-android-arm64-v${release.versionName}.apk"
+        val fullBytes = delta?.fullSize?.takeIf { it > 0L } ?: -1L
+        val fullPlan: (String) -> SelectedUpdatePlan = { reason ->
+            SelectedUpdatePlan(
+                path = UpdatePath.FULL_APK,
+                downloadBytes = fullBytes,
+                fullBytes = fullBytes,
+                savedPercent = 0,
+                partFiles = listOf(fullName to false),
+                reasonCode = reason,
+                fullAssetName = fullName,
+                fullDownloadUrl = release.apkDownloadUrl
+            )
+        }
+        if (delta == null) return fullPlan("no_manifest")
+        if (delta.toVersionCode <= currentVersionCode) return fullPlan("version_not_newer")
+
+        val threshold = if (fullBytes > 0L) (fullBytes * DELTA_MAX_RATIO_PERCENT) / 100L else Long.MAX_VALUE
+        val split = delta.matchedSplitPatch
+        if (split != null && split.fromVersionCode == currentVersionCode) {
+            val splitHasIdentity = split.fromApkSize > 0L && normalizeSha256(split.fromApkSha256) != null
+            val identityOk = if (requireBaseIdentity || splitHasIdentity) {
+                matchesBaseIdentity(split.fromVersionCode, split.fromApkSize, split.fromApkSha256, baseIdentity)
+            } else {
+                true
+            }
+            val splitReason = when {
+                !splitHasIdentity && requireBaseIdentity -> "split_missing_base_identity"
+                !identityOk -> "split_base_mismatch"
+                !split.xrayUnchanged && !hasBaseXray -> "split_missing_xray_base"
+                split.apkNoXrayPatchDownloadUrl.isNullOrBlank() -> "split_missing_url"
+                !split.xrayUnchanged && split.xrayPatchDownloadUrl.isNullOrBlank() -> "split_missing_url"
+                split.combinedSize >= threshold -> "split_exceeds_65pct"
+                !shouldPreferSplitDelta(delta, currentVersionCode) -> "split_not_smallest"
+                else -> null
+            }
+            if (splitReason == null) {
+                val savedPct = if (fullBytes > 0L) {
+                    (((fullBytes - split.combinedSize) * 100L) / fullBytes).toInt().coerceIn(0, 99)
+                } else {
+                    0
+                }
+                val parts = buildList {
+                    add(split.apkNoXrayPatchAssetName to true)
+                    if (!split.xrayUnchanged && split.xrayPatchAssetName.isNotBlank()) {
+                        add(split.xrayPatchAssetName to true)
+                    }
+                }
+                return SelectedUpdatePlan(
+                    path = UpdatePath.SPLIT_DELTA,
+                    downloadBytes = split.combinedSize,
+                    fullBytes = fullBytes,
+                    savedPercent = savedPct,
+                    partFiles = parts,
+                    reasonCode = "ok",
+                    splitEntry = split,
+                    fullDeltaEntry = delta.matchedPatch,
+                    fullAssetName = fullName,
+                    fullDownloadUrl = release.apkDownloadUrl
+                )
+            }
+        }
+
+        val patch = delta.matchedPatch
+        if (patch != null && patch.fromVersionCode == currentVersionCode) {
+            val patchHasIdentity = patch.fromApkSize > 0L && normalizeSha256(patch.fromApkSha256) != null
+            val identityOk = if (requireBaseIdentity || patchHasIdentity) {
+                matchesBaseIdentity(patch.fromVersionCode, patch.fromApkSize, patch.fromApkSha256, baseIdentity)
+            } else {
+                true
+            }
+            val patchReason = when {
+                !patchHasIdentity && requireBaseIdentity -> "full_delta_missing_base_identity"
+                !identityOk -> "full_delta_base_mismatch"
+                patch.patchDownloadUrl.isNullOrBlank() -> "full_delta_missing_url"
+                patch.patchSize >= threshold -> "full_delta_exceeds_65pct"
+                else -> null
+            }
+            if (patchReason == null) {
+                val savedPct = if (fullBytes > 0L) {
+                    (((fullBytes - patch.patchSize) * 100L) / fullBytes).toInt().coerceIn(0, 99)
+                } else {
+                    0
+                }
+                return SelectedUpdatePlan(
+                    path = UpdatePath.FULL_DELTA,
+                    downloadBytes = patch.patchSize,
+                    fullBytes = fullBytes,
+                    savedPercent = savedPct,
+                    partFiles = listOf(patch.patchAssetName to true),
+                    reasonCode = "ok",
+                    fullDeltaEntry = patch,
+                    fullAssetName = fullName,
+                    fullDownloadUrl = release.apkDownloadUrl
+                )
+            }
+            return fullPlan(patchReason)
+        }
+
+        val fallbackReason = if (split == null) "no_split_entry" else "split_skipped"
+        return fullPlan(fallbackReason)
     }
 
     internal fun deflateRaw(inputFile: File, outputFile: File, level: Int): File {
@@ -1254,8 +1490,14 @@ object UpdateManager {
                 copyFileRange(baseApkFile, suffixStart, baseLen - suffixStart, out)
             }
 
-            // 2. Patch oldStripped -> newStripped
-            BsPatch.patch(oldStripped, apkNoXrayPatchFile, newStripped)
+            // 2. Patch oldStripped -> newStripped and immediately drop oldStripped
+            BsPatch.patch(
+                oldFile = oldStripped,
+                patchFile = apkNoXrayPatchFile,
+                newFile = newStripped,
+                maxNewSize = MAX_APK_SIZE_BYTES
+            )
+            runCatching { oldStripped.delete() }
             val newStrippedLen = newStripped.length()
             require(split.newXrayDataOffset in 0L..newStrippedLen) {
                 "newXrayDataOffset ${split.newXrayDataOffset} out of range (0..$newStrippedLen)"
@@ -1269,18 +1511,31 @@ object UpdateManager {
             } else {
                 val baseXray = baseXrayFile?.takeIf { it.isFile }
                     ?: throw IllegalStateException("Base libxray.so missing for split delta")
+                val expectedOldXraySha = normalizeSha256(split.oldXrayRawSha256)
+                if (expectedOldXraySha != null) {
+                    val actualOldXraySha = BsPatch.sha256Hex(baseXray)
+                    require(actualOldXraySha == expectedOldXraySha) {
+                        "Base libxray.so SHA-256 mismatch (expected $expectedOldXraySha, got $actualOldXraySha)"
+                    }
+                }
                 val xPatch = xrayPatchFile?.takeIf { it.isFile }
                     ?: throw IllegalStateException("xray-delta patch missing")
                 val actualXrayPatchSha = BsPatch.sha256Hex(xPatch)
                 require(actualXrayPatchSha.equals(split.xrayPatchSha256, ignoreCase = true)) {
                     "xray-delta patch SHA-256 mismatch (expected ${split.xrayPatchSha256}, got $actualXrayPatchSha)"
                 }
-                BsPatch.patch(baseXray, xPatch, newXrayRaw)
+                BsPatch.patch(
+                    oldFile = baseXray,
+                    patchFile = xPatch,
+                    newFile = newXrayRaw,
+                    maxNewSize = MAX_APK_SIZE_BYTES
+                )
                 val actualRawSha = BsPatch.sha256Hex(newXrayRaw)
                 require(actualRawSha.equals(split.newXrayRawSha256, ignoreCase = true)) {
                     "Patched libxray.so SHA-256 mismatch (expected ${split.newXrayRawSha256}, got $actualRawSha)"
                 }
                 deflateRaw(newXrayRaw, newXrayComp, split.xrayDeflateLevel)
+                runCatching { newXrayRaw.delete() }
             }
 
             require(newXrayComp.length() == split.newXrayCompressedSize) {
@@ -1291,12 +1546,14 @@ object UpdateManager {
                 "Compressed libxray.so SHA-256 mismatch (expected ${split.newXrayCompressedSha256}, got $actualCompSha)"
             }
 
-            // 4. Splice newXrayComp into newStripped at newXrayDataOffset -> tmpApk
+            // 4. Splice newXrayComp into newStripped at newXrayDataOffset -> tmpApk, then drop intermediates
             FileOutputStream(tmpApk).use { out ->
                 copyFileRange(newStripped, 0L, split.newXrayDataOffset, out)
                 FileInputStream(newXrayComp).use { it.copyTo(out) }
                 copyFileRange(newStripped, split.newXrayDataOffset, newStrippedLen - split.newXrayDataOffset, out)
             }
+            runCatching { newStripped.delete() }
+            runCatching { newXrayComp.delete() }
 
             // 5. Verify bit-exact final signed APK SHA-256
             val actualApkSha = BsPatch.sha256Hex(tmpApk)
@@ -1339,6 +1596,7 @@ object UpdateManager {
         currentVersionCode: Int = BuildConfig.VERSION_CODE,
         cacheDir: File,
         nativeLibraryDir: String? = null,
+        baseIdentityOverride: BaseApkIdentity? = null,
         onStatus: (String) -> Unit = {},
         onProgress: (DownloadProgress) -> Unit
     ): Result<File> {
@@ -1349,130 +1607,160 @@ object UpdateManager {
         val baseApkFile = baseApkPath?.takeIf { it.isNotBlank() }?.let { File(it) }
         val baseXrayCandidate = resolveBaseXrayFile(baseApkFile, nativeLibraryDir)
 
-        // 1. Prefer split delta (apk-no-xray-delta + xray-delta) when smaller and verifiable.
-        val splitSkipReason = when {
-            delta == null -> "delta==null"
-            matchedSplit == null -> "matchedSplit==null"
-            !shouldPreferSplitDelta(delta, currentVersionCode) -> "shouldPreferSplitDelta==false"
-            baseApkFile == null || !baseApkFile.isFile -> "baseApkFile==null_or_missing"
-            !matchedSplit.xrayUnchanged && baseXrayCandidate == null -> "baseXrayCandidate==null"
-            matchedSplit.apkNoXrayPatchDownloadUrl.isNullOrBlank() -> "apkNoXrayPatchDownloadUrl_blank"
-            !matchedSplit.xrayUnchanged && matchedSplit.xrayPatchDownloadUrl.isNullOrBlank() -> "xrayPatchDownloadUrl_blank"
-            else -> null
+        // Hash installed base APK once and reuse for both split and full delta selection.
+        val needsBaseIdentity = delta != null && (matchedSplit != null || matchedPatch != null)
+        val baseIdentity = if (needsBaseIdentity) {
+            baseIdentityOverride ?: withContext(Dispatchers.IO) {
+                computeBaseApkIdentity(baseApkFile, currentVersionCode)
+            }
+        } else {
+            baseIdentityOverride
         }
-        if (splitSkipReason == null &&
-            delta != null &&
-            matchedSplit != null &&
-            baseApkFile != null &&
-            !matchedSplit.apkNoXrayPatchDownloadUrl.isNullOrBlank()
-        ) {
-            onStatus("Downloading split patch...")
-            val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
-            val splitWorkDir = File(updatesDir, "split-work-$targetVersionCode")
-            val safeTargetName = sanitizeFileName(delta.fullAssetName)
-            val totalSplitBytes = matchedSplit.combinedSize
-            var apkPatchFile: File? = null
-            var xrayPatchFile: File? = null
-            try {
-                val apkPatchRes = downloadApk(
-                    downloadUrl = matchedSplit.apkNoXrayPatchDownloadUrl,
-                    fileName = matchedSplit.apkNoXrayPatchAssetName,
-                    cacheDir = cacheDir,
-                    expectedTotalBytes = matchedSplit.apkNoXrayPatchSize,
-                    preservePartialOnCancel = false,
-                    protectedFileNames = setOf(safeTargetName),
-                    onProgress = { p ->
-                        val pct = if (totalSplitBytes > 0L) ((p.downloadedBytes * 100L) / totalSplitBytes).toInt().coerceIn(0, 99) else p.percent
-                        onProgress(DownloadProgress(p.downloadedBytes, totalSplitBytes, pct, p.speedBytesPerSec))
-                    }
-                )
-                if (apkPatchRes.isFailure) {
-                    throw apkPatchRes.exceptionOrNull() ?: IllegalStateException("apk-no-xray download failed")
-                }
-                apkPatchFile = apkPatchRes.getOrThrow()
 
-                if (!matchedSplit.xrayUnchanged) {
-                    val xrayUrl = matchedSplit.xrayPatchDownloadUrl!!
-                    val baseOffset = matchedSplit.apkNoXrayPatchSize
-                    val xrayPatchRes = downloadApk(
-                        downloadUrl = xrayUrl,
-                        fileName = matchedSplit.xrayPatchAssetName,
+        val plan = selectUpdatePlan(
+            release = release,
+            currentVersionCode = currentVersionCode,
+            baseIdentity = baseIdentity,
+            hasBaseXray = baseXrayCandidate != null
+        )
+
+        // 1. Prefer split delta (apk-no-xray-delta + xray-delta) when smaller, identity-matched, and space allows.
+        val split = plan.splitEntry
+        if (plan.path == UpdatePath.SPLIT_DELTA &&
+            delta != null &&
+            split != null &&
+            baseApkFile != null &&
+            baseApkFile.isFile &&
+            !split.apkNoXrayPatchDownloadUrl.isNullOrBlank()
+        ) {
+            val peakBytes = estimateSplitPeakBytes(split, baseApkFile.length(), delta.fullSize)
+            if (!hasEnoughCacheSpace(cacheDir, peakBytes)) {
+                DiagnosticsLog.record("Update", "Split delta skipped (split_low_space)")
+                onStatus("Low storage for split patch, trying fallback...")
+            } else {
+                onStatus("Downloading split patch...")
+                val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+                val splitWorkDir = File(updatesDir, "split-work-$targetVersionCode")
+                val safeTargetName = sanitizeFileName(delta.fullAssetName)
+                val totalSplitBytes = split.combinedSize
+                var apkPatchFile: File? = null
+                var xrayPatchFile: File? = null
+                try {
+                    val apkPatchRes = downloadApk(
+                        downloadUrl = split.apkNoXrayPatchDownloadUrl,
+                        fileName = split.apkNoXrayPatchAssetName,
                         cacheDir = cacheDir,
-                        expectedTotalBytes = matchedSplit.xrayPatchSize,
+                        expectedTotalBytes = split.apkNoXrayPatchSize,
+                        expectedSha256 = split.apkNoXrayPatchSha256,
                         preservePartialOnCancel = false,
-                        protectedFileNames = setOf(apkPatchFile.name, safeTargetName),
+                        protectedFileNames = setOf(safeTargetName),
                         onProgress = { p ->
-                            val combinedDown = baseOffset + p.downloadedBytes
-                            val pct = if (totalSplitBytes > 0L) ((combinedDown * 100L) / totalSplitBytes).toInt().coerceIn(0, 100) else p.percent
-                            onProgress(DownloadProgress(combinedDown, totalSplitBytes, pct, p.speedBytesPerSec))
+                            val pct = if (totalSplitBytes > 0L) ((p.downloadedBytes * 100L) / totalSplitBytes).toInt().coerceIn(0, 99) else p.percent
+                            onProgress(DownloadProgress(p.downloadedBytes, totalSplitBytes, pct, p.speedBytesPerSec))
                         }
                     )
-                    if (xrayPatchRes.isFailure) {
-                        throw xrayPatchRes.exceptionOrNull() ?: IllegalStateException("xray-delta download failed")
+                    if (apkPatchRes.isFailure) {
+                        throw apkPatchRes.exceptionOrNull() ?: IllegalStateException("apk-no-xray download failed")
                     }
-                    xrayPatchFile = xrayPatchRes.getOrThrow()
-                }
+                    apkPatchFile = apkPatchRes.getOrThrow()
 
-                onStatus("Reassembling signed APK...")
-                val targetFile = File(updatesDir, safeTargetName)
-                val splitRes = withContext(Dispatchers.IO) {
-                    applySplitDeltaPatch(
-                        baseApkFile = baseApkFile,
-                        baseXrayFile = baseXrayCandidate,
-                        apkNoXrayPatchFile = apkPatchFile!!,
-                        xrayPatchFile = xrayPatchFile,
-                        split = matchedSplit,
-                        targetApkSha256 = delta.targetApkSha256,
-                        outputApkFile = targetFile,
-                        workDir = splitWorkDir
-                    )
+                    if (!split.xrayUnchanged) {
+                        val xrayUrl = split.xrayPatchDownloadUrl!!
+                        val baseOffset = split.apkNoXrayPatchSize
+                        val xrayPatchRes = downloadApk(
+                            downloadUrl = xrayUrl,
+                            fileName = split.xrayPatchAssetName,
+                            cacheDir = cacheDir,
+                            expectedTotalBytes = split.xrayPatchSize,
+                            expectedSha256 = split.xrayPatchSha256,
+                            preservePartialOnCancel = false,
+                            protectedFileNames = setOf(apkPatchFile.name, safeTargetName),
+                            onProgress = { p ->
+                                val combinedDown = baseOffset + p.downloadedBytes
+                                val pct = if (totalSplitBytes > 0L) ((combinedDown * 100L) / totalSplitBytes).toInt().coerceIn(0, 100) else p.percent
+                                onProgress(DownloadProgress(combinedDown, totalSplitBytes, pct, p.speedBytesPerSec))
+                            }
+                        )
+                        if (xrayPatchRes.isFailure) {
+                            throw xrayPatchRes.exceptionOrNull() ?: IllegalStateException("xray-delta download failed")
+                        }
+                        xrayPatchFile = xrayPatchRes.getOrThrow()
+                    }
+
+                    onStatus("Reassembling signed APK...")
+                    val targetFile = File(updatesDir, safeTargetName)
+                    val splitRes = withContext(Dispatchers.IO) {
+                        applySplitDeltaPatch(
+                            baseApkFile = baseApkFile,
+                            baseXrayFile = baseXrayCandidate,
+                            apkNoXrayPatchFile = apkPatchFile!!,
+                            xrayPatchFile = xrayPatchFile,
+                            split = split,
+                            targetApkSha256 = delta.targetApkSha256,
+                            outputApkFile = targetFile,
+                            workDir = splitWorkDir
+                        )
+                    }
+                    if (splitRes.isSuccess) {
+                        DiagnosticsLog.record(
+                            "Update",
+                            "Split delta applied: ${split.apkNoXrayPatchAssetName} (${split.apkNoXrayPatchSize} B) + ${if (split.xrayUnchanged) "xray unchanged" else "${split.xrayPatchAssetName} (${split.xrayPatchSize} B)"}"
+                        )
+                        onStatus("Ready to install")
+                        return Result.success(splitRes.getOrThrow())
+                    }
+                    throw splitRes.exceptionOrNull() ?: IllegalStateException("Split delta reconstruction failed")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    DiagnosticsLog.record("Update", "Split delta failed (split_apply_failed: ${e.message})")
+                    onStatus("Split delta failed, trying full delta...")
+                } finally {
+                    runCatching { apkPatchFile?.delete() }
+                    runCatching { xrayPatchFile?.delete() }
+                    runCatching { splitWorkDir.deleteRecursively() }
                 }
-                if (splitRes.isSuccess) {
-                    DiagnosticsLog.record(
-                        "Update",
-                        "Split delta applied: ${matchedSplit.apkNoXrayPatchAssetName} (${matchedSplit.apkNoXrayPatchSize} B) + ${if (matchedSplit.xrayUnchanged) "xray unchanged" else "${matchedSplit.xrayPatchAssetName} (${matchedSplit.xrayPatchSize} B)"}"
-                    )
-                    onStatus("Ready to install")
-                    return Result.success(splitRes.getOrThrow())
-                }
-                throw splitRes.exceptionOrNull() ?: IllegalStateException("Split delta reconstruction failed")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                DiagnosticsLog.record("Update", "Split delta failed (${e.message}); falling back to full-APK delta")
-                onStatus("Split delta failed, trying full delta...")
-            } finally {
-                runCatching { apkPatchFile?.delete() }
-                runCatching { xrayPatchFile?.delete() }
-                runCatching { splitWorkDir.deleteRecursively() }
             }
         } else if (delta != null) {
-            DiagnosticsLog.record(
-                "Update",
-                "Split delta skipped ($splitSkipReason); falling back to next update path"
-            )
+            DiagnosticsLog.record("Update", "Split delta skipped (${plan.reasonCode})")
         }
 
+        // 2. Full-APK delta fallback (only when base identity matches and space allows).
+        val fullDelta = if (plan.path == UpdatePath.FULL_DELTA) plan.fullDeltaEntry else matchedPatch
+        val fullDeltaHasIdentity = fullDelta != null &&
+            fullDelta.fromApkSize > 0L &&
+            normalizeSha256(fullDelta.fromApkSha256) != null
+        val fullDeltaIdentityOk = fullDelta != null &&
+            (!fullDeltaHasIdentity || matchesBaseIdentity(fullDelta.fromVersionCode, fullDelta.fromApkSize, fullDelta.fromApkSha256, baseIdentity))
+        val fullDeltaThreshold = if (delta != null && delta.fullSize > 0L) {
+            (delta.fullSize * DELTA_MAX_RATIO_PERCENT) / 100L
+        } else {
+            Long.MAX_VALUE
+        }
         if (delta != null &&
-            matchedPatch != null &&
-            matchedPatch.fromVersionCode == currentVersionCode &&
+            fullDelta != null &&
+            fullDeltaIdentityOk &&
+            fullDelta.fromVersionCode == currentVersionCode &&
             delta.toVersionCode > currentVersionCode &&
-            !matchedPatch.patchDownloadUrl.isNullOrBlank() &&
+            fullDelta.patchSize < fullDeltaThreshold &&
+            !fullDelta.patchDownloadUrl.isNullOrBlank() &&
             baseApkFile != null &&
-            baseApkFile.isFile
+            baseApkFile.isFile &&
+            hasEnoughCacheSpace(cacheDir, fullDelta.patchSize + delta.fullSize + SPLIT_CACHE_HEADROOM_BYTES)
         ) {
             onStatus("Downloading patch...")
             val patchPartName = partFileNameFor(
-                fileName = matchedPatch.patchAssetName,
+                fileName = fullDelta.patchAssetName,
                 targetVersionCode = targetVersionCode,
                 isPatch = true
             )
             val patchResult = downloadApk(
-                downloadUrl = matchedPatch.patchDownloadUrl,
-                fileName = matchedPatch.patchAssetName,
+                downloadUrl = fullDelta.patchDownloadUrl,
+                fileName = fullDelta.patchAssetName,
                 cacheDir = cacheDir,
                 partFileNameOverride = patchPartName,
-                expectedTotalBytes = matchedPatch.patchSize,
+                expectedTotalBytes = fullDelta.patchSize,
+                expectedSha256 = fullDelta.patchSha256,
                 preservePartialOnCancel = true,
                 onProgress = onProgress
             )
@@ -1486,16 +1774,18 @@ object UpdateManager {
                     val patched = withContext(Dispatchers.IO) {
                         onStatus("Verifying patch SHA-256...")
                         val actualPatchSha = BsPatch.sha256Hex(patchFile)
-                        if (!actualPatchSha.equals(matchedPatch.patchSha256, ignoreCase = true)) {
+                        if (!actualPatchSha.equals(fullDelta.patchSha256, ignoreCase = true)) {
                             throw IllegalStateException(
-                                "Delta patch SHA-256 mismatch (expected ${matchedPatch.patchSha256}, got $actualPatchSha)"
+                                "Delta patch SHA-256 mismatch (expected ${fullDelta.patchSha256}, got $actualPatchSha)"
                             )
                         }
                         onStatus("Applying delta...")
                         BsPatch.patch(
                             oldFile = baseApkFile,
                             patchFile = patchFile,
-                            newFile = tmpTargetFile
+                            newFile = tmpTargetFile,
+                            expectedNewSize = delta.fullSize.takeIf { it > 0L } ?: -1L,
+                            maxNewSize = MAX_APK_SIZE_BYTES
                         )
                         onStatus("Verifying SHA-256...")
                         val actualSha = BsPatch.sha256Hex(tmpTargetFile)
@@ -1518,10 +1808,11 @@ object UpdateManager {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
+                    DiagnosticsLog.record("Update", "Full delta failed (full_delta_apply_failed)")
                     runCatching { tmpTargetFile.delete() }
                     runCatching { targetFile.delete() }
                     cancelPartialDownload(
-                        fileName = matchedPatch.patchAssetName,
+                        fileName = fullDelta.patchAssetName,
                         cacheDir = cacheDir,
                         targetVersionCode = targetVersionCode,
                         isPatch = true
@@ -1532,18 +1823,25 @@ object UpdateManager {
                 }
             } else {
                 cancelPartialDownload(
-                    fileName = matchedPatch.patchAssetName,
+                    fileName = fullDelta.patchAssetName,
                     cacheDir = cacheDir,
                     targetVersionCode = targetVersionCode,
                     isPatch = true
                 )
                 onStatus("Delta download failed, downloading full APK...")
             }
+        } else if (delta != null && fullDelta != null && !fullDeltaIdentityOk) {
+            DiagnosticsLog.record("Update", "Full delta skipped (full_delta_base_mismatch)")
         }
 
         val fullUrl = release.apkDownloadUrl
             ?: return Result.failure(IllegalStateException("No APK download URL available."))
         val fullFileName = release.apkFileName ?: "aether-android-arm64-v${release.versionName}.apk"
+        val fullExpectedSize = delta?.fullSize ?: -1L
+        if (fullExpectedSize > 0L && !hasEnoughCacheSpace(cacheDir, fullExpectedSize + SPLIT_CACHE_HEADROOM_BYTES)) {
+            DiagnosticsLog.record("Update", "Full APK skipped (full_apk_low_space)")
+            return Result.failure(IllegalStateException("Insufficient storage space to download update."))
+        }
         val fullPartName = partFileNameFor(
             fileName = fullFileName,
             targetVersionCode = targetVersionCode,
@@ -1555,7 +1853,8 @@ object UpdateManager {
             fileName = fullFileName,
             cacheDir = cacheDir,
             partFileNameOverride = fullPartName,
-            expectedTotalBytes = delta?.fullSize ?: -1L,
+            expectedTotalBytes = fullExpectedSize,
+            expectedSha256 = delta?.targetApkSha256,
             preservePartialOnCancel = true,
             onProgress = onProgress
         )
@@ -1593,6 +1892,7 @@ object UpdateManager {
         cacheDir: File,
         partFileNameOverride: String? = null,
         expectedTotalBytes: Long = -1L,
+        expectedSha256: String? = null,
         preservePartialOnCancel: Boolean = false,
         protectedFileNames: Set<String> = emptySet(),
         onProgress: (DownloadProgress) -> Unit
@@ -1609,42 +1909,72 @@ object UpdateManager {
 
         var completed = false
         var cancelled = false
+        val maxAttempts = 2
+        var lastError: Exception? = null
         try {
-            coroutineContext.ensureActive()
-            val hasSingleStreamPart = partFile.isFile && partFile.length() > 0L && !chunksFileFor(partFile).exists()
-            val skipProbe = hasSingleStreamPart || (expectedTotalBytes in 1L until PARALLEL_MIN_BYTES)
-            val probe = if (skipProbe) {
-                null
-            } else {
-                runCatching { probeDownloadTarget(downloadUrl, expectedTotalBytes) }.getOrNull()
-            }
-            coroutineContext.ensureActive()
+            for (attempt in 1..maxAttempts) {
+                coroutineContext.ensureActive()
+                val hadExistingPart = partFile.isFile && partFile.length() > 0L
+                val hasSingleStreamPart = hadExistingPart && !chunksFileFor(partFile).exists()
+                val skipProbe = hasSingleStreamPart || (expectedTotalBytes in 1L until PARALLEL_MIN_BYTES)
+                val probe = if (skipProbe) {
+                    null
+                } else {
+                    runCatching { probeDownloadTarget(downloadUrl, expectedTotalBytes) }.getOrNull()
+                }
+                coroutineContext.ensureActive()
 
-            if (probe != null && probe.acceptRanges && probe.totalBytes >= PARALLEL_MIN_BYTES) {
-                downloadParallelChunks(
-                    resolvedUrl = probe.resolvedUrl,
-                    totalBytes = probe.totalBytes,
-                    partFile = partFile,
-                    targetFile = targetFile,
-                    preservePartialOnCancel = preservePartialOnCancel,
-                    onProgress = onProgress
-                )
-            } else {
-                downloadSingleStream(
-                    downloadUrl = probe?.resolvedUrl ?: downloadUrl,
-                    partFile = partFile,
-                    targetFile = targetFile,
-                    expectedTotalBytes = probe?.totalBytes?.takeIf { it > 0L } ?: expectedTotalBytes,
-                    onProgress = onProgress
-                )
+                try {
+                    if (probe != null && probe.acceptRanges && probe.totalBytes >= PARALLEL_MIN_BYTES) {
+                        downloadParallelChunks(
+                            resolvedUrl = probe.resolvedUrl,
+                            totalBytes = probe.totalBytes,
+                            partFile = partFile,
+                            targetFile = targetFile,
+                            preservePartialOnCancel = preservePartialOnCancel,
+                            expectedSha256 = expectedSha256,
+                            etag = probe.etag,
+                            lastModified = probe.lastModified,
+                            onProgress = onProgress
+                        )
+                    } else {
+                        downloadSingleStream(
+                            downloadUrl = probe?.resolvedUrl ?: downloadUrl,
+                            partFile = partFile,
+                            targetFile = targetFile,
+                            expectedTotalBytes = probe?.totalBytes?.takeIf { it > 0L } ?: expectedTotalBytes,
+                            onProgress = onProgress
+                        )
+                    }
+                    val normExpSha = normalizeSha256(expectedSha256)
+                    if (normExpSha != null) {
+                        val actualSha = BsPatch.sha256Hex(targetFile)
+                        if (actualSha != normExpSha) {
+                            runCatching { targetFile.delete() }
+                            throw StalePartialException("SHA-256 mismatch (expected $normExpSha, got $actualSha)")
+                        }
+                    }
+                    completed = true
+                    return@withContext Result.success(targetFile)
+                } catch (e: CancellationException) {
+                    cancelled = true
+                    throw e
+                } catch (e: StalePartialException) {
+                    lastError = e
+                    runCatching { chunksFileFor(partFile).delete() }
+                    runCatching { partFile.delete() }
+                    runCatching { targetFile.delete() }
+                    if (attempt < maxAttempts && hadExistingPart) {
+                        DiagnosticsLog.record("Update", "Stale partial rejected; retrying asset once cleanly")
+                        continue
+                    }
+                    return@withContext Result.failure(e)
+                } catch (e: Exception) {
+                    lastError = e
+                    return@withContext Result.failure(e)
+                }
             }
-            completed = true
-            Result.success(targetFile)
-        } catch (e: CancellationException) {
-            cancelled = true
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(lastError ?: IllegalStateException("Download failed"))
         } finally {
             if (!completed) {
                 val keepName = if ((!cancelled || preservePartialOnCancel) && partFile.exists() && partFile.length() > 0L) {
@@ -1660,6 +1990,8 @@ object UpdateManager {
             }
         }
     }
+
+    private class StalePartialException(message: String) : IllegalStateException(message)
 
     private fun openRedirectFollowedProbe(
         initialUrl: String,
@@ -1715,12 +2047,14 @@ object UpdateManager {
             if (code in 200..299) {
                 val len = conn.contentLengthLong.takeIf { it > 0L } ?: expectedTotalBytes
                 val ranges = conn.getHeaderField("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
+                val etag = conn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+                val lastModified = conn.getHeaderField("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
                 if (len < 0L) {
                     conn.disconnect()
                     headPair = null
                     return probeWithRangeGet(resolvedUrl, expectedTotalBytes)
                 }
-                return ProbeResult(resolvedUrl, len, ranges)
+                return ProbeResult(resolvedUrl, len, ranges, etag = etag, lastModified = lastModified)
             }
         } finally {
             headPair?.second?.let {
@@ -1735,18 +2069,20 @@ object UpdateManager {
         val (resolvedUrl, conn) = openRedirectFollowedProbe(initialUrl, "GET", rangeHeader = "bytes=0-0")
         return try {
             val code = conn.responseCode
+            val etag = conn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+            val lastModified = conn.getHeaderField("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
             when (code) {
                 HttpURLConnection.HTTP_PARTIAL -> {
                     val total = parseTotalBytesFromContentRange(conn.getHeaderField("Content-Range"))
                         ?: expectedTotalBytes
-                    ProbeResult(resolvedUrl, total, acceptRanges = true)
+                    ProbeResult(resolvedUrl, total, acceptRanges = true, etag = etag, lastModified = lastModified)
                 }
                 in 200..299 -> {
                     val len = conn.contentLengthLong.takeIf { it > 0L } ?: expectedTotalBytes
                     val ranges = conn.getHeaderField("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
-                    ProbeResult(resolvedUrl, len, ranges)
+                    ProbeResult(resolvedUrl, len, ranges, etag = etag, lastModified = lastModified)
                 }
-                else -> ProbeResult(resolvedUrl, expectedTotalBytes, acceptRanges = false)
+                else -> ProbeResult(resolvedUrl, expectedTotalBytes, acceptRanges = false, etag = etag, lastModified = lastModified)
             }
         } finally {
             activeDownloadConnections.remove(conn)
@@ -1760,11 +2096,22 @@ object UpdateManager {
         partFile: File,
         targetFile: File,
         preservePartialOnCancel: Boolean,
+        expectedSha256: String? = null,
+        etag: String? = null,
+        lastModified: String? = null,
         onProgress: (DownloadProgress) -> Unit
     ) {
         val chunksFile = chunksFileFor(partFile)
-        val chunks = loadChunkStates(chunksFile, partFile, totalBytes) ?: run {
-            // If an unchunked .part file existed from a fallback/old run, replace it cleanly.
+        val chunks = loadChunkStates(
+            chunksFile = chunksFile,
+            partFile = partFile,
+            expectedTotalBytes = totalBytes,
+            expectedSha256 = expectedSha256,
+            expectedEtag = etag,
+            expectedLastModified = lastModified
+        ) ?: run {
+            // If an unchunked or stale .part file existed, replace it cleanly.
+            runCatching { chunksFile.delete() }
             RandomAccessFile(partFile, "rw").use { raf ->
                 raf.setLength(totalBytes)
             }
@@ -1794,7 +2141,7 @@ object UpdateManager {
             onProgress(DownloadProgress(totalDownloaded.get(), totalBytes, initPct, 0L))
         } else {
             synchronized(metaLock) {
-                saveChunkStates(chunksFile, totalBytes, resolvedUrl, chunks, downloadedPerChunk)
+                saveChunkStates(chunksFile, totalBytes, resolvedUrl, chunks, downloadedPerChunk, expectedSha256, etag, lastModified)
             }
         }
 
@@ -1897,7 +2244,7 @@ object UpdateManager {
                                         }
                                         if (shouldSaveMeta) {
                                             synchronized(metaLock) {
-                                                saveChunkStates(chunksFile, totalBytes, resolvedUrl, chunks, downloadedPerChunk)
+                                                saveChunkStates(chunksFile, totalBytes, resolvedUrl, chunks, downloadedPerChunk, expectedSha256, etag, lastModified)
                                             }
                                         }
                                         progressToEmit?.let { onProgress(it) }
@@ -1949,7 +2296,7 @@ object UpdateManager {
             activeConnections.toList().forEach { runCatching { it.disconnect() } }
             if (!completed && (!cancelled || preservePartialOnCancel)) {
                 synchronized(metaLock) {
-                    saveChunkStates(chunksFile, totalBytes, resolvedUrl, chunks, downloadedPerChunk)
+                    saveChunkStates(chunksFile, totalBytes, resolvedUrl, chunks, downloadedPerChunk, expectedSha256, etag, lastModified)
                 }
             }
         }
@@ -1968,7 +2315,14 @@ object UpdateManager {
             runCatching { chunksFile.delete() }
         }
 
-        val existingBytes = if (partFile.exists() && partFile.isFile) partFile.length() else 0L
+        val existingMetaBytes = if (partFile.exists() && partFile.isFile) partFile.length() else 0L
+        val existingBytes = if (expectedTotalBytes > 0L && existingMetaBytes > expectedTotalBytes) {
+            // Oversized partial: restart this file safely from zero.
+            runCatching { partFile.delete() }
+            0L
+        } else {
+            existingMetaBytes
+        }
         var conn: HttpURLConnection? = null
         var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
         try {
@@ -1997,10 +2351,24 @@ object UpdateManager {
                 throw IllegalStateException("Download failed (HTTP $code)")
             }
 
+            val contentRange = if (isPartial) {
+                parseContentRangeHeader(conn.getHeaderField("Content-Range"))
+            } else {
+                null
+            }
+            if (isPartial && existingBytes > 0L) {
+                val rangeValid = contentRange != null &&
+                    contentRange.start == existingBytes &&
+                    (expectedTotalBytes <= 0L || contentRange.total <= 0L || contentRange.total == expectedTotalBytes)
+                if (!rangeValid) {
+                    throw StalePartialException("Invalid Content-Range on resume: ${conn.getHeaderField("Content-Range")}")
+                }
+            }
+
             val appendMode = isPartial && existingBytes > 0L
             val contentLength = conn.contentLengthLong
             val totalBytes = expectedTotalBytes.takeIf { it > 0L } ?: if (appendMode) {
-                parseTotalBytesFromContentRange(conn.getHeaderField("Content-Range"))
+                contentRange?.total?.takeIf { it > 0L }
                     ?: if (contentLength > 0L) existingBytes + contentLength else -1L
             } else {
                 contentLength
@@ -2057,6 +2425,9 @@ object UpdateManager {
                 activeDownloadStreams.remove(rawStream)
             }
             coroutineContext.ensureActive()
+            if (totalBytes > 0L && downloadedBytes != totalBytes) {
+                throw StalePartialException("Incomplete download: $downloadedBytes/$totalBytes bytes")
+            }
             if (targetFile.exists()) {
                 targetFile.delete()
             }
@@ -2074,15 +2445,83 @@ object UpdateManager {
         }
     }
 
-    private fun parseTotalBytesFromContentRange(header: String?): Long? {
-        if (header.isNullOrBlank()) return null
-        val slashIdx = header.lastIndexOf('/')
-        if (slashIdx < 0 || slashIdx + 1 >= header.length) return null
-        return header.substring(slashIdx + 1).trim().toLongOrNull()?.takeIf { it > 0L }
-    }
+    internal fun parseTotalBytesFromContentRange(header: String?): Long? =
+        parseContentRangeHeader(header)?.total?.takeIf { it > 0L }
 
     const val ACTION_INSTALL_STATUS = "io.aethervpn.android.ACTION_INSTALL_STATUS"
     private const val INSTALL_SESSION_REQUEST_CODE = 4201
+
+    /**
+     * Verifies an APK artifact before launching [PackageInstaller]:
+     * - file exists, non-empty, and matches [expectedSize] / [expectedSha256] when supplied;
+     * - archive package name matches installed app;
+     * - archive versionCode is strictly greater than installed versionCode;
+     * - signing certificate(s) match installed app signing certificate(s).
+     */
+    @Suppress("DEPRECATION")
+    fun verifyApkBeforeInstall(
+        context: Context,
+        apkFile: File,
+        expectedSize: Long = -1L,
+        expectedSha256: String? = null
+    ): Result<Unit> = runCatching {
+        require(apkFile.exists() && apkFile.isFile && apkFile.length() > 0L) {
+            "APK file is missing or empty"
+        }
+        if (expectedSize > 0L) {
+            require(apkFile.length() == expectedSize) {
+                "APK size mismatch (expected $expectedSize, got ${apkFile.length()})"
+            }
+        }
+        val normExpSha = normalizeSha256(expectedSha256)
+        if (normExpSha != null) {
+            val actualSha = BsPatch.sha256Hex(apkFile)
+            require(actualSha == normExpSha) {
+                "APK SHA-256 mismatch before install"
+            }
+        }
+
+        val pm = context.packageManager
+        val sigFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            android.content.pm.PackageManager.GET_SIGNATURES
+        }
+        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, sigFlags)
+            ?: throw IllegalStateException("Invalid or corrupt APK archive")
+        val installedInfo = pm.getPackageInfo(context.packageName, sigFlags)
+
+        require(archiveInfo.packageName == context.packageName) {
+            "APK package name mismatch (${archiveInfo.packageName} != ${context.packageName})"
+        }
+        val archiveVc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archiveInfo.longVersionCode
+        } else {
+            archiveInfo.versionCode.toLong()
+        }
+        val installedVc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            installedInfo.longVersionCode
+        } else {
+            installedInfo.versionCode.toLong()
+        }
+        require(archiveVc > installedVc) {
+            "APK version ($archiveVc) is not newer than installed ($installedVc)"
+        }
+
+        val archiveSigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archiveInfo.signingInfo?.apkContentsSigners?.map { it.toByteArray().toList() }?.toSet()
+        } else {
+            archiveInfo.signatures?.map { it.toByteArray().toList() }?.toSet()
+        }.orEmpty()
+        val installedSigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            installedInfo.signingInfo?.apkContentsSigners?.map { it.toByteArray().toList() }?.toSet()
+        } else {
+            installedInfo.signatures?.map { it.toByteArray().toList() }?.toSet()
+        }.orEmpty()
+        require(archiveSigs.isNotEmpty() && installedSigs.isNotEmpty() && archiveSigs == installedSigs) {
+            "APK signing certificate does not match installed app"
+        }
+    }
 
     /**
      * Streams a verified APK file into an Android [PackageInstaller.Session] and commits it
@@ -2091,10 +2530,16 @@ object UpdateManager {
      */
     suspend fun installApkWithPackageInstaller(
         context: Context,
-        apkFile: File
+        apkFile: File,
+        expectedSize: Long = -1L,
+        expectedSha256: String? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        if (!apkFile.exists() || !apkFile.isFile || apkFile.length() <= 0L) {
-            return@withContext Result.failure(IllegalArgumentException("APK file is missing or empty"))
+        val verifyRes = verifyApkBeforeInstall(context, apkFile, expectedSize, expectedSha256)
+        if (verifyRes.isFailure) {
+            val err = verifyRes.exceptionOrNull() ?: IllegalStateException("Pre-install verification failed")
+            DiagnosticsLog.record("Updater", "Pre-install verification rejected APK: ${err.message}")
+            runCatching { apkFile.delete() }
+            return@withContext Result.failure(err)
         }
 
         val packageInstaller = context.packageManager.packageInstaller

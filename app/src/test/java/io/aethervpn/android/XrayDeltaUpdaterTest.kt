@@ -19,133 +19,388 @@ class XrayDeltaUpdaterTest {
     @get:Rule
     val tmpDir = TemporaryFolder()
 
-    private fun sampleManifestJson(patchSize: Long = 200_000L): String = """
-        {
-          "toVersionCode": 176,
-          "fullAssetName": "libxray-arm64-b176.so",
-          "fullSize": 13000000,
-          "targetSha256": "target_sha_176",
-          "patches": [
-            {
-              "fromVersionCode": 175,
-              "fromSha256": "base_sha_175",
-              "patchAssetName": "xray-delta-b175-to-b176.patch",
-              "patchSize": $patchSize,
-              "patchSha256": "patch_sha_175_176"
-            }
-          ]
-        }
-    """.trimIndent()
-
     @Test
-    fun selectUpdatePlanChoosesDeltaOrFallsBackAppropriately() {
-        val manifest = XrayDeltaUpdater.parseManifest(sampleManifestJson()).getOrThrow()
+    fun baseApkIdentityMatchMismatchAndMissingFields() {
+        val shaBase = "1".repeat(64)
+        val shaWrong = "2".repeat(64)
+        val shaTarget = "3".repeat(64)
+        val shaPatch = "4".repeat(64)
+        val baseId = BaseApkIdentity(versionCode = 216, size = 35_000_000L, sha256 = shaBase)
 
-        val deltaPlan = XrayDeltaUpdater.selectUpdatePlan(manifest, "BASE_SHA_175")
-        assertTrue(deltaPlan is XrayDeltaUpdater.UpdatePlan.DeltaPatch)
-        assertEquals(
-            "xray-delta-b175-to-b176.patch",
-            (deltaPlan as XrayDeltaUpdater.UpdatePlan.DeltaPatch).entry.patchAssetName
+        assertTrue(UpdateManager.matchesBaseIdentity(216, 35_000_000L, shaBase.uppercase(), baseId))
+        assertFalse(UpdateManager.matchesBaseIdentity(215, 35_000_000L, shaBase, baseId))
+        assertFalse(UpdateManager.matchesBaseIdentity(216, 34_999_999L, shaBase, baseId))
+        assertFalse(UpdateManager.matchesBaseIdentity(216, 35_000_000L, shaWrong, baseId))
+        assertFalse(UpdateManager.matchesBaseIdentity(216, -1L, "", baseId))
+        assertFalse(UpdateManager.matchesBaseIdentity(216, 35_000_000L, shaBase, null))
+
+        val rel = ReleaseInfo(
+            tagName = "debug-latest",
+            versionName = "1.1.0-debug-b217",
+            releaseNotes = "",
+            apkDownloadUrl = "https://example.com/full.apk",
+            apkFileName = "full.apk",
+            htmlUrl = "https://example.com",
+            deltaManifest = DeltaManifest(
+                toVersionCode = 217,
+                toVersionName = "1.1.0-debug-b217",
+                fullAssetName = "full.apk",
+                fullSize = 35_000_000L,
+                targetApkSha256 = shaTarget,
+                matchedPatch = DeltaPatchEntry(
+                    fromVersionCode = 216,
+                    patchAssetName = "delta-b216-to-b217.patch",
+                    patchSize = 1_000_000L,
+                    patchSha256 = shaPatch,
+                    patchDownloadUrl = "https://example.com/delta.patch",
+                    fromApkSize = 35_000_000L,
+                    fromApkSha256 = shaBase
+                )
+            )
         )
+        val okPlan = UpdateManager.selectUpdatePlan(rel, 216, baseIdentity = baseId, requireBaseIdentity = true)
+        assertEquals(UpdatePath.FULL_DELTA, okPlan.path)
 
-        val currentPlan = XrayDeltaUpdater.selectUpdatePlan(manifest, "target_sha_176")
-        assertTrue(currentPlan is XrayDeltaUpdater.UpdatePlan.AlreadyCurrent)
+        val mismatchPlan = UpdateManager.selectUpdatePlan(
+            rel,
+            216,
+            baseIdentity = baseId.copy(sha256 = shaWrong),
+            requireBaseIdentity = true
+        )
+        assertEquals(UpdatePath.FULL_APK, mismatchPlan.path)
+        assertEquals("full_delta_base_mismatch", mismatchPlan.reasonCode)
 
-        val missingBase = XrayDeltaUpdater.selectUpdatePlan(manifest, null)
-        assertTrue(missingBase is XrayDeltaUpdater.UpdatePlan.FullDownload)
-        assertEquals("no_base_binary", (missingBase as XrayDeltaUpdater.UpdatePlan.FullDownload).reason)
-
-        val unknownBase = XrayDeltaUpdater.selectUpdatePlan(manifest, "unknown_sha")
-        assertTrue(unknownBase is XrayDeltaUpdater.UpdatePlan.FullDownload)
-        assertEquals("no_matching_patch", (unknownBase as XrayDeltaUpdater.UpdatePlan.FullDownload).reason)
-
-        val oversized = XrayDeltaUpdater.parseManifest(sampleManifestJson(patchSize = 10_000_000L)).getOrThrow()
-        val oversizedPlan = XrayDeltaUpdater.selectUpdatePlan(oversized, "base_sha_175")
-        assertTrue(oversizedPlan is XrayDeltaUpdater.UpdatePlan.FullDownload)
-        assertEquals("patch_too_large", (oversizedPlan as XrayDeltaUpdater.UpdatePlan.FullDownload).reason)
+        val missingIdentityRel = rel.copy(
+            deltaManifest = rel.deltaManifest!!.copy(
+                matchedPatch = rel.deltaManifest!!.matchedPatch!!.copy(fromApkSize = -1L, fromApkSha256 = "")
+            )
+        )
+        val missingPlan = UpdateManager.selectUpdatePlan(
+            missingIdentityRel,
+            216,
+            baseIdentity = baseId,
+            requireBaseIdentity = true
+        )
+        assertEquals(UpdatePath.FULL_APK, missingPlan.path)
+        assertEquals("full_delta_missing_base_identity", missingPlan.reasonCode)
     }
 
     @Test
-    fun applyDeltaPatchRejectsHashMismatchWithoutTouchingOutput() {
-        val base = tmpDir.newFile("libxray-old.so").apply { writeText("old-xray-binary") }
-        val patch = tmpDir.newFile("xray.patch").apply { writeText("not-a-valid-bsdiff") }
-        val output = File(tmpDir.root, "libxray-new.so").apply { writeText("existing-good") }
+    fun manifestValidationRejectsUnsafeNamesBadShaSizesOffsetsCombinedAndNonNewer() {
+        val shaA = "a".repeat(64)
+        val shaB = "b".repeat(64)
+        val shaC = "c".repeat(64)
+        val shaD = "d".repeat(64)
 
-        val res = XrayDeltaUpdater.applyDeltaPatch(
-            baseBinaryFile = base,
-            patchFile = patch,
-            expectedBaseSha256 = "0000000000000000000000000000000000000000000000000000000000000000",
-            expectedPatchSha256 = BsPatch.sha256Hex(patch),
-            expectedTargetSha256 = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            outputFile = output
+        assertTrue(UpdateManager.isSafeAssetName("apk-no-xray-b216-to-b217.patch"))
+        assertFalse(UpdateManager.isSafeAssetName("../evil.patch"))
+        assertFalse(UpdateManager.isSafeAssetName("dir/evil.patch"))
+        assertFalse(UpdateManager.isSafeAssetName("evil\\patch"))
+        assertFalse(UpdateManager.isSafeAssetName("evil.patch?x=1"))
+        assertFalse(UpdateManager.isSafeAssetName("evil.patch#frag"))
+        assertFalse(UpdateManager.isSafeAssetName(""))
+
+        assertEquals(shaA, UpdateManager.normalizeSha256("  ${shaA.uppercase()}  "))
+        assertNull(UpdateManager.normalizeSha256("g".repeat(64)))
+        assertNull(UpdateManager.normalizeSha256("a".repeat(63)))
+
+        val assets = mapOf(
+            "delta.patch" to "https://example.com/delta.patch",
+            "no-xray.patch" to "https://example.com/no-xray.patch",
+            "xray.patch" to "https://example.com/xray.patch",
+            "../bad.patch" to "https://example.com/bad.patch"
         )
-        assertTrue(res.isFailure)
-        assertTrue(res.exceptionOrNull()?.message?.contains("Base binary SHA-256 mismatch") == true)
-        assertEquals("existing-good", output.readText())
-    }
 
-    @Test
-    fun updateManagerXrayDeltaIntegrationHandlesCurrentMissingAndMismatch() = runBlocking {
-        val base = tmpDir.newFile("libxray-base.so").apply { writeText("base-bytes-b175") }
-        val baseSha = BsPatch.sha256Hex(base)
-        val out = File(tmpDir.root, "updates/libxray.so")
-        val cacheDir = tmpDir.newFolder("cache")
-
-        val manifestForMissing = sampleManifestJson()
-        val missingRes = UpdateManager.checkAndApplyXrayDelta(
-            baseXrayFile = null,
-            outputFile = out,
-            cacheDir = cacheDir,
-            manifestFetcher = { manifestForMissing }
-        )
-        assertTrue(missingRes is UpdateManager.XrayDeltaResult.FallbackToFull)
-        assertEquals("no_base_binary", (missingRes as UpdateManager.XrayDeltaResult.FallbackToFull).reason)
-
-        val currentManifest = """
+        // Bad combinedSize & out-of-bounds newXrayDataOffset must reject split entry
+        val badSplitJson = """
             {
-              "toVersionCode": 176,
-              "fullAssetName": "libxray-arm64-b176.so",
-              "fullSize": 13000000,
-              "targetSha256": "$baseSha",
-              "patches": []
-            }
-        """.trimIndent()
-        val currentRes = UpdateManager.checkAndApplyXrayDelta(
-            baseXrayFile = base,
-            outputFile = out,
-            cacheDir = cacheDir,
-            manifestFetcher = { currentManifest }
-        )
-        assertTrue(currentRes is UpdateManager.XrayDeltaResult.AlreadyCurrent)
-        assertEquals(baseSha, (currentRes as UpdateManager.XrayDeltaResult.AlreadyCurrent).sha256)
-
-        val badPatchFile = tmpDir.newFile("bad.patch").apply { writeText("corrupt-patch-bytes") }
-        val mismatchManifest = """
-            {
-              "toVersionCode": 176,
-              "fullAssetName": "libxray-arm64-b176.so",
-              "fullSize": 13000000,
-              "targetSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "toVersionCode": 217,
+              "toVersionName": "1.1.0-debug-b217",
+              "fullAssetName": "app.apk",
+              "fullSize": 1000000,
+              "targetApkSha256": "$shaA",
               "patches": [
                 {
-                  "fromVersionCode": 175,
-                  "fromSha256": "$baseSha",
-                  "patchAssetName": "xray-delta-b175-to-b176.patch",
-                  "patchSize": 100,
-                  "patchSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  "fromVersionCode": 216,
+                  "patchAssetName": "../bad.patch",
+                  "patchSize": 1000,
+                  "patchSha256": "$shaB"
+                }
+              ],
+              "splitPatches": [
+                {
+                  "fromVersionCode": 216,
+                  "apkNoXrayPatchAssetName": "no-xray.patch",
+                  "apkNoXrayPatchSize": 1000,
+                  "apkNoXrayPatchSha256": "$shaB",
+                  "xrayPatchAssetName": "xray.patch",
+                  "xrayPatchSize": 2000,
+                  "xrayPatchSha256": "$shaC",
+                  "xrayUnchanged": false,
+                  "combinedSize": 9999,
+                  "oldXrayDataOffset": 10,
+                  "oldXrayCompressedSize": 100,
+                  "newXrayDataOffset": 999999,
+                  "newXrayCompressedSize": 500,
+                  "newXrayCompressedSha256": "$shaD",
+                  "newXrayRawSha256": "$shaA",
+                  "xrayDeflateLevel": 6,
+                  "xrayDeflateMemLevel": 8
                 }
               ]
             }
         """.trimIndent()
-        val mismatchRes = UpdateManager.checkAndApplyXrayDelta(
-            baseXrayFile = base,
-            outputFile = out,
-            cacheDir = cacheDir,
-            manifestFetcher = { mismatchManifest },
-            patchDownloader = { _, _, _ -> Result.success(badPatchFile) }
+        val parsedBad = UpdateManager.parseDeltaManifest(badSplitJson, 216, assets)
+        assertNotNull(parsedBad)
+        assertNull(parsedBad!!.matchedPatch)
+        assertNull(parsedBad.matchedSplitPatch)
+
+        // Non-newer versionCode must yield no patch match
+        val nonNewer = UpdateManager.parseDeltaManifest(badSplitJson, 217, assets)
+        assertNotNull(nonNewer)
+        assertNull(nonNewer!!.matchedPatch)
+        assertNull(nonNewer.matchedSplitPatch)
+    }
+
+    @Test
+    fun singleStreamEarlyEofAndContentRangeAndOversizedPartialHandledSafely() = runBlocking {
+        assertNull(UpdateManager.parseContentRangeHeader("bytes 5-2/10"))
+        assertNull(UpdateManager.parseContentRangeHeader("bytes 0-10/10"))
+        assertNull(UpdateManager.parseContentRangeHeader("invalid"))
+        val validRange = UpdateManager.parseContentRangeHeader("bytes 10-19/20")
+        assertNotNull(validRange)
+        assertEquals(10L, validRange!!.start)
+        assertEquals(19L, validRange.end)
+        assertEquals(20L, validRange.total)
+
+        // 1. Single-stream early EOF must fail
+        val cacheDir = tmpDir.newFolder("early-eof-cache")
+        val eofServer = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        val eofThread = Thread {
+            runCatching {
+                eofServer.accept().use { sock ->
+                    val r = java.io.BufferedReader(java.io.InputStreamReader(sock.getInputStream()))
+                    while (!r.readLine().isNullOrEmpty()) { }
+                    val out = sock.getOutputStream()
+                    out.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n".toByteArray())
+                    out.write(ByteArray(10) { 0x42 })
+                    out.flush()
+                }
+            }
+        }
+        eofThread.isDaemon = true
+        eofThread.start()
+        try {
+            val res = UpdateManager.downloadApk(
+                downloadUrl = "http://127.0.0.1:${eofServer.localPort}/short.patch",
+                fileName = "short.patch",
+                cacheDir = cacheDir,
+                expectedTotalBytes = 100L,
+                onProgress = {}
+            )
+            assertTrue("Expected early EOF failure", res.isFailure)
+        } finally {
+            runCatching { eofServer.close() }
+        }
+
+        // 2. Oversized partial restarts cleanly from byte 0
+        val overCache = tmpDir.newFolder("oversized-cache")
+        val overUpdates = File(overCache, "updates").apply { mkdirs() }
+        val payload = "EXACT_PAYLOAD".toByteArray(Charsets.US_ASCII)
+        File(overUpdates, "over.patch.part").writeBytes(ByteArray(payload.size + 50) { 0x58 })
+        val sawRange = java.util.concurrent.atomic.AtomicBoolean(false)
+        val overServer = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        val overThread = Thread {
+            runCatching {
+                overServer.accept().use { sock ->
+                    val r = java.io.BufferedReader(java.io.InputStreamReader(sock.getInputStream()))
+                    var line = r.readLine()
+                    while (!line.isNullOrEmpty()) {
+                        if (line.startsWith("Range:", ignoreCase = true)) sawRange.set(true)
+                        line = r.readLine()
+                    }
+                    val out = sock.getOutputStream()
+                    out.write("HTTP/1.1 200 OK\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                    out.write(payload)
+                    out.flush()
+                }
+            }
+        }
+        overThread.isDaemon = true
+        overThread.start()
+        try {
+            val res = UpdateManager.downloadApk(
+                downloadUrl = "http://127.0.0.1:${overServer.localPort}/over.patch",
+                fileName = "over.patch",
+                cacheDir = overCache,
+                expectedTotalBytes = payload.size.toLong(),
+                onProgress = {}
+            )
+            assertTrue("Expected oversized partial restart to succeed: ${res.exceptionOrNull()}", res.isSuccess)
+            assertFalse("Oversized partial must not send Range header", sawRange.get())
+            assertArrayEquals(payload, res.getOrThrow().readBytes())
+        } finally {
+            runCatching { overServer.close() }
+        }
+    }
+
+    @Test
+    fun staleChunkMetadataRejectedOnShaOrEtagMismatch() {
+        val dir = tmpDir.newFolder("chunk-meta-test")
+        val partFile = File(dir, "update.apk.part").apply {
+            writeBytes(ByteArray(1024))
+        }
+        val chunksFile = UpdateManager.chunksFileFor(partFile)
+        val chunks = UpdateManager.buildInitialChunks(1024L, UpdateManager.PARALLEL_CHUNK_COUNT)
+        val arr = org.json.JSONArray()
+        for (c in chunks) {
+            arr.put(org.json.JSONObject().apply {
+                put("index", c.index)
+                put("start", c.start)
+                put("end", c.end)
+                put("downloaded", c.length / 2L)
+            })
+        }
+        val shaOld = "a".repeat(64)
+        val shaNew = "b".repeat(64)
+        chunksFile.writeText(org.json.JSONObject().apply {
+            put("totalBytes", 1024L)
+            put("url", "https://example.com/update.apk")
+            put("sha256", shaOld)
+            put("etag", "\"v1\"")
+            put("lastModified", "Mon, 01 Jan 2026 00:00:00 GMT")
+            put("chunks", arr)
+        }.toString())
+
+        assertNotNull(
+            UpdateManager.loadChunkStates(
+                chunksFile, partFile, 1024L,
+                expectedSha256 = shaOld,
+                expectedEtag = "\"v1\"",
+                expectedLastModified = "Mon, 01 Jan 2026 00:00:00 GMT"
+            )
         )
-        assertTrue(mismatchRes is UpdateManager.XrayDeltaResult.FallbackToFull)
-        assertTrue((mismatchRes as UpdateManager.XrayDeltaResult.FallbackToFull).reason.startsWith("patch_apply_failed:"))
+        assertNull(UpdateManager.loadChunkStates(chunksFile, partFile, 1024L, expectedSha256 = shaNew))
+        assertNull(UpdateManager.loadChunkStates(chunksFile, partFile, 1024L, expectedEtag = "\"v2\""))
+        assertNull(UpdateManager.loadChunkStates(chunksFile, partFile, 1024L, expectedLastModified = "Tue, 02 Jan 2026 00:00:00 GMT"))
+    }
+
+    @Test
+    fun bsPatchRejectsOversizedOverflowAndTruncatedHeaders() {
+        val oldFile = tmpDir.newFile("bs-old.bin").apply { writeBytes(ByteArray(32)) }
+        val outFile = File(tmpDir.root, "bs-out.bin")
+
+        // 1. Oversized target size in header (> maxNewSize)
+        val oversizedPatch = tmpDir.newFile("bs-over.patch")
+        val hdr1 = ByteArrayOutputStream().apply {
+            write("BSDIFF40".toByteArray(Charsets.US_ASCII))
+            writeOfft(this, 0L)
+            writeOfft(this, 0L)
+            writeOfft(this, 10_000L)
+        }.toByteArray()
+        oversizedPatch.writeBytes(hdr1)
+        val resOver = runCatching { BsPatch.patch(oldFile, oversizedPatch, outFile, maxNewSize = 1024L) }
+        assertTrue(resOver.isFailure)
+        assertFalse(outFile.exists())
+
+        // 2. Overflowing control/diff block lengths
+        val overflowPatch = tmpDir.newFile("bs-overflow.patch")
+        val hdr2 = ByteArrayOutputStream().apply {
+            write("BSDIFF40".toByteArray(Charsets.US_ASCII))
+            writeOfft(this, Long.MAX_VALUE - 10L)
+            writeOfft(this, 100L)
+            writeOfft(this, 16L)
+        }.toByteArray()
+        overflowPatch.writeBytes(hdr2)
+        val resOverflow = runCatching { BsPatch.patch(oldFile, overflowPatch, outFile) }
+        assertTrue(resOverflow.isFailure)
+        assertFalse(outFile.exists())
+
+        // 3. Truncated diff block
+        val truncPatch = tmpDir.newFile("bs-trunc.patch")
+        val hdr3 = ByteArrayOutputStream().apply {
+            write("BSDIFF40".toByteArray(Charsets.US_ASCII))
+            writeOfft(this, 4L)
+            writeOfft(this, 100L)
+            writeOfft(this, 16L)
+            write(ByteArray(4))
+        }.toByteArray()
+        truncPatch.writeBytes(hdr3)
+        val resTrunc = runCatching { BsPatch.patch(oldFile, truncPatch, outFile) }
+        assertTrue(resTrunc.isFailure)
+        assertFalse(outFile.exists())
+    }
+
+    @Test
+    fun splitPlanPartialAndCancelIncludeBothSplitPatches() {
+        val cacheDir = tmpDir.newFolder("split-ui-plan-cache")
+        val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+        val sha = "a".repeat(64)
+        val apkPatchName = "apk-no-xray-b216-to-b217.patch"
+        val xrayPatchName = "xray-delta-b216-to-b217.patch"
+
+        val release = ReleaseInfo(
+            tagName = "debug-latest",
+            versionName = "1.1.0-debug-b217",
+            releaseNotes = "",
+            apkDownloadUrl = "https://example.com/full.apk",
+            apkFileName = "full.apk",
+            htmlUrl = "https://example.com",
+            deltaManifest = DeltaManifest(
+                toVersionCode = 217,
+                toVersionName = "1.1.0-debug-b217",
+                fullAssetName = "full.apk",
+                fullSize = 35_000_000L,
+                targetApkSha256 = sha,
+                matchedPatch = DeltaPatchEntry(
+                    fromVersionCode = 216,
+                    patchAssetName = "delta-b216-to-b217.patch",
+                    patchSize = 13_000_000L,
+                    patchSha256 = sha,
+                    patchDownloadUrl = "https://example.com/delta.patch"
+                ),
+                matchedSplitPatch = SplitDeltaPatchEntry(
+                    fromVersionCode = 216,
+                    apkNoXrayPatchAssetName = apkPatchName,
+                    apkNoXrayPatchSize = 200_000L,
+                    apkNoXrayPatchSha256 = sha,
+                    apkNoXrayPatchDownloadUrl = "https://example.com/$apkPatchName",
+                    xrayPatchAssetName = xrayPatchName,
+                    xrayPatchSize = 150_000L,
+                    xrayPatchSha256 = sha,
+                    xrayPatchDownloadUrl = "https://example.com/$xrayPatchName",
+                    xrayUnchanged = false,
+                    combinedSize = 350_000L,
+                    oldXrayDataOffset = 10L,
+                    oldXrayCompressedSize = 100L,
+                    newXrayDataOffset = 10L,
+                    newXrayCompressedSize = 100L,
+                    newXrayCompressedSha256 = sha,
+                    newXrayRawSha256 = sha,
+                    xrayDeflateLevel = 6,
+                    xrayDeflateMemLevel = 8
+                )
+            )
+        )
+
+        val plan = UpdateManager.selectUpdatePlan(release, 216, hasBaseXray = true)
+        assertEquals(UpdatePath.SPLIT_DELTA, plan.path)
+        assertEquals(350_000L, plan.downloadBytes)
+        assertEquals(99, plan.savedPercent)
+        assertEquals(2, plan.partFiles.size)
+
+        val part1 = File(updatesDir, UpdateManager.partFileNameFor(apkPatchName, 217, isPatch = true)).apply {
+            writeBytes(ByteArray(1234))
+        }
+        val part2 = File(updatesDir, UpdateManager.partFileNameFor(xrayPatchName, 217, isPatch = true)).apply {
+            writeBytes(ByteArray(567))
+        }
+        assertEquals(1801L, UpdateManager.getPartialDownloadSize(release, cacheDir))
+
+        UpdateManager.cancelPartialDownloads(release, cacheDir)
+        assertFalse(part1.exists())
+        assertFalse(part2.exists())
+        assertEquals(0L, UpdateManager.getPartialDownloadSize(release, cacheDir))
     }
 
     private fun writeOfft(out: ByteArrayOutputStream, value: Long) {

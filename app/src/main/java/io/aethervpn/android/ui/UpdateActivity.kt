@@ -18,14 +18,17 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import io.aethervpn.android.BuildConfig
 import io.aethervpn.android.R
+import io.aethervpn.android.core.BaseApkIdentity
 import io.aethervpn.android.core.CiBuildState
 import io.aethervpn.android.core.GitHubActionsStatusChecker
 import io.aethervpn.android.core.ReleaseInfo
+import io.aethervpn.android.core.SelectedUpdatePlan
 import io.aethervpn.android.core.UpdateCheckResult
 import io.aethervpn.android.core.UpdateInstallPhase
 import io.aethervpn.android.core.UpdateInstallSnapshot
 import io.aethervpn.android.core.UpdateInstallStateStore
 import io.aethervpn.android.core.UpdateManager
+import io.aethervpn.android.core.UpdatePath
 import io.aethervpn.android.databinding.ActivityUpdateBinding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +45,8 @@ class UpdateActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityUpdateBinding
     private var pendingUpdateRelease: ReleaseInfo? = null
+    private var pendingUpdatePlan: SelectedUpdatePlan? = null
+    private var cachedBaseIdentity: BaseApkIdentity? = null
     private var pendingInstallApkFile: File? = null
     private var activeUpdateDownloadJob: Job? = null
     private var downloadGeneration = 0L
@@ -212,7 +217,24 @@ class UpdateActivity : AppCompatActivity() {
                     val rel = result.release
                     pendingUpdateRelease = rel
                     val delta = rel.deltaManifest
-                    val matchedPatch = delta?.matchedPatch
+                    val plan = withContext(Dispatchers.IO) {
+                        val baseApkFile = applicationInfo?.sourceDir?.takeIf { it.isNotBlank() }?.let { File(it) }
+                        val hasBaseXray = UpdateManager.resolveBaseXrayFile(baseApkFile, applicationInfo?.nativeLibraryDir) != null
+                        val needsIdentity = delta != null && (delta.matchedSplitPatch != null || delta.matchedPatch != null)
+                        val identity = if (needsIdentity) {
+                            cachedBaseIdentity ?: UpdateManager.computeBaseApkIdentity(baseApkFile, BuildConfig.VERSION_CODE)
+                                ?.also { cachedBaseIdentity = it }
+                        } else {
+                            cachedBaseIdentity
+                        }
+                        UpdateManager.selectUpdatePlan(
+                            release = rel,
+                            currentVersionCode = BuildConfig.VERSION_CODE,
+                            baseIdentity = identity,
+                            hasBaseXray = hasBaseXray
+                        )
+                    }
+                    pendingUpdatePlan = plan
 
                     setHeroIcon(R.drawable.ic_system_update_24, R.color.accent_primary)
                     binding.tvUpdateHeadline.text = getString(R.string.update_headline_available)
@@ -223,19 +245,16 @@ class UpdateActivity : AppCompatActivity() {
                     }
                     binding.tvLatestBuild.visibility = View.VISIBLE
 
-                    if (delta != null && matchedPatch != null) {
-                        val patchMb = matchedPatch.patchSize / (1024.0 * 1024.0)
-                        val fullMb = if (delta.fullSize > 0L) delta.fullSize / (1024.0 * 1024.0) else 0.0
-                        val savedPct = if (delta.fullSize > 0L) {
-                            (((delta.fullSize - matchedPatch.patchSize) * 100L) / delta.fullSize).toInt().coerceIn(0, 99)
-                        } else {
-                            0
-                        }
+                    if (plan.path == UpdatePath.SPLIT_DELTA || plan.path == UpdatePath.FULL_DELTA) {
+                        val patchMb = plan.downloadBytes / (1024.0 * 1024.0)
+                        val fullMb = if (plan.fullBytes > 0L) plan.fullBytes / (1024.0 * 1024.0) else 0.0
+                        val labelPrefix = if (plan.path == UpdatePath.SPLIT_DELTA) "⚡ Split Delta" else "⚡ Delta Patch"
                         binding.tvUpdateDeltaPill.text = String.format(
                             Locale.US,
-                            "⚡ Delta Patch • %.1f MB (%d%% smaller)",
+                            "%s • %.1f MB (%d%% smaller)",
+                            labelPrefix,
                             patchMb,
-                            savedPct
+                            plan.savedPercent
                         )
                         binding.tvUpdateDeltaPill.visibility = View.VISIBLE
                         if (fullMb > 0.0) {
@@ -246,11 +265,15 @@ class UpdateActivity : AppCompatActivity() {
                             )
                             binding.tvUpdateSizeComparison.visibility = View.VISIBLE
                         }
-                        binding.tvUpdateStatus.text = "Delta update ready (${rel.tagName})"
+                        binding.tvUpdateStatus.text = if (plan.path == UpdatePath.SPLIT_DELTA) {
+                            "Split delta update ready (${rel.tagName})"
+                        } else {
+                            "Delta update ready (${rel.tagName})"
+                        }
                     } else {
                         binding.tvUpdateDeltaPill.visibility = View.GONE
-                        if (delta != null && delta.fullSize > 0L) {
-                            val fullMb = delta.fullSize / (1024.0 * 1024.0)
+                        if (plan.fullBytes > 0L) {
+                            val fullMb = plan.fullBytes / (1024.0 * 1024.0)
                             binding.tvUpdateSizeComparison.text = String.format(
                                 Locale.US,
                                 "Full APK • ~%.1f MB • SHA-256 verified",
@@ -280,6 +303,7 @@ class UpdateActivity : AppCompatActivity() {
 
                 is UpdateCheckResult.UpToDate -> {
                     pendingUpdateRelease = null
+                    pendingUpdatePlan = null
                     setHeroIcon(R.drawable.ic_check_circle_24, R.color.log_success)
                     binding.tvUpdateHeadline.text = getString(R.string.update_headline_uptodate)
                     binding.tvUpdateStatus.text = "You are running the latest build (v${result.currentVersion})."
@@ -316,14 +340,14 @@ class UpdateActivity : AppCompatActivity() {
             binding.btnCancelUpdate.visibility = View.VISIBLE
             binding.btnDiscardUpdate.visibility = View.GONE
             binding.tvUpdateStageLabel.visibility = View.VISIBLE
-            binding.tvUpdateStageLabel.text = if (resumingBytes > 0L) {
-                "Resuming download..."
-            } else if (rel.deltaManifest?.matchedPatch != null) {
-                "Downloading delta patch..."
-            } else {
-                "Downloading..."
+            val plan = pendingUpdatePlan
+            binding.tvUpdateStageLabel.text = when {
+                resumingBytes > 0L -> "Resuming download..."
+                plan?.path == UpdatePath.SPLIT_DELTA -> "Downloading split patch..."
+                plan?.path == UpdatePath.FULL_DELTA -> "Downloading delta patch..."
+                else -> "Downloading..."
             }
-            val expectedTotalBytes = rel.deltaManifest?.matchedPatch?.patchSize
+            val expectedTotalBytes = plan?.downloadBytes?.takeIf { it > 0L }
                 ?: rel.deltaManifest?.fullSize
                 ?: -1L
             binding.progressUpdateDownload.visibility = View.VISIBLE
@@ -351,6 +375,7 @@ class UpdateActivity : AppCompatActivity() {
                     currentVersionCode = BuildConfig.VERSION_CODE,
                     cacheDir = cacheDir,
                     nativeLibraryDir = applicationInfo?.nativeLibraryDir,
+                    baseIdentityOverride = cachedBaseIdentity,
                     onStatus = { statusText ->
                         lifecycleScope.launch {
                             if (activeUpdateDownloadJob?.isActive == true) {
@@ -651,7 +676,13 @@ class UpdateActivity : AppCompatActivity() {
 
         UpdateInstallStateStore.beginInstalling(getString(R.string.update_stage_installing))
         lifecycleScope.launch {
-            val result = UpdateManager.installApkWithPackageInstaller(this@UpdateActivity, apkFile)
+            val delta = pendingUpdateRelease?.deltaManifest
+            val result = UpdateManager.installApkWithPackageInstaller(
+                context = this@UpdateActivity,
+                apkFile = apkFile,
+                expectedSize = delta?.fullSize ?: -1L,
+                expectedSha256 = delta?.targetApkSha256
+            )
             result.onFailure { err ->
                 UpdateInstallStateStore.onInstallStatus(
                     PackageInstaller.STATUS_FAILURE,
