@@ -64,11 +64,13 @@ object XrayConfigBuilder {
             return Result.failure(IllegalArgumentException("Config is empty"))
         }
 
-        val effectiveEvasion = dpiEvasion?.takeIf { it.isActive }
+        val isChainMode = upstreamSocksPort != null && upstreamSocksPort in 1..65535
+        val effectiveEvasion = if (isChainMode) null else dpiEvasion?.takeIf { it.isActive }
         val dpiSpec = effectiveEvasion?.let { formatDpiEvasionSpec(it) }
+        val normalizedLog = normalizeLogLevel(logLevel)
 
         if (trimmed.startsWith("{")) {
-            return injectDpiEvasionIntoRawJson(trimmed, listenPort, dpiSpec)
+            return injectDpiEvasionIntoRawJson(trimmed, listenPort, normalizedLog, dpiSpec, isChainMode)
         }
 
         val proxyOutboundResult = parseUriToOutbound(trimmed, dpiSpec)
@@ -132,8 +134,7 @@ object XrayConfigBuilder {
             put(
                 "log",
                 JSONObject().apply {
-                    // Temporary diagnostic capture: force debug loglevel without altering routing rules.
-                    put("loglevel", "debug")
+                    put("loglevel", normalizedLog)
                 }
             )
             put(
@@ -482,12 +483,13 @@ object XrayConfigBuilder {
     private fun injectDpiEvasionIntoRawJson(
         rawJson: String,
         listenPort: Int,
-        dpiSpec: String?
+        normalizedLogLevel: String,
+        dpiSpec: String?,
+        isChainMode: Boolean = false
     ): Result<String> = runCatching {
         val root = JSONObject(rawJson)
-        // Temporary diagnostic capture: force debug loglevel without altering routing rules.
         val logObj = root.optJSONObject("log") ?: JSONObject().also { root.put("log", it) }
-        logObj.put("loglevel", "debug")
+        logObj.put("loglevel", normalizedLogLevel)
         val inbounds = root.optJSONArray("inbounds")
         if (inbounds != null && inbounds.length() > 0) {
             inbounds.optJSONObject(0)?.apply {
@@ -500,10 +502,11 @@ object XrayConfigBuilder {
             val primary = outbounds.optJSONObject(0)
             if (primary != null) {
                 val streamSettings = primary.optJSONObject("streamSettings")
-                if (!dpiSpec.isNullOrBlank()) {
+                val effectiveSpec = if (isChainMode) null else dpiSpec
+                if (!effectiveSpec.isNullOrBlank()) {
                     val ss = streamSettings ?: JSONObject().also { primary.put("streamSettings", it) }
                     val sockopt = ss.optJSONObject("sockopt") ?: JSONObject().also { ss.put("sockopt", it) }
-                    sockopt.put(SOCKOPT_DPI_EVASION_KEY, dpiSpec)
+                    sockopt.put(SOCKOPT_DPI_EVASION_KEY, effectiveSpec)
                 } else if (streamSettings != null) {
                     val sockopt = streamSettings.optJSONObject("sockopt")
                     if (sockopt != null) {

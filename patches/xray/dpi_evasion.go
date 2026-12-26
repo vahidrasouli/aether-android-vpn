@@ -416,10 +416,8 @@ func isValidDecoyDomain(name string) bool {
 }
 
 var (
-	dpiEvasionOnce        sync.Once
-	dpiEvasionGlobal      *dpiEvasionConfig
-	dpiEvasionSpecMu      sync.RWMutex
-	dpiEvasionSpecCache   = make(map[string]*dpiEvasionConfig)
+	dpiEvasionSpecMu    sync.RWMutex
+	dpiEvasionSpecCache = make(map[string]*dpiEvasionConfig)
 	dpiEvasionNoMemfd     atomic.Bool
 	dpiEvasionNoOutqnsd   atomic.Bool
 	dpiEvasionMemfdNew    = unix.MemfdCreate
@@ -650,16 +648,16 @@ type dpiEvasionLogBucket struct {
 
 func currentDpiLogLevel() int32 {
 	dpiEvasionLogInitOnce.Do(func() {
-		lvl := dpiLogInfo
+		lvl := dpiLogWarn
 		switch strings.ToLower(strings.TrimSpace(os.Getenv(dpiEvasionLogLevelEnvVar))) {
-		case "error", "err":
+		case "error", "err", "fatal":
 			lvl = dpiLogError
-		case "warn", "warning":
+		case "warn", "warning", "":
 			lvl = dpiLogWarn
+		case "info":
+			lvl = dpiLogInfo
 		case "debug", "trace":
 			lvl = dpiLogDebug
-		case "info", "":
-			lvl = dpiLogInfo
 		}
 		dpiEvasionLogLevelVal.Store(lvl)
 	})
@@ -771,8 +769,7 @@ func logDpiEvasionEvent(lvl int32, comp string, cid uint64, iface, ip, path stri
 
 func logDpiEvasionThrottled(bucket, format string, args ...any) {
 	lvl := bucketDefaultLevel(bucket)
-	anomaly := isAnomalyBucket(bucket)
-	if !anomaly && lvl > currentDpiLogLevel() {
+	if lvl > currentDpiLogLevel() {
 		return
 	}
 	now := time.Now()
@@ -783,7 +780,7 @@ func logDpiEvasionThrottled(bucket, format string, args ...any) {
 		dpiEvasionLogState[bucket] = st
 	}
 	st.count++
-	if !anomaly && st.count > 5 && now.Sub(st.last) < dpiEvasionSummaryWindow {
+	if st.count > 5 && now.Sub(st.last) < dpiEvasionSummaryWindow {
 		st.suppressed++
 		dpiEvasionLogMu.Unlock()
 		return
@@ -809,39 +806,21 @@ func logDpiEvasionThrottled(bucket, format string, args ...any) {
 }
 
 func logDpiEvasionDiag(comp, format string, args ...any) {
+	if currentDpiLogLevel() < dpiLogDebug {
+		return
+	}
 	epoch, iface, _ := currentNetContext()
 	if iface == "" {
 		iface = "-"
 	}
 	msg := fmt.Sprintf(format, args...)
-	fmt.Fprintf(os.Stderr, "[DpiEvasion] lvl=warn comp=%s epoch=%d iface=%s %s\n",
-		comp, epoch, iface, msg)
+	fmt.Fprintf(os.Stderr, "[DpiEvasion] lvl=%s comp=%s epoch=%d iface=%s %s\n",
+		dpiLogLevelName(dpiLogDebug), comp, epoch, iface, msg)
 }
 
 func loadDpiEvasionConfig(spec string) *dpiEvasionConfig {
 	raw := strings.TrimSpace(spec)
-	if raw == "" {
-		dpiEvasionOnce.Do(func() {
-			envRaw := strings.TrimSpace(os.Getenv(dpiEvasionEnvVar))
-			if envRaw == "" {
-				return
-			}
-			cfg, err := parseDpiEvasionSpec(envRaw)
-			if err != nil {
-				logDpiEvasionThrottled("invalid-spec", "invalid %s=%q: %v", dpiEvasionEnvVar, envRaw, err)
-				return
-			}
-			if cfg == nil {
-				logDpiEvasionThrottled("loaded-env", "disabled (%s=%q)", dpiEvasionEnvVar, envRaw)
-				return
-			}
-			dpiEvasionGlobal = cfg
-			logDpiEvasionThrottled("loaded-env", "loaded mode=%s method=%s sni=%s ttl=%d drop=%s strict=%t dns_redirect=%t",
-				cfg.mode, cfg.method, cfg.sni, cfg.ttl, cfg.drop, cfg.strict, cfg.dnsRedirect)
-		})
-		return dpiEvasionGlobal
-	}
-	if strings.EqualFold(raw, "off") {
+	if raw == "" || strings.EqualFold(raw, "off") {
 		return nil
 	}
 	dpiEvasionSpecMu.RLock()
@@ -4478,6 +4457,9 @@ func (c *decoySniConn) maybeEnableFastPath() {
 }
 
 func (c *decoySniConn) emitConnTrace(stage, reason string) {
+	if currentDpiLogLevel() < dpiLogDebug {
+		return
+	}
 	if !c.connTraceLogged.CompareAndSwap(false, true) {
 		return
 	}

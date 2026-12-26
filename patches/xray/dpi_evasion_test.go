@@ -251,12 +251,8 @@ func TestDpiEvasionUnwrapSyscallConn(t *testing.T) {
 }
 
 func TestDpiEvasionResolveDpiEvasionTarget(t *testing.T) {
-	origGlobal := dpiEvasionGlobal
-	origOnce := dpiEvasionOnce
 	origLookup := dpiEvasionLookupIP
 	defer func() {
-		dpiEvasionGlobal = origGlobal
-		dpiEvasionOnce = origOnce
 		dpiEvasionLookupIP = origLookup
 		dpiEvasionDnsCacheMu.Lock()
 		dpiEvasionDnsCache = make(map[string]dpiEvasionDnsCacheEntry)
@@ -270,21 +266,23 @@ func TestDpiEvasionResolveDpiEvasionTarget(t *testing.T) {
 	}
 
 	// auto.chatgpt.com (dnsRedirect=false) must NOT redirect destination IP.
-	dpiEvasionOnce = sync.Once{}
-	dpiEvasionOnce.Do(func() {})
-	dpiEvasionGlobal = &dpiEvasionConfig{mode: dpiEvasionDecoySni, sni: "chatgpt.com", ttl: 10, drop: "auto", dnsRedirect: false}
 	lookupCalled := false
 	dpiEvasionLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
 		lookupCalled = true
 		return []netip.Addr{netip.MustParseAddr("172.64.155.209")}, nil
 	}
-	if _, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false, ""); ok || lookupCalled {
+	if _, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false, "auto.chatgpt.com"); ok || lookupCalled {
 		t.Fatalf("expected no redirect and no DNS lookup when dnsRedirect=false")
+	}
+
+	// empty spec must NOT redirect even if DISCOVERED_DPI_EVASION is set.
+	t.Setenv(dpiEvasionEnvVar, "dns.auto.chatgpt.com")
+	if _, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false, ""); ok || lookupCalled {
+		t.Fatalf("expected no redirect and no DNS lookup when spec is empty")
 	}
 
 	// dns.auto.chatgpt.com (dnsRedirect=true) redirects to resolved matching-family IP.
 	resetCache()
-	dpiEvasionGlobal = &dpiEvasionConfig{mode: dpiEvasionDecoySni, sni: "chatgpt.com", ttl: 10, drop: "auto", dnsRedirect: true}
 	dpiEvasionLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
 		if domain != "chatgpt.com" {
 			t.Fatalf("unexpected lookup domain %q", domain)
@@ -294,10 +292,10 @@ func TestDpiEvasionResolveDpiEvasionTarget(t *testing.T) {
 			netip.MustParseAddr("172.64.155.209"),
 		}, nil
 	}
-	if ip, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false, ""); !ok || ip.String() != "172.64.155.209" {
+	if ip, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false, "dns.auto.chatgpt.com"); !ok || ip.String() != "172.64.155.209" {
 		t.Fatalf("expected IPv4 redirect 172.64.155.209, got ok=%v ip=%v", ok, ip)
 	}
-	if ip, ok := resolveDpiEvasionTarget(context.Background(), "[2001:db8::1]:443", true, ""); !ok || ip.String() != "2606:4700::6812:202f" {
+	if ip, ok := resolveDpiEvasionTarget(context.Background(), "[2001:db8::1]:443", true, "dns.auto.chatgpt.com"); !ok || ip.String() != "2606:4700::6812:202f" {
 		t.Fatalf("expected IPv6 redirect 2606:4700::6812:202f, got ok=%v ip=%v", ok, ip)
 	}
 
@@ -306,8 +304,96 @@ func TestDpiEvasionResolveDpiEvasionTarget(t *testing.T) {
 	dpiEvasionLookupIP = func(ctx context.Context, domain string) ([]netip.Addr, error) {
 		return nil, errors.New("dns timeout")
 	}
-	if _, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false, ""); ok {
+	if _, ok := resolveDpiEvasionTarget(context.Background(), "1.2.3.4:443", false, "dns.auto.chatgpt.com"); ok {
 		t.Fatalf("expected fallback (ok=false) when DNS lookup fails")
+	}
+}
+
+func TestDpiEvasionEmptySpecIgnoresEnv(t *testing.T) {
+	t.Setenv(dpiEvasionEnvVar, "dns.auto.chatgpt.com")
+	if cfg := loadDpiEvasionConfig(""); cfg != nil {
+		t.Fatalf("expected nil config for empty spec even with env set, got %+v", cfg)
+	}
+	if cfg := loadDpiEvasionConfig("   "); cfg != nil {
+		t.Fatalf("expected nil config for whitespace spec even with env set, got %+v", cfg)
+	}
+	if cfg := loadDpiEvasionConfig("off"); cfg != nil {
+		t.Fatalf("expected nil config for off spec, got %+v", cfg)
+	}
+}
+
+func TestDpiEvasionLogLevelsAndDiagSuppression(t *testing.T) {
+	origLvl := dpiEvasionLogLevelVal.Load()
+	origInit := dpiEvasionLogInitOnce
+	dpiEvasionLogMu.Lock()
+	origLogState := dpiEvasionLogState
+	dpiEvasionLogState = make(map[string]*dpiEvasionLogBucket)
+	dpiEvasionLogMu.Unlock()
+	defer func() {
+		dpiEvasionLogLevelVal.Store(origLvl)
+		dpiEvasionLogInitOnce = origInit
+		dpiEvasionLogMu.Lock()
+		dpiEvasionLogState = origLogState
+		dpiEvasionLogMu.Unlock()
+	}()
+
+	capture := func(fn func()) string {
+		origStderr := os.Stderr
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatalf("os.Pipe failed: %v", err)
+		}
+		os.Stderr = w
+		fn()
+		_ = w.Close()
+		os.Stderr = origStderr
+		b, _ := io.ReadAll(r)
+		_ = r.Close()
+		return string(b)
+	}
+
+	dpiEvasionLogInitOnce = sync.Once{}
+	dpiEvasionLogInitOnce.Do(func() {})
+
+	// Below debug: ttl-pick and conn-trace must be suppressed.
+	dpiEvasionLogLevelVal.Store(dpiLogWarn)
+	outWarn := capture(func() {
+		logDpiEvasionDiag("ttl-pick", "host=1.1.1.1 final_eff_ttl=10")
+		logDpiEvasionDiag("conn-trace", "conn_id=1 stage=confirmed_close")
+	})
+	if outWarn != "" {
+		t.Fatalf("expected diag logs suppressed at warn, got: %q", outWarn)
+	}
+
+	// At debug: both must be emitted.
+	dpiEvasionLogLevelVal.Store(dpiLogDebug)
+	outDebug := capture(func() {
+		logDpiEvasionDiag("ttl-pick", "host=1.1.1.1 final_eff_ttl=10")
+		logDpiEvasionDiag("conn-trace", "conn_id=1 stage=confirmed_close")
+	})
+	if !strings.Contains(outDebug, "comp=ttl-pick") || !strings.Contains(outDebug, "comp=conn-trace") {
+		t.Fatalf("expected ttl-pick and conn-trace at debug, got: %q", outDebug)
+	}
+
+	// Anomaly bucket ssl-fail must be throttled after 5 events and report suppressed count.
+	dpiEvasionLogLevelVal.Store(dpiLogWarn)
+	outThrottle := capture(func() {
+		for i := 0; i < 8; i++ {
+			logDpiEvasionThrottled("ssl-fail", "dst_ip=1.2.3.4 i=%d", i)
+		}
+	})
+	if got := strings.Count(outThrottle, "comp=ssl-fail"); got != 5 {
+		t.Fatalf("expected 5 ssl-fail lines before suppression, got %d in:\n%s", got, outThrottle)
+	}
+	// Advance window and verify suppressed count summary appears.
+	dpiEvasionLogMu.Lock()
+	dpiEvasionLogState["ssl-fail"].last = time.Now().Add(-dpiEvasionSummaryWindow - time.Second)
+	dpiEvasionLogMu.Unlock()
+	outSummary := capture(func() {
+		logDpiEvasionThrottled("ssl-fail", "dst_ip=1.2.3.4 i=8")
+	})
+	if !strings.Contains(outSummary, "suppressed=3") || !strings.Contains(outSummary, "count=4") {
+		t.Fatalf("expected suppressed=3 count=4 summary, got: %q", outSummary)
 	}
 }
 

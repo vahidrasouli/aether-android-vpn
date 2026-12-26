@@ -69,9 +69,10 @@ data class DialDesyncConfig(
      */
     fun toDpiEvasionSpec(): String? = when (mode) {
         DialDesyncMode.DECOY_SNI -> {
-            val raw = normalizedParam()
-            if (raw.contains(".")) raw else {
-                val parsed = parsedDecoySpec()
+            val parsed = parsedDecoySpec()
+            if (parsed.method == "hex" && parsed.rawSpec.trim().lowercase().startsWith("hex.")) {
+                parsed.rawSpec.trim()
+            } else {
                 buildString {
                     if (parsed.strict) append("strict.")
                     if (parsed.dnsRedirect) append("dns.")
@@ -80,7 +81,18 @@ data class DialDesyncConfig(
                         "ttl" -> append(parsed.ttl).append('.')
                         "ipopt" -> append("ipopt.")
                         "md5" -> append("md5.")
-                        else -> append("auto.")
+                        else -> {
+                            val explicitLegacyTtl = decoyTtl.trim().toIntOrNull()
+                                ?.takeIf { it in 1..255 }
+                                ?.toString()
+                            if (parsed.rawSpec.contains("auto.", ignoreCase = true)) {
+                                append("auto.")
+                            } else if (explicitLegacyTtl != null && explicitLegacyTtl != DEFAULT_TTL_VALUE) {
+                                append(explicitLegacyTtl).append('.')
+                            } else {
+                                append("auto.")
+                            }
+                        }
                     }
                     append(parsed.sni)
                 }

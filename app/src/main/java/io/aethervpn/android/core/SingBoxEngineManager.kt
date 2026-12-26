@@ -135,10 +135,11 @@ class SingBoxEngineManager(private val privateDataDir: File) {
 
         val logTag = "Xray"
         val engineName = "xray-core"
-        val envMap = resolveXrayEnvironment(effectiveDialDesync)
+        val envMap = resolveXrayEnvironment(effectiveDialDesync, config.sbLogLevel)
+        val dpiLabel = formatStartupDpiEvasionLabel(effectiveDialDesync, upstreamSocksPort)
         DiagnosticsLog.record(
             "Xray",
-            "Starting xray-core on 127.0.0.1:$listenPort [dpiEvasion=${effectiveDialDesync.summaryLabel()}]"
+            "Starting xray-core on 127.0.0.1:$listenPort [dpiEvasion=$dpiLabel]"
         )
 
         val pb = ProcessBuilder(binary.absolutePath, "run", "-c", configFile.absolutePath)
@@ -322,7 +323,6 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 config.sbGoMaxProcs
             }
             env[DialDesyncConfig.ENV_VAR] = dialDesync?.toEnvSpec()
-            env[DialDesyncConfig.DPI_EVASION_ENV_VAR] = dialDesync?.toDpiEvasionSpec()
             return env
         }
 
@@ -407,7 +407,24 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         private var activeNetEpoch: Long = 0L
 
         @Volatile
-        var dpiLogLevel: String = "info"
+        var dpiLogLevel: String = "warn"
+
+        internal fun normalizeDpiLogLevel(raw: String?): String = when (raw?.trim()?.lowercase()) {
+            "error", "err", "fatal" -> "error"
+            "warn", "warning", "" -> "warn"
+            "info" -> "info"
+            "debug", "trace" -> "debug"
+            else -> "warn"
+        }
+
+        internal fun formatStartupDpiEvasionLabel(
+            dpiEvasion: DialDesyncConfig,
+            upstreamSocksPort: Int?
+        ): String = if (upstreamSocksPort != null && upstreamSocksPort in 1..65535) {
+            "bypassed(chain)"
+        } else {
+            dpiEvasion.summaryLabel()
+        }
 
         fun updateNetworkContext(iface: String, netType: String, epoch: Long) {
             activeNetIface = iface
@@ -416,27 +433,25 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         }
 
         internal fun resolveXrayEnvironment(
-            dpiEvasion: DialDesyncConfig? = null
+            dpiEvasion: DialDesyncConfig? = null,
+            logLevel: String = dpiLogLevel
         ): Map<String, String?> = linkedMapOf<String, String?>().apply {
             put("GOMEMLIMIT", null)
             put("GOGC", "100")
-            put(XrayConfigBuilder.DPI_EVASION_ENV_VAR, dpiEvasion?.toDpiEvasionSpec())
             put(NET_IFACE_ENV_VAR, activeNetIface.takeIf { it.isNotBlank() })
             put(NET_TYPE_ENV_VAR, activeNetType.takeIf { it.isNotBlank() })
             put(NET_EPOCH_ENV_VAR, activeNetEpoch.takeIf { it > 0L }?.toString())
-            put(DPI_LOG_LEVEL_ENV_VAR, dpiLogLevel.takeIf { it.isNotBlank() })
+            put(DPI_LOG_LEVEL_ENV_VAR, normalizeDpiLogLevel(logLevel))
         }
 
         internal fun resolveEphemeralXrayEnvironment(
-            dpiEvasion: DialDesyncConfig? = null
+            dpiEvasion: DialDesyncConfig? = null,
+            logLevel: String = dpiLogLevel
         ): Map<String, String> = linkedMapOf<String, String>().apply {
             put("GOMEMLIMIT", "24MiB")
             put("GOMAXPROCS", "1")
             put("GOGC", "25")
-            val spec = dpiEvasion?.toDpiEvasionSpec()
-            if (spec != null) {
-                put(XrayConfigBuilder.DPI_EVASION_ENV_VAR, spec)
-            }
+            put(DPI_LOG_LEVEL_ENV_VAR, normalizeDpiLogLevel(logLevel))
         }
 
         fun isSocks5Ready(port: Int): Boolean {
@@ -707,7 +722,8 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 },
                 timeoutMs = timeoutMs,
                 dialDesync = dialDesync,
-                xrayBinary = xrayBinary
+                xrayBinary = xrayBinary,
+                logLevel = config.sbLogLevel
             ) { ephemeralPort, totalDeadline, _ ->
                 block(ephemeralPort, totalDeadline)
             }
@@ -720,6 +736,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             maxLogLines: Int = 20,
             dialDesync: DialDesyncConfig? = null,
             xrayBinary: File? = null,
+            logLevel: String = dpiLogLevel,
             block: suspend (ephemeralPort: Int, totalDeadline: Long, recentLogs: () -> List<String>) -> Result<T>
         ): Result<T> {
             val engineName = "xray-core"
@@ -744,7 +761,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             var drainJob: Job? = null
             val outputTail = StringBuilder()
             val recentLines = ArrayDeque<String>()
-            val envMap = resolveEphemeralXrayEnvironment(dialDesync)
+            val envMap = resolveEphemeralXrayEnvironment(dialDesync, logLevel)
             val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
                 runCatching { proc?.destroyForcibly() }
             }

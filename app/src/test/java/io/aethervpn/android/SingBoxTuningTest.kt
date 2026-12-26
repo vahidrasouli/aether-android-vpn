@@ -1209,27 +1209,112 @@ class SingBoxTuningTest {
         val inherit = DialDesyncConfig(mode = DialDesyncMode.INHERIT)
         val active = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "dns.auto.chatgpt.com")
 
-        // Runtime env: DISCOVERED_DPI_EVASION is null when Off/Inherit, set when active
-        assertNull(SingBoxEngineManager.resolveXrayEnvironment(null)[XrayConfigBuilder.DPI_EVASION_ENV_VAR])
-        assertNull(SingBoxEngineManager.resolveXrayEnvironment(off)[XrayConfigBuilder.DPI_EVASION_ENV_VAR])
-        assertNull(SingBoxEngineManager.resolveXrayEnvironment(inherit)[XrayConfigBuilder.DPI_EVASION_ENV_VAR])
-        assertEquals(
-            "dns.auto.chatgpt.com",
-            SingBoxEngineManager.resolveXrayEnvironment(active)[XrayConfigBuilder.DPI_EVASION_ENV_VAR]
-        )
+        // Runtime env: DISCOVERED_DPI_EVASION must NEVER be set (spec flows only via sockopt JSON).
+        assertFalse(SingBoxEngineManager.resolveXrayEnvironment(null).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertFalse(SingBoxEngineManager.resolveXrayEnvironment(off).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertFalse(SingBoxEngineManager.resolveXrayEnvironment(inherit).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertFalse(SingBoxEngineManager.resolveXrayEnvironment(active).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertEquals("warn", SingBoxEngineManager.resolveXrayEnvironment(active, "warn")[SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR])
+        assertEquals("error", SingBoxEngineManager.resolveXrayEnvironment(active, "error")[SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR])
+        assertEquals("debug", SingBoxEngineManager.resolveXrayEnvironment(active, "debug")[SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR])
 
-        // Ephemeral env: omits key completely when Off/Inherit, forwards when active
+        // Ephemeral env: also NEVER sets DISCOVERED_DPI_EVASION; forwards normalized log level.
         assertFalse(SingBoxEngineManager.resolveEphemeralXrayEnvironment(off).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
         assertFalse(SingBoxEngineManager.resolveEphemeralXrayEnvironment(inherit).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
-        assertEquals(
-            "dns.auto.chatgpt.com",
-            SingBoxEngineManager.resolveEphemeralXrayEnvironment(active)[XrayConfigBuilder.DPI_EVASION_ENV_VAR]
-        )
+        assertFalse(SingBoxEngineManager.resolveEphemeralXrayEnvironment(active).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertEquals("warn", SingBoxEngineManager.resolveEphemeralXrayEnvironment(active, "warning")[SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR])
+        assertEquals("debug", SingBoxEngineManager.resolveEphemeralXrayEnvironment(active, "trace")[SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR])
 
         // Log line cleanup strips ANSI codes while preserving [DpiEvasion] events
         val raw = "\u001B[32m[DpiEvasion] dns-redirect chatgpt.com -> 104.18.32.47\u001B[0m  "
         assertEquals("[DpiEvasion] dns-redirect chatgpt.com -> 104.18.32.47", SingBoxEngineManager.cleanXrayLogLine(raw))
         val spam = "2026/12/23 19:55:10 [Warning] protocol error: received DATA after END_STREAM"
         assertEquals("", SingBoxEngineManager.cleanXrayLogLine(spam))
+    }
+
+    @Test
+    fun xrayLogLevelFollowsUserSettingUriAndRawJson() {
+        val vlessUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls"
+        val rawJson = """{"log":{"loglevel":"info"},"outbounds":[{"protocol":"vless","settings":{"address":"example.com","port":443,"id":"11111111-2222-3333-4444-555555555555"}}]}"""
+
+        val cases = listOf("warn" to "warning", "error" to "error", "debug" to "debug", "info" to "info")
+        for ((input, expected) in cases) {
+            val uriOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(vlessUri, logLevel = input).getOrThrow())
+            assertEquals(expected, uriOut.getJSONObject("log").getString("loglevel"))
+            val rawOut = JSONObject(
+                XrayConfigBuilder.buildRuntimeConfig(
+                    rawJson,
+                    logLevel = input,
+                    dpiEvasion = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "dns.auto.chatgpt.com")
+                ).getOrThrow()
+            )
+            assertEquals(expected, rawOut.getJSONObject("log").getString("loglevel"))
+            assertEquals(
+                "dns.auto.chatgpt.com",
+                rawOut.getJSONArray("outbounds").getJSONObject(0)
+                    .getJSONObject("streamSettings").getJSONObject("sockopt").getString("dpiEvasion")
+            )
+        }
+    }
+
+    @Test
+    fun toDpiEvasionSpecMatrixIncludesLegacyDecoyTtl() {
+        assertNull(DialDesyncConfig(mode = DialDesyncMode.OFF).toDpiEvasionSpec())
+        assertNull(DialDesyncConfig(mode = DialDesyncMode.INHERIT).toDpiEvasionSpec())
+        assertEquals(
+            "8.chatgpt.com",
+            DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "chatgpt.com", decoyTtl = "8").toDpiEvasionSpec()
+        )
+        assertEquals(
+            "auto.chatgpt.com",
+            DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "chatgpt.com", decoyTtl = "10").toDpiEvasionSpec()
+        )
+        assertEquals(
+            "dns.auto.chatgpt.com",
+            DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "dns.auto.chatgpt.com", decoyTtl = "8").toDpiEvasionSpec()
+        )
+        assertEquals(
+            "strict.hello.17.chatgpt.com",
+            DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "strict.hello.17.chatgpt.com", decoyTtl = "10").toDpiEvasionSpec()
+        )
+        assertEquals(
+            "ipopt.chatgpt.com",
+            DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "ipopt.chatgpt.com").toDpiEvasionSpec()
+        )
+        assertEquals(
+            "md5.chatgpt.com",
+            DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "md5.chatgpt.com").toDpiEvasionSpec()
+        )
+        assertEquals(
+            "hex.1603010004aabbccdd",
+            DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "hex.1603010004aabbccdd").toDpiEvasionSpec()
+        )
+    }
+
+    @Test
+    fun xrayChainModeOmitsDpiEvasionSockoptAndReportsBypass() {
+        val vlessUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls"
+        val active = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "dns.auto.chatgpt.com")
+        val chainRoot = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(
+                vlessUri,
+                logLevel = "warn",
+                dpiEvasion = active,
+                upstreamSocksPort = 10808
+            ).getOrThrow()
+        )
+        val sockopt = chainRoot.getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("sockopt")
+        assertEquals("upstream-chain", sockopt.getString("dialerProxy"))
+        assertFalse(sockopt.has("dpiEvasion"))
+        assertEquals("bypassed(chain)", SingBoxEngineManager.formatStartupDpiEvasionLabel(active, 10808))
+        assertEquals(active.summaryLabel(), SingBoxEngineManager.formatStartupDpiEvasionLabel(active, null))
+
+        val rawJson = """{"outbounds":[{"protocol":"vless","settings":{},"streamSettings":{"sockopt":{"dpiEvasion":"dns.auto.chatgpt.com"}}}]}"""
+        val rawChain = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(rawJson, dpiEvasion = active, upstreamSocksPort = 10808).getOrThrow()
+        )
+        val rawStream = rawChain.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
+        assertFalse(rawStream.has("sockopt"))
     }
 }
