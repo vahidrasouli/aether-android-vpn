@@ -69,6 +69,10 @@ const (
 	dpiEvasionChurnMaxFailRxBytes = 65536
 	dpiEvasionFailWindow          = 12 * time.Second
 	dpiEvasionFailWindowThreshold = 2
+	dpiEvasionConfirmedMinAlive   = 2 * time.Second
+	dpiEvasionConfirmedMinRxBytes = 8192
+	dpiEvasionConfirmedMinTxBytes = 4096
+	dpiEvasionShortCloseMaxSteps  = 2
 	dpiEvasionRequestBytes   = 1200
 	dpiEvasionDnsTimeout        = 2 * time.Second
 	dpiEvasionDnsTotalTimeoutMax = 5 * time.Second
@@ -627,17 +631,32 @@ func settleReduceMsForKey(key settleKey) int64 {
 	return 0
 }
 
-// rttSettleDurationForKey clamps decoy settle time to [dpiEvasionSettleMin, dpiEvasionSettleMax]
+// rttSettleFloorForKey returns the RTT-relative lower bound for adaptive settle
+// reduction so cellular/high-RTT paths never collapse to 10ms while decoy bytes
+// may still be leaving the send queue or traversing early hops.
+func rttSettleFloorForKey(rtt time.Duration, key settleKey) time.Duration {
+	if rtt <= 0 {
+		return dpiEvasionSettleMin
+	}
+	floor := rtt / 8
+	if key.netType == "cellular" || rtt >= dpiEvasionHighRTTThresh {
+		floor = rtt / 6
+	}
+	return clampDuration(floor, dpiEvasionSettleMin, dpiEvasionSettleMax)
+}
+
+// rttSettleDurationForKey clamps decoy settle time to [rttSettleFloorForKey, dpiEvasionSettleMax]
 // and applies the adaptive reduction learned for key only.
 func rttSettleDurationForKey(rtt time.Duration, key settleKey) time.Duration {
 	if rtt <= 0 {
 		return dpiEvasionSettleMin
 	}
+	floor := rttSettleFloorForKey(rtt, key)
 	base := rtt / 4
 	if reduceMs := settleReduceMsForKey(key); reduceMs > 0 {
 		base -= time.Duration(reduceMs) * time.Millisecond
 	}
-	return clampDuration(base, dpiEvasionSettleMin, dpiEvasionSettleMax)
+	return clampDuration(base, floor, dpiEvasionSettleMax)
 }
 
 // rttSettleDuration clamps decoy settle time to [dpiEvasionSettleMin, dpiEvasionSettleMax]
@@ -2450,6 +2469,7 @@ type dropCacheEntry struct {
 	md5Fails           int
 	eofFails           int
 	settleCapFails     int
+	shortCloseSteps    int
 	measuredEpoch      uint64
 	ttlVerified        bool
 	verifiedTtl        int
@@ -2528,11 +2548,48 @@ func ttlProfilePath() string {
 	return os.Getenv(dpiEvasionTTLProfileEnvVar)
 }
 
+type neighborCacheKey struct {
+	netKey string
+	prefix netip.Prefix
+}
+
+func currentCacheNetKey() string {
+	_, iface, netType := currentNetContext()
+	if iface == "" && netType == "" {
+		return ""
+	}
+	return iface + "|" + netType
+}
+
+func hostCacheKey(host string) string {
+	if host == "" {
+		return ""
+	}
+	if nk := currentCacheNetKey(); nk != "" {
+		return nk + "|" + host
+	}
+	return host
+}
+
+func sniCacheKey(sni string) string {
+	if sni == "" {
+		return ""
+	}
+	if nk := currentCacheNetKey(); nk != "" {
+		return nk + "|" + sni
+	}
+	return sni
+}
+
+func neighborCacheKeyFor(pref netip.Prefix) neighborCacheKey {
+	return neighborCacheKey{netKey: currentCacheNetKey(), prefix: pref}
+}
+
 type ttlCache struct {
 	mu            sync.RWMutex
 	max           int
 	entries       map[string]*dropCacheEntry
-	neighbors     map[netip.Prefix]*dropCacheEntry
+	neighbors     map[neighborCacheKey]*dropCacheEntry
 	sniHints      map[string]*dropCacheEntry
 	sniFailedTTLs map[string]map[int]bool
 	goodTTLs      map[goodTTLKey]*goodTTLEntry
@@ -2547,7 +2604,7 @@ func newTTLCache(maxEntries int) *ttlCache {
 	return &ttlCache{
 		max:           maxEntries,
 		entries:       make(map[string]*dropCacheEntry),
-		neighbors:     make(map[netip.Prefix]*dropCacheEntry),
+		neighbors:     make(map[neighborCacheKey]*dropCacheEntry),
 		sniHints:      make(map[string]*dropCacheEntry),
 		sniFailedTTLs: make(map[string]map[int]bool),
 		goodTTLs:      make(map[goodTTLKey]*goodTTLEntry),
@@ -2744,9 +2801,15 @@ func (dc *ttlCache) recordGoodTTLFailureLocked(iface, netType string, hops int) 
 	return false
 }
 
+func (dc *ttlCache) entryLocked(host string) (*dropCacheEntry, bool) {
+	e, ok := dc.entries[hostCacheKey(host)]
+	return e, ok
+}
+
 func (dc *ttlCache) getOrCreateLocked(host string) *dropCacheEntry {
 	now := time.Now()
-	e, ok := dc.entries[host]
+	key := hostCacheKey(host)
+	e, ok := dc.entries[key]
 	if ok {
 		e.lastUsed = now
 		return e
@@ -2770,16 +2833,16 @@ func (dc *ttlCache) getOrCreateLocked(host string) *dropCacheEntry {
 		lastUsed:  now,
 		expiresAt: now.Add(ttlLifetime),
 	}
-	// Seed from /24 or /48 neighbor cache when available.
+	// Seed from /24 or /48 neighbor cache scoped to the current (iface, netType) when available.
 	if ip, err := netip.ParseAddr(host); err == nil {
-		if n, nok := dc.neighbors[subnetPrefix(ip)]; nok && now.Before(n.expiresAt) {
+		if n, nok := dc.neighbors[neighborCacheKeyFor(subnetPrefix(ip))]; nok && now.Before(n.expiresAt) {
 			e.hops = n.hops
 			e.margin = n.margin
 			e.ttl = n.ttl
 			e.guessed = true
 		}
 	}
-	dc.entries[host] = e
+	dc.entries[key] = e
 	return e
 }
 
@@ -2816,7 +2879,7 @@ func (dc *ttlCache) shouldBypassPlain(host, cfgDrop string) (bool, string) {
 	epoch, _, _ := currentNetContext()
 	dc.mu.RLock()
 	defer dc.mu.RUnlock()
-	e, ok := dc.entries[host]
+	e, ok := dc.entryLocked(host)
 	if !ok || !dc.isPlainFallbackLocked(e, now, epoch) {
 		return false, ""
 	}
@@ -2847,7 +2910,7 @@ func (dc *ttlCache) maybeFallbackPlainOnReached(host, drop string, newTtl int) (
 	epoch, _, _ := currentNetContext()
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
-	e, ok := dc.entries[host]
+	e, ok := dc.entryLocked(host)
 	if !ok || e.ttlVerified {
 		return false, ""
 	}
@@ -2874,7 +2937,7 @@ func (dc *ttlCache) maybeFallbackPlainOnReachedAfterCooldown(host, drop string) 
 	epoch, _, _ := currentNetContext()
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
-	e, ok := dc.entries[host]
+	e, ok := dc.entryLocked(host)
 	if !ok {
 		return false, ""
 	}
@@ -2913,7 +2976,10 @@ func (dc *ttlCache) recordNeighborLocked(host string, e *dropCacheEntry) {
 	if !pref.IsValid() {
 		return
 	}
-	dc.neighbors[pref] = &dropCacheEntry{
+	if len(dc.neighbors) >= dc.max*2 {
+		clear(dc.neighbors)
+	}
+	dc.neighbors[neighborCacheKeyFor(pref)] = &dropCacheEntry{
 		hops:      e.hops,
 		margin:    e.margin,
 		ttl:       e.ttl,
@@ -3058,10 +3124,11 @@ func (dc *ttlCache) recordMeasuredForSNICapped(host, sni string, hops, cfgTtl in
 	e.expiresAt = now.Add(ttlLifetime)
 	dc.recordNeighborLocked(host, e)
 	if sni != "" {
+		sk := sniCacheKey(sni)
 		if dc.sniHints == nil {
 			dc.sniHints = make(map[string]*dropCacheEntry)
 		}
-		if _, exists := dc.sniHints[sni]; !exists && len(dc.sniHints) >= dpiEvasionSNIHintsMax {
+		if _, exists := dc.sniHints[sk]; !exists && len(dc.sniHints) >= dpiEvasionSNIHintsMax {
 			for k, v := range dc.sniHints {
 				if !now.Before(v.expiresAt) {
 					delete(dc.sniHints, k)
@@ -3087,7 +3154,7 @@ func (dc *ttlCache) recordMeasuredForSNICapped(host, sni string, hops, cfgTtl in
 		if ip, err := netip.ParseAddr(host); err == nil {
 			srcPrefix = subnetPrefix(ip)
 		}
-		dc.sniHints[sni] = &dropCacheEntry{
+		dc.sniHints[sk] = &dropCacheEntry{
 			hops:      e.hops,
 			margin:    e.margin,
 			ttl:       e.ttl,
@@ -3118,7 +3185,7 @@ func (dc *ttlCache) shouldMeasure(host string) bool {
 	curEpoch := dpiEvasionNetEpoch.Load()
 	dc.mu.RLock()
 	defer dc.mu.RUnlock()
-	e, ok := dc.entries[host]
+	e, ok := dc.entryLocked(host)
 	if !ok {
 		return true
 	}
@@ -3160,7 +3227,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 	if cfgDrop != "auto" {
 		dc.mu.RLock()
 		eofFails := 0
-		if e, ok := dc.entries[host]; ok {
+		if e, ok := dc.entryLocked(host); ok {
 			hops = e.hops
 			eofFails = e.eofFails
 		}
@@ -3182,7 +3249,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 		return "plain", e.ttl, e.hops
 	}
 	if sni != "" && e.ttl == 0 && e.hops == 0 {
-		if h, ok := dc.sniHints[sni]; ok && now.Before(h.expiresAt) {
+		if h, ok := dc.sniHints[sniCacheKey(sni)]; ok && now.Before(h.expiresAt) {
 			seedTTL := h.ttl
 			differentSubnet := true
 			if ip, err := netip.ParseAddr(host); err == nil && h.srcPrefix.IsValid() {
@@ -3349,7 +3416,7 @@ func (dc *ttlCache) diagFields(host string, rttMs int64, reason string) string {
 	if host != "" {
 		now := time.Now()
 		dc.mu.RLock()
-		if e, ok := dc.entries[host]; ok {
+		if e, ok := dc.entryLocked(host); ok {
 			if !e.plainUntil.IsZero() && now.Before(e.plainUntil) {
 				plainRemS = int64(e.plainUntil.Sub(now).Seconds())
 			}
@@ -3625,7 +3692,7 @@ func (dc *ttlCache) recordTTLResetAfterIPOptCooldown(host string, allowFallback,
 	epoch, _, _ := currentNetContext()
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
-	e, ok := dc.entries[host]
+	e, ok := dc.entryLocked(host)
 	if !ok {
 		return "ttl", false, ""
 	}
@@ -3648,7 +3715,7 @@ func (dc *ttlCache) isSNITTLEOFLocked(sni string, ttl int) bool {
 	if sni == "" || dc.sniFailedTTLs == nil {
 		return false
 	}
-	m := dc.sniFailedTTLs[sni]
+	m := dc.sniFailedTTLs[sniCacheKey(sni)]
 	return m != nil && m[ttl]
 }
 
@@ -3666,13 +3733,14 @@ func (dc *ttlCache) recordEOFForSNI(host, sni string, usedTtl int) (nextTtl int,
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	if sni != "" && usedTtl >= 1 && usedTtl <= 255 {
+		sk := sniCacheKey(sni)
 		if dc.sniFailedTTLs == nil {
 			dc.sniFailedTTLs = make(map[string]map[int]bool)
 		}
-		m := dc.sniFailedTTLs[sni]
+		m := dc.sniFailedTTLs[sk]
 		if m == nil {
 			m = make(map[int]bool)
-			dc.sniFailedTTLs[sni] = m
+			dc.sniFailedTTLs[sk] = m
 		}
 		m[usedTtl] = true
 	}
@@ -3727,7 +3795,7 @@ func (dc *ttlCache) recordEOFForSNI(host, sni string, usedTtl int) (nextTtl int,
 }
 
 func (dc *ttlCache) forgiveLocked(host string) {
-	e, ok := dc.entries[host]
+	e, ok := dc.entryLocked(host)
 	if !ok {
 		return
 	}
@@ -4004,6 +4072,110 @@ func (dc *ttlCache) recordWindowedFailure(host, curDrop, reason string, force, a
 		}
 	}
 	return next, fb || forgiven, false
+}
+
+// recordShortConfirmedCloseFailure counts confirmed connections that close quickly
+// with only handshake-sized rx/tx in dpiEvasionFailWindow. A single disconnect does
+// not poison state. Once dpiEvasionFailWindowThreshold is hit:
+//   - ipopt: cools down and strikes ipopt, tries md5 if supported, else plain fallback.
+//   - ttl: secondary bounded step-up toward hops-2 / hops-1 (never >= hops, max
+//     dpiEvasionShortCloseMaxSteps steps), then existing escalation ladder / plain fallback.
+//   - md5: strikes md5 and activates plain fallback.
+func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedTtl, hops int, ipv6, md5OK bool) (nextDrop string, nextTtl int, fellBack bool, plainActivated bool, stepped bool) {
+	if host == "" {
+		return curDrop, usedTtl, false, false, false
+	}
+	now := time.Now()
+	epoch, _, _ := currentNetContext()
+	dc.mu.Lock()
+	e := dc.getOrCreateLocked(host)
+	if e.failWinStart.IsZero() || now.Sub(e.failWinStart) > dpiEvasionFailWindow {
+		e.failWinStart = now
+		e.failWinCount = 1
+	} else {
+		e.failWinCount++
+	}
+	if e.failWinCount < dpiEvasionFailWindowThreshold {
+		dc.mu.Unlock()
+		return curDrop, usedTtl, false, false, false
+	}
+	e.failWinStart = now
+	e.failWinCount = 0
+	if curDrop == "" {
+		curDrop = e.drop
+	}
+	if curDrop == "" {
+		curDrop = "ttl"
+	}
+	if curDrop == "plain" || dc.isPlainFallbackLocked(e, now, epoch) {
+		dc.mu.Unlock()
+		return "plain", usedTtl, false, false, false
+	}
+	// Do not let a stale in-flight ttl short close downgrade an already escalated drop mode.
+	if curDrop == "ttl" && (e.drop == "ipopt" || e.drop == "md5") {
+		cur := e.drop
+		dc.mu.Unlock()
+		return cur, e.ttl, false, false, false
+	}
+	if curDrop == "ipopt" {
+		e.struck["ipopt"] = true
+		dc.setIPOptCooldownLocked(e, now)
+		if md5OK && !dc.isStruckLocked(e, "md5") {
+			e.drop = "md5"
+			dc.mu.Unlock()
+			return "md5", e.ttl, true, false, false
+		}
+		e.ttlVerified = false
+		dc.setPlainFallbackLocked(e, now, epoch, "short_confirmed_close")
+		dc.mu.Unlock()
+		return "plain", e.ttl, true, true, false
+	}
+	if curDrop == "md5" {
+		e.struck["md5"] = true
+		e.ttlVerified = false
+		dc.setPlainFallbackLocked(e, now, epoch, "short_confirmed_close")
+		dc.mu.Unlock()
+		return "plain", e.ttl, true, true, false
+	}
+	// curDrop == "ttl": secondary bounded step-up toward hops-2 / hops-1 (never >= hops).
+	effHops := e.hops
+	if effHops <= 0 {
+		effHops = hops
+	}
+	if effHops > 2 && e.shortCloseSteps < dpiEvasionShortCloseMaxSteps {
+		maxStepTTL := effHops - 1
+		if maxStepTTL > 255 {
+			maxStepTTL = 255
+		}
+		cur := usedTtl
+		if cur <= 0 {
+			cur = e.ttl
+		}
+		if cur >= 1 && cur < maxStepTTL {
+			next := cur + 1
+			if next >= effHops {
+				next = effHops - 1
+			}
+			e.shortCloseSteps++
+			e.ttl = next
+			e.ttlVerified = false
+			dc.recordNeighborLocked(host, e)
+			dc.mu.Unlock()
+			return "ttl", next, false, false, true
+		}
+	}
+	dc.mu.Unlock()
+
+	next, fb, forgiven := dc.failedWithCaps(host, "ttl", true, ipv6, md5OK)
+	if next == "plain" {
+		return "plain", usedTtl, true, true, false
+	}
+	if forgiven {
+		if dc.activatePlainFallbackIfUnverified(host, "short_confirmed_close") {
+			return "plain", usedTtl, true, true, false
+		}
+	}
+	return next, usedTtl, fb || forgiven, false, false
 }
 
 func hostOnlyFromAddrPort(dst string) string {
@@ -4466,6 +4638,7 @@ type decoySniConn struct {
 	respChecked        atomic.Bool
 	realHelloVerified  atomic.Bool
 	handshakeConfirmed atomic.Bool
+	workedRecorded     atomic.Bool
 	shRecordEnd        atomic.Int64
 	// Single owner mutex for mutable pick state (drop, ttl, cachedHops, hasFreshPick).
 	// Never held across network waits.
@@ -4520,6 +4693,59 @@ func (c *decoySniConn) SetDecoyHello(hello []byte) {
 func (c *decoySniConn) stopVerdictTimer() {
 	if t := c.verdictTimer.Swap(nil); t != nil {
 		t.Stop()
+	}
+}
+
+func (c *decoySniConn) hasSustainedProgress() bool {
+	if c.rxBytes.Load() >= dpiEvasionConfirmedMinRxBytes || c.txBytes.Load() >= dpiEvasionConfirmedMinTxBytes {
+		return true
+	}
+	if !c.openedAt.IsZero() && time.Since(c.openedAt) >= dpiEvasionConfirmedMinAlive {
+		return true
+	}
+	return false
+}
+
+func (c *decoySniConn) maybeRecordWorked(att *decoyAttempt, reason string) bool {
+	if att == nil || c.reached.Load() || c.sawAlert.Load() || !c.hasSustainedProgress() {
+		return false
+	}
+	if !c.workedRecorded.CompareAndSwap(false, true) {
+		return false
+	}
+	dpiEvasionDropCache.workedWithReason(att.host, att.drop, att.ttl, reason)
+	return true
+}
+
+func (c *decoySniConn) recordShortConfirmedClose(att *decoyAttempt, durMs, rx, tx int64) {
+	if att == nil {
+		return
+	}
+	c.sslFailLogged.Store(true)
+	resetAdaptiveSettleForKey(currentSettleKey(att.drop))
+	logDpiEvasionThrottled("ssl-fail",
+		"tcp=%v sni=%s drop=%s ttl=%d rx=%d tx=%d dur_ms=%d %s",
+		c.RemoteAddr(), att.sni, att.drop, att.ttl, rx, tx, durMs,
+		dpiEvasionDropCache.diagFields(att.host, 0, "short_confirmed_close"))
+	if !c.allowFallback || !c.failureRecorded.CompareAndSwap(false, true) {
+		return
+	}
+	nextDrop, nextTtl, fellBack, plainActivated, stepped := dpiEvasionDropCache.recordShortConfirmedCloseFailure(
+		att.host, att.drop, att.ttl, att.hops, c.ipv6, dpiEvasionMD5Supported(),
+	)
+	if plainActivated {
+		_, _, netType := currentNetContext()
+		logDpiEvasionThrottled("fallback-plain",
+			"net_type=%s host=%s sni=%s ttl_s=%d reason=short_confirmed_close",
+			netType, att.host, att.sni, int(plainFallbackTTL.Seconds()))
+	} else if fellBack {
+		logDpiEvasionThrottled("fallback-drop",
+			"tcp=%v sni=%s from=%s to=%s reason=short_confirmed_close",
+			c.RemoteAddr(), att.sni, att.drop, nextDrop)
+	} else if stepped {
+		logDpiEvasionThrottled("eof-step",
+			"host=%s sni=%s from_ttl=%d to_ttl=%d hops=%d reason=short_confirmed_close",
+			att.host, att.sni, att.ttl, nextTtl, att.hops)
 	}
 }
 
@@ -4780,7 +5006,21 @@ func (c *decoySniConn) Close() error {
 			}
 			c.emitSSLFail(att, io.EOF, info != nil && info.State == bpfTcpClose && c.rxBytes.Load() == 0)
 		} else if c.handshakeConfirmed.Load() {
-			traceStage = "confirmed_close"
+			if !c.workedRecorded.Load() && c.hasSustainedProgress() && !c.reached.Load() && !c.sawAlert.Load() {
+				c.maybeRecordWorked(att, "sustained_close")
+				traceStage = "confirmed_close"
+			} else if !c.workedRecorded.Load() && !c.reached.Load() {
+				durMs := int64(0)
+				if !c.openedAt.IsZero() {
+					durMs = time.Since(c.openedAt).Milliseconds()
+				}
+				closeReason = "short_confirmed_close"
+				traceStage = "short_confirmed_close"
+				traceErr = "short_confirmed_close"
+				c.recordShortConfirmedClose(att, durMs, c.rxBytes.Load(), c.txBytes.Load())
+			} else {
+				traceStage = "confirmed_close"
+			}
 		} else if c.reached.Load() {
 			traceStage = "reached_close"
 		} else {
@@ -4792,7 +5032,7 @@ func (c *decoySniConn) Close() error {
 	}
 	if !c.openedAt.IsZero() {
 		durMs := time.Since(c.openedAt).Milliseconds()
-		unhealthy := !c.handshakeConfirmed.Load() || c.sslFailLogged.Load() || c.reached.Load()
+		unhealthy := !c.handshakeConfirmed.Load() || !c.workedRecorded.Load() || c.sslFailLogged.Load() || c.reached.Load()
 		if (durMs <= dpiEvasionChurnMaxFailDurMs || unhealthy) && c.RemoteAddr() != nil {
 			recordDpiEvasionChurn(c.RemoteAddr().String(), durMs, c.rxBytes.Load(), c.txBytes.Load(), closeReason)
 		}
@@ -4805,6 +5045,9 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 		n, err := c.Conn.Read(p)
 		if n > 0 {
 			c.rxBytes.Add(int64(n))
+			if !c.workedRecorded.Load() && c.handshakeConfirmed.Load() && err == nil {
+				c.maybeRecordWorked(c.attempt.Load(), "tls_sustained_progress")
+			}
 		}
 		return n, err
 	}
@@ -4841,8 +5084,8 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 						c.handshakeConfirmed.Store(true)
 						if c.verdictDone.CompareAndSwap(false, true) {
 							c.stopVerdictTimer()
-							dpiEvasionDropCache.workedWithReason(att.host, att.drop, att.ttl, "tls_handshake_progress")
 						}
+						c.maybeRecordWorked(att, "tls_handshake_progress")
 					}
 				}
 			} else if c.verdictDone.CompareAndSwap(false, true) {
@@ -5063,9 +5306,9 @@ func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, 
 	if answered {
 		c.answered.Store(true)
 		if !c.reached.Load() && c.handshakeConfirmed.Load() && !c.sawAlert.Load() {
-			if c.verdictDone.CompareAndSwap(false, true) {
+			if c.hasSustainedProgress() && c.verdictDone.CompareAndSwap(false, true) {
 				statAnswered.Add(1)
-				dpiEvasionDropCache.workedWithReason(att.host, att.drop, att.ttl, "verdict_handshake_progress")
+				c.maybeRecordWorked(att, "verdict_handshake_progress")
 			}
 		} else if !c.reached.Load() && !c.handshakeConfirmed.Load() && c.sawAlert.Load() && !c.sslFailLogged.Load() {
 			c.emitSSLFail(att, errors.New("tls alert record"), false)
@@ -5337,7 +5580,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 	}
 	if !c.allowFallback {
 		dpiEvasionDropCache.mu.Lock()
-		if e, ok := dpiEvasionDropCache.entries[c.host]; ok {
+		if e, ok := dpiEvasionDropCache.entryLocked(c.host); ok {
 			cachedHops = e.hops
 		}
 		dpiEvasionDropCache.mu.Unlock()
@@ -5586,7 +5829,7 @@ func sendDecoyAndSwapCtx(extDeadline time.Time, isClosed func() bool, raw syscal
 	tPost := time.Now()
 	err = buf.send(raw)
 	if err == nil {
-		okFlush, flushErr := waitDecoyFlushedWithPollDeadline(raw, settle, pollCap, tPost, extDeadline, isClosed)
+		okFlush, flushErr := waitDecoyFlushedWithBaselineDeadline(raw, settle, pollCap, tPost, extDeadline, isClosed, base, hasBase, len(decoyPart))
 		if !okFlush {
 			buf.discard = true
 			if flushErr != nil {
@@ -5594,6 +5837,13 @@ func sendDecoyAndSwapCtx(extDeadline time.Time, isClosed func() bool, raw syscal
 			} else {
 				err = fmt.Errorf("decoy buffer did not drain within %v", dpiEvasionQueueWait)
 			}
+		}
+	}
+	if err == nil {
+		var drainInfo unix.TCPInfo
+		if readTcpInfoInto(raw, &drainInfo) && !decoyQueueDrained(&drainInfo, base, hasBase, len(decoyPart)) {
+			buf.discard = true
+			err = errors.New("decoy bytes still in send queue before mutate")
 		}
 	}
 	if err == nil {
@@ -5976,7 +6226,29 @@ func settleRemaining(settle time.Duration, sentAt time.Time, now time.Time) time
 	return rem
 }
 
+// decoyQueueDrained checks TCP_INFO to confirm decoy bytes have left the kernel
+// unsent queue (Notsent_bytes == 0) or have been acknowledged past the baseline.
+func decoyQueueDrained(info *unix.TCPInfo, base tcpBaseline, hasBase bool, decoyLen int) bool {
+	if info == nil {
+		return false
+	}
+	if info.State == bpfTcpClose || info.State == bpfTcpCloseWait {
+		return false
+	}
+	if info.Notsent_bytes == 0 {
+		return true
+	}
+	if hasBase && decoyLen > 0 && info.Bytes_acked >= base.bytesAcked+uint64(decoyLen) {
+		return true
+	}
+	return false
+}
+
 func waitDecoyFlushedWithPollDeadline(raw syscall.RawConn, settle, pollCap time.Duration, sentAt, extDeadline time.Time, isClosed func() bool) (bool, error) {
+	return waitDecoyFlushedWithBaselineDeadline(raw, settle, pollCap, sentAt, extDeadline, isClosed, tcpBaseline{}, false, 0)
+}
+
+func waitDecoyFlushedWithBaselineDeadline(raw syscall.RawConn, settle, pollCap time.Duration, sentAt, extDeadline time.Time, isClosed func() bool, base tcpBaseline, hasBase bool, decoyLen int) (bool, error) {
 	maxBackoff := normalizePollCap(pollCap)
 	var info unix.TCPInfo
 	sent, serr := waitNotSentEmptyWithPollDeadline(raw, dpiEvasionQueueWait, maxBackoff, extDeadline, isClosed)
@@ -6027,6 +6299,9 @@ func waitDecoyFlushedWithPollDeadline(raw syscall.RawConn, settle, pollCap time.
 		if err := waitDeadlineOrCloseErr(extDeadline, isClosed); err != nil {
 			return false, err
 		}
+	}
+	if readTcpInfoInto(raw, &info) && !decoyQueueDrained(&info, base, hasBase, decoyLen) {
+		return false, errors.New("decoy bytes still in send queue before mutate")
 	}
 	return sent, nil
 }
