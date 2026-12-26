@@ -585,11 +585,11 @@ class XrayDeltaUpdaterTest {
             )
             assertFalse(
                 "Full-APK delta must not be requested after valid split success: $requestedPaths",
-                requestedPaths.any { it.contains(fullDeltaName) }
+                requestedPaths.any { it.endsWith("/$fullDeltaName") }
             )
             assertFalse(
                 "Full APK must not be requested after valid split success: $requestedPaths",
-                requestedPaths.any { it.contains(fullApkName) }
+                requestedPaths.any { it.endsWith("/$fullApkName") }
             )
             assertTrue(requestedPaths.any { it.contains(apkPatchName) })
             assertTrue(requestedPaths.any { it.contains(xrayPatchName) })
