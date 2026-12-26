@@ -281,7 +281,8 @@ enum class UpdateInstallPhase {
 data class UpdateInstallSnapshot(
     val phase: UpdateInstallPhase = UpdateInstallPhase.IDLE,
     val statusMessage: String? = null,
-    val awaitingUserConfirmation: Boolean = false
+    val awaitingUserConfirmation: Boolean = false,
+    val failureReasonCode: String? = null
 ) {
     val isInstallLocked: Boolean get() = phase == UpdateInstallPhase.INSTALLING
 }
@@ -294,17 +295,23 @@ object UpdateInstallStateStore {
         _state.value = UpdateInstallSnapshot(
             phase = UpdateInstallPhase.INSTALLING,
             statusMessage = message,
-            awaitingUserConfirmation = false
+            awaitingUserConfirmation = false,
+            failureReasonCode = null
         )
     }
 
-    fun onInstallStatus(status: Int, statusMessage: String? = null) {
+    fun onInstallStatus(
+        status: Int,
+        statusMessage: String? = null,
+        reasonCode: String? = null
+    ) {
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 _state.value = _state.value.copy(
                     phase = UpdateInstallPhase.INSTALLING,
                     statusMessage = "Confirm the system prompt to finish installing…",
-                    awaitingUserConfirmation = true
+                    awaitingUserConfirmation = true,
+                    failureReasonCode = null
                 )
             }
 
@@ -312,7 +319,8 @@ object UpdateInstallStateStore {
                 _state.value = UpdateInstallSnapshot(
                     phase = UpdateInstallPhase.SUCCEEDED,
                     statusMessage = "Update installed",
-                    awaitingUserConfirmation = false
+                    awaitingUserConfirmation = false,
+                    failureReasonCode = null
                 )
             }
 
@@ -320,7 +328,8 @@ object UpdateInstallStateStore {
                 _state.value = UpdateInstallSnapshot(
                     phase = UpdateInstallPhase.FAILED,
                     statusMessage = "Installation cancelled. Tap Install Update to retry.",
-                    awaitingUserConfirmation = false
+                    awaitingUserConfirmation = false,
+                    failureReasonCode = null
                 )
             }
 
@@ -329,7 +338,8 @@ object UpdateInstallStateStore {
                 _state.value = UpdateInstallSnapshot(
                     phase = UpdateInstallPhase.FAILED,
                     statusMessage = "Installation failed ($detail). Tap Install Update to retry.",
-                    awaitingUserConfirmation = false
+                    awaitingUserConfirmation = false,
+                    failureReasonCode = reasonCode?.takeIf { it.isNotBlank() }
                 )
             }
         }
@@ -2452,12 +2462,115 @@ object UpdateManager {
     const val ACTION_INSTALL_STATUS = "io.aethervpn.android.ACTION_INSTALL_STATUS"
     private const val INSTALL_SESSION_REQUEST_CODE = 4201
 
+    class PreInstallVerificationException(
+        val reasonCode: String,
+        message: String
+    ) : IllegalStateException(message)
+
+    internal enum class SignerCheckOutcome {
+        MATCH,
+        ROTATION_MATCH,
+        ARCHIVE_UNAVAILABLE,
+        INSTALLED_UNAVAILABLE,
+        MISMATCH
+    }
+
+    internal data class SignerVerificationResult(
+        val outcome: SignerCheckOutcome,
+        val archiveSignerCount: Int,
+        val installedSignerCount: Int,
+        val reasonCode: String
+    )
+
+    internal fun sha256DigestHex(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    internal fun extractSignerDigestsWithFallback(
+        apkContentsSigners: List<ByteArray>?,
+        signingCertificateHistory: List<ByteArray>?,
+        legacySignatures: List<ByteArray>?
+    ): Set<String> {
+        val primary = apkContentsSigners
+            ?.filter { it.isNotEmpty() }
+            ?.map { sha256DigestHex(it) }
+            ?.toSet()
+            .orEmpty()
+        if (primary.isNotEmpty()) return primary
+
+        val history = signingCertificateHistory
+            ?.filter { it.isNotEmpty() }
+            ?.map { sha256DigestHex(it) }
+            ?.toSet()
+            .orEmpty()
+        if (history.isNotEmpty()) return history
+
+        return legacySignatures
+            ?.filter { it.isNotEmpty() }
+            ?.map { sha256DigestHex(it) }
+            ?.toSet()
+            .orEmpty()
+    }
+
+    internal fun compareSignerDigests(
+        archiveSigners: Set<String>,
+        installedSigners: Set<String>,
+        archiveHistory: Set<String> = emptySet(),
+        installedHistory: Set<String> = emptySet()
+    ): SignerVerificationResult {
+        val archiveCount = archiveSigners.size
+        val installedCount = installedSigners.size
+        if (archiveSigners.isEmpty()) {
+            return SignerVerificationResult(
+                outcome = SignerCheckOutcome.ARCHIVE_UNAVAILABLE,
+                archiveSignerCount = 0,
+                installedSignerCount = installedCount,
+                reasonCode = "archive_signers_unavailable"
+            )
+        }
+        if (installedSigners.isEmpty()) {
+            return SignerVerificationResult(
+                outcome = SignerCheckOutcome.INSTALLED_UNAVAILABLE,
+                archiveSignerCount = archiveCount,
+                installedSignerCount = 0,
+                reasonCode = "installed_signers_unavailable"
+            )
+        }
+        if (archiveSigners == installedSigners) {
+            return SignerVerificationResult(
+                outcome = SignerCheckOutcome.MATCH,
+                archiveSignerCount = archiveCount,
+                installedSignerCount = installedCount,
+                reasonCode = "apk_signer_match"
+            )
+        }
+        val archiveAll = archiveSigners + archiveHistory
+        val installedAll = installedSigners + installedHistory
+        if (archiveAll.intersect(installedAll).isNotEmpty()) {
+            return SignerVerificationResult(
+                outcome = SignerCheckOutcome.ROTATION_MATCH,
+                archiveSignerCount = archiveCount,
+                installedSignerCount = installedCount,
+                reasonCode = "apk_signer_rotation_match"
+            )
+        }
+        return SignerVerificationResult(
+            outcome = SignerCheckOutcome.MISMATCH,
+            archiveSignerCount = archiveCount,
+            installedSignerCount = installedCount,
+            reasonCode = "apk_signer_mismatch"
+        )
+    }
+
     /**
      * Verifies an APK artifact before launching [PackageInstaller]:
      * - file exists, non-empty, and matches [expectedSize] / [expectedSha256] when supplied;
      * - archive package name matches installed app;
      * - archive versionCode is strictly greater than installed versionCode;
-     * - signing certificate(s) match installed app signing certificate(s).
+     * - signing certificate SHA-256 digest set matches installed app (or intersects rotation history).
+     *   If archive signers are unavailable after all fallbacks while size, target SHA, package,
+     *   and version checks pass, logs `archive_signers_unavailable` and proceeds to PackageInstaller.
      */
     @Suppress("DEPRECATION")
     fun verifyApkBeforeInstall(
@@ -2466,34 +2579,39 @@ object UpdateManager {
         expectedSize: Long = -1L,
         expectedSha256: String? = null
     ): Result<Unit> = runCatching {
-        require(apkFile.exists() && apkFile.isFile && apkFile.length() > 0L) {
-            "APK file is missing or empty"
+        if (!apkFile.exists() || !apkFile.isFile || apkFile.length() <= 0L) {
+            throw PreInstallVerificationException("apk_missing", "apk_missing")
         }
-        if (expectedSize > 0L) {
-            require(apkFile.length() == expectedSize) {
-                "APK size mismatch (expected $expectedSize, got ${apkFile.length()})"
-            }
+        if (expectedSize > 0L && apkFile.length() != expectedSize) {
+            throw PreInstallVerificationException(
+                "apk_size_mismatch",
+                "apk_size_mismatch (expected=$expectedSize, got=${apkFile.length()})"
+            )
         }
         val normExpSha = normalizeSha256(expectedSha256)
         if (normExpSha != null) {
             val actualSha = BsPatch.sha256Hex(apkFile)
-            require(actualSha == normExpSha) {
-                "APK SHA-256 mismatch before install"
+            if (actualSha != normExpSha) {
+                throw PreInstallVerificationException("apk_sha256_mismatch", "apk_sha256_mismatch")
             }
         }
 
         val pm = context.packageManager
         val sigFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES or
+                android.content.pm.PackageManager.GET_SIGNATURES
         } else {
             android.content.pm.PackageManager.GET_SIGNATURES
         }
         val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, sigFlags)
-            ?: throw IllegalStateException("Invalid or corrupt APK archive")
+            ?: throw PreInstallVerificationException("apk_archive_invalid", "apk_archive_invalid")
         val installedInfo = pm.getPackageInfo(context.packageName, sigFlags)
 
-        require(archiveInfo.packageName == context.packageName) {
-            "APK package name mismatch (${archiveInfo.packageName} != ${context.packageName})"
+        if (archiveInfo.packageName != context.packageName) {
+            throw PreInstallVerificationException(
+                "apk_package_mismatch",
+                "apk_package_mismatch (${archiveInfo.packageName} != ${context.packageName})"
+            )
         }
         val archiveVc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             archiveInfo.longVersionCode
@@ -2505,22 +2623,81 @@ object UpdateManager {
         } else {
             installedInfo.versionCode.toLong()
         }
-        require(archiveVc > installedVc) {
-            "APK version ($archiveVc) is not newer than installed ($installedVc)"
+        if (archiveVc <= installedVc) {
+            throw PreInstallVerificationException(
+                "apk_version_not_newer",
+                "apk_version_not_newer (archive=$archiveVc, installed=$installedVc)"
+            )
         }
 
-        val archiveSigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            archiveInfo.signingInfo?.apkContentsSigners?.map { it.toByteArray().toList() }?.toSet()
+        val archiveContents = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archiveInfo.signingInfo?.apkContentsSigners?.map { it.toByteArray() }
         } else {
-            archiveInfo.signatures?.map { it.toByteArray().toList() }?.toSet()
-        }.orEmpty()
-        val installedSigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            installedInfo.signingInfo?.apkContentsSigners?.map { it.toByteArray().toList() }?.toSet()
+            null
+        }
+        val archiveHistoryRaw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archiveInfo.signingInfo?.signingCertificateHistory?.map { it.toByteArray() }
         } else {
-            installedInfo.signatures?.map { it.toByteArray().toList() }?.toSet()
-        }.orEmpty()
-        require(archiveSigs.isNotEmpty() && installedSigs.isNotEmpty() && archiveSigs == installedSigs) {
-            "APK signing certificate does not match installed app"
+            null
+        }
+        val archiveLegacy = archiveInfo.signatures?.map { it.toByteArray() }
+
+        val installedContents = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            installedInfo.signingInfo?.apkContentsSigners?.map { it.toByteArray() }
+        } else {
+            null
+        }
+        val installedHistoryRaw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            installedInfo.signingInfo?.signingCertificateHistory?.map { it.toByteArray() }
+        } else {
+            null
+        }
+        val installedLegacy = installedInfo.signatures?.map { it.toByteArray() }
+
+        val archiveSigs = extractSignerDigestsWithFallback(archiveContents, archiveHistoryRaw, archiveLegacy)
+        val installedSigs = extractSignerDigestsWithFallback(installedContents, installedHistoryRaw, installedLegacy)
+        val archiveHistoryDigests = archiveHistoryRaw
+            ?.filter { it.isNotEmpty() }
+            ?.map { sha256DigestHex(it) }
+            ?.toSet()
+            .orEmpty()
+        val installedHistoryDigests = installedHistoryRaw
+            ?.filter { it.isNotEmpty() }
+            ?.map { sha256DigestHex(it) }
+            ?.toSet()
+            .orEmpty()
+
+        val signerResult = compareSignerDigests(
+            archiveSigners = archiveSigs,
+            installedSigners = installedSigs,
+            archiveHistory = archiveHistoryDigests,
+            installedHistory = installedHistoryDigests
+        )
+        when (signerResult.outcome) {
+            SignerCheckOutcome.MATCH -> Unit
+            SignerCheckOutcome.ROTATION_MATCH -> {
+                DiagnosticsLog.record(
+                    "Updater",
+                    "Pre-install signer check: ${signerResult.reasonCode} " +
+                        "(archive=${signerResult.archiveSignerCount}, installed=${signerResult.installedSignerCount})"
+                )
+            }
+            SignerCheckOutcome.ARCHIVE_UNAVAILABLE -> {
+                DiagnosticsLog.record(
+                    "Updater",
+                    "Pre-install signer check: ${signerResult.reasonCode} " +
+                        "(archive=${signerResult.archiveSignerCount}, installed=${signerResult.installedSignerCount}); " +
+                        "proceeding to PackageInstaller"
+                )
+            }
+            SignerCheckOutcome.INSTALLED_UNAVAILABLE,
+            SignerCheckOutcome.MISMATCH -> {
+                throw PreInstallVerificationException(
+                    signerResult.reasonCode,
+                    "${signerResult.reasonCode} " +
+                        "(archive=${signerResult.archiveSignerCount}, installed=${signerResult.installedSignerCount})"
+                )
+            }
         }
     }
 

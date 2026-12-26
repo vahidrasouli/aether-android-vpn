@@ -684,9 +684,11 @@ class UpdateActivity : AppCompatActivity() {
                 expectedSha256 = delta?.targetApkSha256
             )
             result.onFailure { err ->
+                val reasonCode = (err as? UpdateManager.PreInstallVerificationException)?.reasonCode
                 UpdateInstallStateStore.onInstallStatus(
                     PackageInstaller.STATUS_FAILURE,
-                    err.message
+                    err.message,
+                    reasonCode
                 )
             }
         }
@@ -715,7 +717,11 @@ class UpdateActivity : AppCompatActivity() {
                 binding.progressUpdateDownload.isIndeterminate = false
                 binding.progressUpdateDownload.visibility = View.GONE
                 binding.tvUpdateStageLabel.visibility = View.VISIBLE
-                binding.tvUpdateStageLabel.text = "Install failed"
+                binding.tvUpdateStageLabel.text = if (!installState.failureReasonCode.isNullOrBlank()) {
+                    "Install failed (${installState.failureReasonCode})"
+                } else {
+                    "Install failed"
+                }
                 binding.tvUpdateStatus.text =
                     installState.statusMessage ?: "Installation failed. Tap Install Update to retry."
                 val cachedApk = pendingInstallApkFile

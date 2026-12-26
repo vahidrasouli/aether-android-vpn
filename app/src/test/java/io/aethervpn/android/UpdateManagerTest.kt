@@ -1444,4 +1444,101 @@ class UpdateManagerTest {
             runCatching { server.close() }
         }
     }
+
+    @Test
+    fun compareSignerDigestsHandlesSameMismatchEmptyAndRotation() {
+        val certA = UpdateManager.sha256DigestHex("cert-a".toByteArray())
+        val certB = UpdateManager.sha256DigestHex("cert-b".toByteArray())
+        val certC = UpdateManager.sha256DigestHex("cert-c".toByteArray())
+
+        // Same signer set
+        val same = UpdateManager.compareSignerDigests(setOf(certA), setOf(certA))
+        assertEquals(UpdateManager.SignerCheckOutcome.MATCH, same.outcome)
+        assertEquals("apk_signer_match", same.reasonCode)
+        assertEquals(1, same.archiveSignerCount)
+        assertEquals(1, same.installedSignerCount)
+
+        // Proven mismatch
+        val mismatch = UpdateManager.compareSignerDigests(setOf(certA), setOf(certB))
+        assertEquals(UpdateManager.SignerCheckOutcome.MISMATCH, mismatch.outcome)
+        assertEquals("apk_signer_mismatch", mismatch.reasonCode)
+        assertEquals(1, mismatch.archiveSignerCount)
+        assertEquals(1, mismatch.installedSignerCount)
+
+        // Empty archive -> archive_signers_unavailable
+        val emptyArchive = UpdateManager.compareSignerDigests(emptySet(), setOf(certA))
+        assertEquals(UpdateManager.SignerCheckOutcome.ARCHIVE_UNAVAILABLE, emptyArchive.outcome)
+        assertEquals("archive_signers_unavailable", emptyArchive.reasonCode)
+        assertEquals(0, emptyArchive.archiveSignerCount)
+        assertEquals(1, emptyArchive.installedSignerCount)
+
+        // Empty installed -> installed_signers_unavailable (fail-closed)
+        val emptyInstalled = UpdateManager.compareSignerDigests(setOf(certA), emptySet())
+        assertEquals(UpdateManager.SignerCheckOutcome.INSTALLED_UNAVAILABLE, emptyInstalled.outcome)
+        assertEquals("installed_signers_unavailable", emptyInstalled.reasonCode)
+        assertEquals(1, emptyInstalled.archiveSignerCount)
+        assertEquals(0, emptyInstalled.installedSignerCount)
+
+        // Rotation: archive signed with new cert B, whose history contains installed cert A
+        val rotationFromArchiveHistory = UpdateManager.compareSignerDigests(
+            archiveSigners = setOf(certB),
+            installedSigners = setOf(certA),
+            archiveHistory = setOf(certA, certB),
+            installedHistory = setOf(certA)
+        )
+        assertEquals(UpdateManager.SignerCheckOutcome.ROTATION_MATCH, rotationFromArchiveHistory.outcome)
+        assertEquals("apk_signer_rotation_match", rotationFromArchiveHistory.reasonCode)
+        assertEquals(1, rotationFromArchiveHistory.archiveSignerCount)
+        assertEquals(1, rotationFromArchiveHistory.installedSignerCount)
+
+        // Rotation: installed history contains archive cert B
+        val rotationFromInstalledHistory = UpdateManager.compareSignerDigests(
+            archiveSigners = setOf(certB),
+            installedSigners = setOf(certC),
+            archiveHistory = emptySet(),
+            installedHistory = setOf(certB, certC)
+        )
+        assertEquals(UpdateManager.SignerCheckOutcome.ROTATION_MATCH, rotationFromInstalledHistory.outcome)
+        assertEquals("apk_signer_rotation_match", rotationFromInstalledHistory.reasonCode)
+    }
+
+    @Test
+    fun extractSignerDigestsUsesPrimaryHistoryThenLegacyFallback() {
+        val rawA = "cert-primary".toByteArray()
+        val rawB = "cert-history".toByteArray()
+        val rawC = "cert-legacy".toByteArray()
+        val digA = UpdateManager.sha256DigestHex(rawA)
+        val digB = UpdateManager.sha256DigestHex(rawB)
+        val digC = UpdateManager.sha256DigestHex(rawC)
+
+        assertEquals(
+            setOf(digA),
+            UpdateManager.extractSignerDigestsWithFallback(listOf(rawA), listOf(rawB), listOf(rawC))
+        )
+        assertEquals(
+            setOf(digB),
+            UpdateManager.extractSignerDigestsWithFallback(emptyList(), listOf(rawB), listOf(rawC))
+        )
+        assertEquals(
+            setOf(digC),
+            UpdateManager.extractSignerDigestsWithFallback(null, listOf(ByteArray(0)), listOf(rawC))
+        )
+        assertTrue(
+            UpdateManager.extractSignerDigestsWithFallback(null, emptyList(), null).isEmpty()
+        )
+    }
+
+    @Test
+    fun installStateStoreTracksAndClearsFailureReasonCode() {
+        io.aethervpn.android.core.UpdateInstallStateStore.onInstallStatus(
+            android.content.pm.PackageInstaller.STATUS_FAILURE,
+            "apk_signer_mismatch (archive=1, installed=1)",
+            "apk_signer_mismatch"
+        )
+        val failed = io.aethervpn.android.core.UpdateInstallStateStore.state.value
+        assertEquals("apk_signer_mismatch", failed.failureReasonCode)
+
+        io.aethervpn.android.core.UpdateInstallStateStore.beginInstalling()
+        assertNull(io.aethervpn.android.core.UpdateInstallStateStore.state.value.failureReasonCode)
+    }
 }
