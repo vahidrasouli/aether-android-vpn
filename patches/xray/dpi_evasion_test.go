@@ -3167,6 +3167,17 @@ func TestDpiEvasionAlertImmediateFallbackAndWindowThreshold(t *testing.T) {
 		t.Fatalf("expected window threshold=2 to flush and record ttlFails=1, got win=%d ttlFails=%d", winCount2, ttlFails2)
 	}
 
+	// Reset throttled log state so prior tests do not suppress this assertion's output.
+	dpiEvasionLogMu.Lock()
+	origLogState := dpiEvasionLogState
+	dpiEvasionLogState = make(map[string]*dpiEvasionLogBucket)
+	dpiEvasionLogMu.Unlock()
+	defer func() {
+		dpiEvasionLogMu.Lock()
+		dpiEvasionLogState = origLogState
+		dpiEvasionLogMu.Unlock()
+	}()
+
 	// Capture stderr to verify reason=alert_immediate on the very 1st alert.
 	origStderr := os.Stderr
 	r, w, err := os.Pipe()
