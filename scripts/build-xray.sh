@@ -42,8 +42,21 @@ if [ -d "${DPI_PATCH_DIR}" ]; then
     exit 1
   fi
   echo "[*] Applying modular DPI Evasion patch..."
-  cp -f "${DPI_PATCH_DIR}/dpi_evasion.go" "transport/internet/dpi_evasion.go"
-  cp -f "${DPI_PATCH_DIR}/dpi_evasion_test.go" "transport/internet/dpi_evasion_test.go"
+  shopt -s nullglob
+  DPI_GO_FILES=("${DPI_PATCH_DIR}"/dpi_*.go)
+  DPI_TEST_FILES=("${DPI_PATCH_DIR}"/dpi_*_test.go)
+  shopt -u nullglob
+  if [ ${#DPI_GO_FILES[@]} -eq 0 ]; then
+    echo "[!] ERROR: No patches/xray/dpi_*.go files found!" >&2
+    exit 1
+  fi
+  if [ ${#DPI_TEST_FILES[@]} -eq 0 ]; then
+    echo "[!] ERROR: No patches/xray/dpi_*_test.go files found!" >&2
+    exit 1
+  fi
+  cp -f "${DPI_GO_FILES[@]}" "transport/internet/"
+  cp -f "${DPI_TEST_FILES[@]}" "transport/internet/"
+  echo "[*] Copied ${#DPI_GO_FILES[@]} Go file(s) (incl. ${#DPI_TEST_FILES[@]} test file(s)) into transport/internet/."
   if git apply --reverse --check "${DPI_PATCH_DIR}/apply-hook.patch" >/dev/null 2>&1; then
     echo "[*] DPI Evasion hook already applied."
   elif git apply --check "${DPI_PATCH_DIR}/apply-hook.patch" >/dev/null 2>&1; then
