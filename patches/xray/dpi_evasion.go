@@ -4654,7 +4654,6 @@ func newPrewarmConnPool() *prewarmConnPool {
 		strategies: make(map[prewarmKey]*prewarmStrategy),
 		inFlight:   make(map[prewarmKey]int),
 		sem:        make(chan struct{}, dpiEvasionPrewarmMaxInFlight),
-		wrapFn:     wrapDpiEvasion,
 	}
 }
 
@@ -4869,6 +4868,8 @@ func (p *prewarmConnPool) schedulePrewarm(netKey, host, dialAddr, spec string, e
 		wrapped := conn
 		if p.wrapFn != nil {
 			wrapped = p.wrapFn(conn, spec)
+		} else {
+			wrapped = wrapDpiEvasion(conn, spec)
 		}
 		p.mu.Lock()
 		if dpiEvasionNetEpoch.Load() != epoch || len(p.conns[k]) >= p.maxPerKey {
