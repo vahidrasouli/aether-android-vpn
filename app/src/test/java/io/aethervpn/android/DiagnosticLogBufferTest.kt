@@ -209,6 +209,26 @@ class DiagnosticLogBufferTest {
     }
 
     @Test
+    fun sessionNetworkCapturedFromStartupLineOverridesUploadNetwork() {
+        val buf = DiagnosticLogBuffer(startAsyncConsumer = false)
+        buf.appendSync(
+            "Xray",
+            "Starting xray-core on 127.0.0.1:1825 [dpiEvasion=dns.auto.chatgpt.com] [iface=rmnet0 netType=cellular epoch=1]",
+            1000L
+        )
+        val captured = buf.sessionNetwork()
+        assertEquals(Triple("cellular", "rmnet0", 0), captured)
+        assertEquals("cellular" to "rmnet0", DiagnosticLogBuffer.parseStartupNetwork(
+            "Starting xray-core on 127.0.0.1:1825 [dpiEvasion=auto] [iface=rmnet0 netType=cellular epoch=2]"
+        ))
+        assertEquals(null, DiagnosticLogBuffer.parseStartupNetwork(
+            "Starting xray-core on 127.0.0.1:1825 [dpiEvasion=auto] [iface=- netType=- epoch=0]"
+        ))
+        buf.clear()
+        assertEquals(null, buf.sessionNetwork())
+    }
+
+    @Test
     fun uploadStatusFormatsSuccessAndFailureBadgesCleanly() {
         val ok = LogUploadStatus(
             success = true,

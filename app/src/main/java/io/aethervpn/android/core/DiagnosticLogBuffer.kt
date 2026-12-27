@@ -230,6 +230,15 @@ class DiagnosticLogBuffer(
         private val PORT_SUFFIX_REGEX = Regex(":(\\d{2,5})\\b")
         private val DURATION_REGEX = Regex("\\b\\d+(?:\\.\\d+)?(?:µs|us|ms|ns|s)\\b")
         private val MULTI_SPACE_REGEX = Regex("\\s+")
+        private val STARTUP_NET_REGEX = Regex("\\[iface=([^\\s\\]]+)\\s+netType=([^\\s\\]]+)")
+
+        internal fun parseStartupNetwork(message: String): Pair<String, String>? {
+            val m = STARTUP_NET_REGEX.find(message) ?: return null
+            val iface = m.groupValues[1].trim().takeIf { it.isNotEmpty() && it != "-" } ?: ""
+            val netType = m.groupValues[2].trim().lowercase(Locale.US).takeIf { it.isNotEmpty() && it != "-" } ?: ""
+            if (iface.isEmpty() && netType.isEmpty()) return null
+            return netType to iface
+        }
 
         fun redactSecrets(message: String): String {
             var clean = message
@@ -330,6 +339,12 @@ class DiagnosticLogBuffer(
     private val ring = ArrayDeque<DiagnosticLogEntry>(maxEntries)
     private var firstHopsMeasuredPinned = false
     private var sessionStartMs: Long = System.currentTimeMillis()
+    @Volatile
+    private var sessionNetType: String = ""
+    @Volatile
+    private var sessionIface: String = ""
+    @Volatile
+    private var sessionMtu: Int = 0
     private var lastEmitMs: Long = 0L
     private var lastNoisyPattern: String? = null
 
@@ -379,6 +394,13 @@ class DiagnosticLogBuffer(
         synchronized(lock) {
             if (ring.isEmpty() && pinnedStartup.isEmpty()) {
                 sessionStartMs = nowMs
+            }
+
+            if (lower.contains("starting xray-core")) {
+                parseStartupNetwork(clean)?.let { (parsedType, parsedIface) ->
+                    if (parsedType.isNotEmpty()) sessionNetType = parsedType
+                    if (parsedIface.isNotEmpty()) sessionIface = parsedIface
+                }
             }
 
             // Pin key startup lines + first hops-measured so they are never evicted.
@@ -494,12 +516,29 @@ class DiagnosticLogBuffer(
         }
     }
 
+    fun recordSessionNetwork(netType: String, iface: String, mtu: Int = 0) {
+        if (netType.isNotBlank()) sessionNetType = netType.trim().lowercase(Locale.US)
+        if (iface.isNotBlank()) sessionIface = iface.trim()
+        if (mtu > 0) sessionMtu = mtu
+    }
+
+    /** Returns the session-start (netType, iface, mtu), or null if none was captured. */
+    fun sessionNetwork(): Triple<String, String, Int>? {
+        val t = sessionNetType
+        val i = sessionIface
+        if (t.isEmpty() && i.isEmpty()) return null
+        return Triple(t, i, sessionMtu)
+    }
+
     fun clear() = synchronized(lock) {
         pinnedStartup.clear()
         ring.clear()
         firstHopsMeasuredPinned = false
         lastNoisyPattern = null
         sessionStartMs = System.currentTimeMillis()
+        sessionNetType = ""
+        sessionIface = ""
+        sessionMtu = 0
         lastEmitMs = 0L
         _entriesFlow.value = emptyList()
     }

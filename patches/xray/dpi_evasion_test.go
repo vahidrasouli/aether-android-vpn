@@ -1645,12 +1645,14 @@ func TestDpiEvasionReadDoesNotCallWorkedOnDecoyServerHello(t *testing.T) {
 		t.Fatalf("small post-ServerHello read must not call worked() before sustained progress: bad=%d ttlFails=%d verified=%t",
 			bad3Mid, ttlFails3Mid, verified3Mid)
 	}
-	// Sustained RX past dpiEvasionConfirmedMinRxBytes triggers worked() and clears counters.
+	// Handshake-flight-sized RX alone (without TX >= dpiEvasionConfirmedMinTxBytes) must not call worked().
 	bigBuf := make([]byte, dpiEvasionConfirmedMinRxBytes)
 	c3.Conn = &fakeReadConn{data: bigBuf}
+	c3.txBytes.Store(dpiEvasionConfirmedMinTxBytes)
 	if _, err := c3.Read(bigBuf); err != nil {
 		t.Fatalf("unexpected sustained Read error: %v", err)
 	}
+	c3.stopVerdictTimer()
 	dpiEvasionDropCache.mu.Lock()
 	e3 := dpiEvasionDropCache.entries[host3]
 	bad3, ttlFails3, verified3 := e3.bad, e3.ttlFails, e3.ttlVerified
@@ -3782,32 +3784,60 @@ func TestDpiEvasionSustainedProgressWorked(t *testing.T) {
 		t.Fatalf("alive duration alone must not set ttlVerified=true")
 	}
 
-	// Case C: Real RX progress >= dpiEvasionConfirmedMinRxBytes confirms worked().
-	cRx := &decoySniConn{
-		Conn:          &fakeReadConn{data: append(append([]byte{}, serverHello...), bytes.Repeat([]byte{0xcc}, dpiEvasionConfirmedMinRxBytes)...)},
+	// Case C: Handshake-flight-sized RX/TX (16 KiB RX, 4 KiB TX — above old 8 KiB/4 KiB limits)
+	// must NOT call worked() because PQ TLS 1.3 handshake flights alone can hit those sizes.
+	cFlight := &decoySniConn{
+		Conn:          &fakeReadConn{data: append(append([]byte{}, serverHello...), bytes.Repeat([]byte{0xcc}, 16384)...)},
 		host:          host,
 		sni:           "chatgpt.com",
 		allowFallback: true,
 		openedAt:      time.Now(),
 	}
-	cRx.attempt.Store(&decoyAttempt{
+	cFlight.txBytes.Store(4096)
+	cFlight.attempt.Store(&decoyAttempt{
 		host: host, sni: "chatgpt.com", drop: "ttl", ttl: 10, hops: 14,
 		decoySid: decoySid, realSid: realSid, sentAt: time.Now(),
 	})
-	bigBuf := make([]byte, dpiEvasionConfirmedMinRxBytes+len(serverHello)+64)
-	if _, err := cRx.Read(bigBuf); err != nil {
-		t.Fatalf("unexpected sustained-rx Read error: %v", err)
+	defer cFlight.stopVerdictTimer()
+	flightBuf := make([]byte, 20000)
+	if _, err := cFlight.Read(flightBuf); err != nil {
+		t.Fatalf("unexpected flight Read error: %v", err)
 	}
-	if !cRx.workedRecorded.Load() {
-		t.Fatalf("expected rx >= dpiEvasionConfirmedMinRxBytes to call worked()")
+	if cFlight.workedRecorded.Load() {
+		t.Fatalf("handshake-flight-only bytes (16 KiB rx / 4 KiB tx) must NOT call worked()")
+	}
+
+	// Case D: Real post-handshake progress (BOTH rx >= 32 KiB AND tx >= 8 KiB) confirms worked().
+	cBoth := &decoySniConn{
+		Conn:          &fakeReadConn{data: append(append([]byte{}, serverHello...), bytes.Repeat([]byte{0xdd}, dpiEvasionConfirmedMinRxBytes)...)},
+		host:          host,
+		sni:           "chatgpt.com",
+		allowFallback: true,
+		openedAt:      time.Now(),
+	}
+	cBoth.txBytes.Store(dpiEvasionConfirmedMinTxBytes)
+	cBoth.attempt.Store(&decoyAttempt{
+		host: host, sni: "chatgpt.com", drop: "ttl", ttl: 10, hops: 14,
+		decoySid: decoySid, realSid: realSid, sentAt: time.Now(),
+	})
+	defer cBoth.stopVerdictTimer()
+	bigBuf := make([]byte, dpiEvasionConfirmedMinRxBytes+len(serverHello)+64)
+	if _, err := cBoth.Read(bigBuf); err != nil {
+		t.Fatalf("unexpected sustained-both Read error: %v", err)
+	}
+	if !cBoth.workedRecorded.Load() {
+		t.Fatalf("expected rx >= %d AND tx >= %d to call worked()", dpiEvasionConfirmedMinRxBytes, dpiEvasionConfirmedMinTxBytes)
 	}
 	dpiEvasionDropCache.mu.RLock()
-	eAfterRx, _ := dpiEvasionDropCache.entryLocked(host)
-	verifiedAfterRx := eAfterRx.ttlVerified
+	eAfterBoth, _ := dpiEvasionDropCache.entryLocked(host)
+	verifiedAfterBoth := eAfterBoth.ttlVerified
 	dpiEvasionDropCache.mu.RUnlock()
-	if !verifiedAfterRx {
-		t.Fatalf("expected ttlVerified=true after sustained rx progress")
+	if !verifiedAfterBoth {
+		t.Fatalf("expected ttlVerified=true after sustained rx+tx progress")
 	}
+	// Ensure short-close and alive-only timers do not leak in test.
+	cShort.stopVerdictTimer()
+	cAlive.stopVerdictTimer()
 }
 
 func TestDpiEvasionRTTSettleFloorAndDecoyQueueDrain(t *testing.T) {
@@ -3999,6 +4029,100 @@ func TestDpiEvasionReadErrorShortConfirmedCloseEscalatesToPlain(t *testing.T) {
 	}
 	if bypass, reason := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); !bypass || reason != "short_confirmed_close" {
 		t.Fatalf("expected short confirmed close exhaustion to escalate to plain (short_confirmed_close), got bypass=%t reason=%q", bypass, reason)
+	}
+}
+
+func TestDpiEvasionConfirmedStalledTimerEscalatesWithoutClose(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	origLogLvl := dpiEvasionLogLevelVal.Load()
+	dpiEvasionLogLevelVal.Store(dpiLogDebug)
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+		dpiEvasionLogLevelVal.Store(origLogLvl)
+	}()
+
+	waitForFlag := func(flag *atomic.Bool, label string) {
+		t.Helper()
+		deadline := time.Now().Add(500 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			if flag.Load() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", label)
+	}
+
+	host := "104.18.32.53"
+	runStalled := func(drop string) *decoySniConn {
+		c := &decoySniConn{
+			Conn:          &fakeReadConn{},
+			host:          host,
+			sni:           "chatgpt.com",
+			allowFallback: true,
+			openedAt:      time.Now(),
+		}
+		att := &decoyAttempt{
+			host: host, sni: "chatgpt.com", drop: drop, ttl: 10, hops: 14,
+			sentAt: time.Now(),
+		}
+		c.attempt.Store(att)
+		c.handshakeConfirmed.Store(true)
+		c.rxBytes.Store(4096)
+		c.txBytes.Store(1024)
+		// Lingering/half-closed connection: neither Read(err) nor Close() is called.
+		c.startConfirmedProgressTimer(att, 20*time.Millisecond)
+		waitForFlag(&c.sslFailLogged, "proactive ssl-fail")
+		waitForFlag(&c.connTraceLogged, "proactive Debug conn-trace")
+		if c.workedRecorded.Load() {
+			t.Fatalf("stalled confirmed conn must not record worked")
+		}
+		return c
+	}
+
+	c1 := runStalled("ipopt")
+	if bypass, _ := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); bypass {
+		t.Fatalf("single stalled confirmed conn must not trigger plain fallback")
+	}
+	c2 := runStalled("ipopt")
+	if dpiEvasionMD5Supported() {
+		_ = runStalled("md5")
+		_ = runStalled("md5")
+	}
+	if bypass, reason := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); !bypass || reason != "short_confirmed_close" {
+		t.Fatalf("expected stalled confirmed conns to escalate to plain without Close(), got bypass=%t reason=%q", bypass, reason)
+	}
+	c1.stopVerdictTimer()
+	c2.stopVerdictTimer()
+
+	// Healthy sustained connection cancels the timer and must NOT escalate.
+	healthyHost := "104.18.32.54"
+	cHealthy := &decoySniConn{
+		Conn:          &fakeReadConn{},
+		host:          healthyHost,
+		sni:           "chatgpt.com",
+		allowFallback: true,
+		openedAt:      time.Now(),
+	}
+	attHealthy := &decoyAttempt{
+		host: healthyHost, sni: "chatgpt.com", drop: "ipopt", ttl: 10, hops: 14,
+		sentAt: time.Now(),
+	}
+	cHealthy.attempt.Store(attHealthy)
+	cHealthy.handshakeConfirmed.Store(true)
+	cHealthy.startConfirmedProgressTimer(attHealthy, 25*time.Millisecond)
+	cHealthy.rxBytes.Store(dpiEvasionConfirmedMinRxBytes)
+	cHealthy.txBytes.Store(dpiEvasionConfirmedMinTxBytes)
+	if !cHealthy.maybeRecordWorked(attHealthy, "tls_sustained_progress") {
+		t.Fatalf("expected healthy sustained conn to record worked()")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if cHealthy.sslFailLogged.Load() {
+		t.Fatalf("healthy sustained conn must not log ssl-fail after worked()")
+	}
+	if bypass, _ := dpiEvasionDropCache.shouldBypassPlain(healthyHost, "auto"); bypass {
+		t.Fatalf("healthy sustained conn must not escalate to plain")
 	}
 }
 

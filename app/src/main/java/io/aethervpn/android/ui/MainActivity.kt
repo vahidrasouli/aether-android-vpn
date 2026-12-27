@@ -790,18 +790,21 @@ class MainActivity : AppCompatActivity() {
         } ?: cfg.protocol.label
         val chain = io.aethervpn.android.core.ChainOrchestrator.formatTopology(cfg, activeProfile)
 
+        val sessionNet = DiagnosticLogBuffer.shared.sessionNetwork()
         val cm = getSystemService(ConnectivityManager::class.java)
         val activeNet = cm?.activeNetwork
         val caps = activeNet?.let { cm.getNetworkCapabilities(it) }
         val linkProps = activeNet?.let { cm.getLinkProperties(it) }
-        val netType = when {
+        val fallbackNetType = when {
             caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
             caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cellular"
             caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
             else -> "unknown"
         }
-        val iface = linkProps?.interfaceName ?: "-"
-        val mtu = cfg.effectiveTunMtuForNetwork(isCellular = netType == "cellular")
+        val netType = sessionNet?.first?.takeIf { it.isNotBlank() } ?: fallbackNetType
+        val iface = sessionNet?.second?.takeIf { it.isNotBlank() } ?: linkProps?.interfaceName ?: "-"
+        val mtu = sessionNet?.third?.takeIf { it > 0 }
+            ?: cfg.effectiveTunMtuForNetwork(isCellular = netType == "cellular")
 
         val buildTag = "v${BuildConfig.VERSION_NAME}"
         val parsedDpi = if (desync.isActive) desync.parsedDecoySpec() else null
