@@ -4203,6 +4203,7 @@ func buildTestClientHelloWithPQKeyShareBeforeSNI(sni string, sidLen, pqLen int) 
 	hs[1] = byte(len(body) >> 16)
 	hs[2] = byte(len(body) >> 8)
 	hs[3] = byte(len(body))
+	copy(hs[4:], body)
 
 	rec := make([]byte, 5+len(hs))
 	rec[0] = 0x16
