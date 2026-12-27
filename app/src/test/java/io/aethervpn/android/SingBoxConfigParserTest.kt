@@ -638,18 +638,6 @@ class SingBoxConfigParserTest {
     }
 
     @Test
-    fun unsetsGoMemLimitWhileKeepingGoGc100() {
-        val defaultEnv = SingBoxEngineManager.resolveGoEnvironment(VpnConfig())
-        assertTrue(defaultEnv.containsKey("GOMEMLIMIT"))
-        assertNull(defaultEnv["GOMEMLIMIT"])
-        assertEquals("100", defaultEnv["GOGC"])
-
-        val cappedConfigEnv = SingBoxEngineManager.resolveGoEnvironment(VpnConfig(sbGoMemLimit = "96MiB", sbGoGc = "100"))
-        assertNull(cappedConfigEnv["GOMEMLIMIT"])
-        assertEquals("100", cappedConfigEnv["GOGC"])
-    }
-
-    @Test
     fun redactRuntimeConfigJsonMasksSecretsAndPreservesStructure() {
         val secretUuid = "99999999-8888-7777-6666-555555555555"
         val secretShortId = "deadbeef1234"

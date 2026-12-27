@@ -137,38 +137,6 @@ class SingBoxTuningTest {
     }
 
     @Test
-    fun singBoxEngineManagerInjectsDedicatedSbGoEnvVars() {
-        val cfg = VpnConfig(
-            goMemLimit = "24MiB",
-            goMaxProcs = "1",
-            goGc = "25",
-            sbGoMemLimit = "64MiB",
-            sbGoMaxProcs = "4",
-            sbGoGc = "100"
-        )
-        val env = SingBoxEngineManager.resolveGoEnvironment(cfg)
-        assertNull(env["GOMEMLIMIT"])
-        assertEquals("4", env["GOMAXPROCS"])
-        assertEquals("100", env["GOGC"])
-
-        val autoEnv = SingBoxEngineManager.resolveGoEnvironment(
-            cfg.copy(sbGoMemLimit = "Auto", sbGoMaxProcs = "Auto", sbGoGc = "50")
-        )
-        assertNull(autoEnv["GOMEMLIMIT"])
-        assertNull(autoEnv["GOMAXPROCS"])
-        assertEquals("50", autoEnv["GOGC"])
-    }
-
-    @Test
-    fun testAllRunnerUsesBoundedConcurrencyAndConservativeEphemeralGoCaps() {
-        val testEnv = SingBoxEngineManager.resolveEphemeralTestGoEnvironment()
-        assertEquals("24MiB", testEnv["GOMEMLIMIT"])
-        assertEquals("1", testEnv["GOMAXPROCS"])
-        assertEquals("25", testEnv["GOGC"])
-        assertEquals(6_000L, SingBoxEngineManager.EPHEMERAL_TEST_TIMEOUT_MS)
-        assertEquals(3, io.aethervpn.android.ui.SingBoxProfilesActivity.TEST_ALL_MAX_CONCURRENCY)
-    }
-
     @Test
     fun hevTunnelManagerWritesTelegramSafeTimeoutsForSingBoxOnly() {
         val mgr = io.aethervpn.android.core.HevTunnelManager(java.io.File(System.getProperty("java.io.tmpdir") ?: "."))
@@ -706,9 +674,6 @@ class SingBoxTuningTest {
         assertEquals("chatgpt.com", desyncObj.getString("sni"))
         assertEquals("8", desyncObj.getString("ttl"))
 
-        val stripped = JSONObject(DialDesyncConfig.stripFromRuntimeJson(decoyJson))
-        assertFalse(stripped.getJSONArray("outbounds").getJSONObject(0).has(DialDesyncConfig.JSON_KEY))
-
         val oobRuntime = JSONObject(SingBoxConfigParser.buildRuntimeConfig(sampleVlessUri, dialDesync = oob).getOrThrow())
         assertEquals("0,0", oobRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject(DialDesyncConfig.JSON_KEY).getString("spec"))
 
@@ -754,17 +719,8 @@ class SingBoxTuningTest {
     }
 
     @Test
-    fun dialDesyncWiresIntoRuntimeAndEphemeralTestRunnerEnv() {
+    fun dialDesyncWiresIntoSpeedTestRuntimeConfig() {
         val desync = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "chatgpt.com", decoyTtl = "10")
-        val runtimeEnv = SingBoxEngineManager.resolveGoEnvironment(VpnConfig(), desync)
-        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=10", runtimeEnv[DialDesyncConfig.ENV_VAR])
-
-        val offEnv = SingBoxEngineManager.resolveGoEnvironment(VpnConfig(), DialDesyncConfig.DEFAULT_OFF)
-        assertNull(offEnv[DialDesyncConfig.ENV_VAR])
-
-        val testEnv = SingBoxEngineManager.resolveEphemeralTestGoEnvironment(desync)
-        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=10", testEnv[DialDesyncConfig.ENV_VAR])
-
         val speedCfg = JSONObject(
             SingBoxEngineManager.buildSpeedTestRuntimeConfig(sampleVlessUri, 18999, dialDesync = desync).getOrThrow()
         )
@@ -786,7 +742,7 @@ class SingBoxTuningTest {
         assertEquals("10", parsedDnsAuto.ttl)
         assertEquals("auto", parsedDnsAuto.drop)
         assertTrue(parsedDnsAuto.dnsRedirect)
-        assertEquals("mode=decoy_sni;sni=dns.chatgpt.com;ttl=10", dnsAuto.toEnvSpec())
+        assertEquals("mode=decoy_sni;sni=dns.chatgpt.com;ttl=10", dnsAuto.toDpiEvasionSpec())
         assertTrue(dnsAuto.summaryLabel().contains("DNS redirect"))
         assertTrue(dnsAuto.summaryLabel().contains("swap"))
 
@@ -808,7 +764,7 @@ class SingBoxTuningTest {
         assertEquals("10", parsedAutoOnly.ttl)
         assertEquals("auto", parsedAutoOnly.drop)
         assertFalse(parsedAutoOnly.dnsRedirect)
-        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=10", autoOnly.toEnvSpec())
+        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=10", autoOnly.toDpiEvasionSpec())
         assertFalse(autoOnly.summaryLabel().contains("DNS redirect"))
         assertTrue(autoOnly.effectiveHelperText().contains("Keeps server IP"))
 
@@ -823,19 +779,19 @@ class SingBoxTuningTest {
         assertEquals("swap", parsedStrict.method)
         assertEquals("ttl", parsedStrict.drop)
         assertTrue(parsedStrict.strict)
-        assertEquals("mode=decoy_sni;sni=example.com;ttl=17;drop=ttl;strict=1", strictSwap.toEnvSpec())
+        assertEquals("mode=decoy_sni;sni=example.com;ttl=17;drop=ttl;strict=1", strictSwap.toDpiEvasionSpec())
 
         val oobShorthand = DialDesyncConfig(mode = DialDesyncMode.TCP_OOB, param = "oob.0,_,0")
-        assertEquals("mode=oob;spec=0,_,0", oobShorthand.toEnvSpec())
+        assertEquals("mode=oob;spec=0,_,0", oobShorthand.toDpiEvasionSpec())
         assertEquals("DS·OOB", oobShorthand.badgeLabel())
 
         val ttlShorthand = DialDesyncConfig(mode = DialDesyncMode.TTL_DESYNC, param = "ttl.1,10")
-        assertEquals("mode=ttl;spec=1,10", ttlShorthand.toEnvSpec())
+        assertEquals("mode=ttl;spec=1,10", ttlShorthand.toDpiEvasionSpec())
         assertEquals("DS·TTL", ttlShorthand.badgeLabel())
     }
 
     @Test
-    fun dialDesyncMethodAndDropEnvSpecsPreserveForRuntimeAndTests() {
+    fun dialDesyncMethodAndDropSpecsPreserveForRuntime() {
         val helloIpopt = DialDesyncConfig(
             mode = DialDesyncMode.DECOY_SNI,
             param = "hello.ipopt.example.com",
@@ -843,19 +799,15 @@ class SingBoxTuningTest {
         )
         assertEquals(
             "mode=decoy_sni;sni=example.com;ttl=10;method=hello;drop=ipopt",
-            helloIpopt.toEnvSpec()
+            helloIpopt.toDpiEvasionSpec()
         )
-        val runtimeEnv = SingBoxEngineManager.resolveGoEnvironment(VpnConfig(), helloIpopt)
-        val testEnv = SingBoxEngineManager.resolveEphemeralTestGoEnvironment(helloIpopt)
-        assertEquals(helloIpopt.toEnvSpec(), runtimeEnv[DialDesyncConfig.ENV_VAR])
-        assertEquals(helloIpopt.toEnvSpec(), testEnv[DialDesyncConfig.ENV_VAR])
 
         val getDecoy = DialDesyncConfig(
             mode = DialDesyncMode.DECOY_SNI,
             param = "get.12.chatgpt.com",
             decoyTtl = "10"
         )
-        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=12;method=get;drop=ttl", getDecoy.toEnvSpec())
+        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=12;method=get;drop=ttl", getDecoy.toDpiEvasionSpec())
 
         val md5Note = DialDesyncConfig(
             mode = DialDesyncMode.DECOY_SNI,
@@ -863,8 +815,6 @@ class SingBoxTuningTest {
             decoyTtl = "10"
         )
         assertTrue(md5Note.effectiveHelperText().contains("md5 needs root"))
-        assertFalse(SingBoxEngineManager.resolveEphemeralTestGoEnvironment(null).containsKey(DialDesyncConfig.ENV_VAR))
-        assertFalse(SingBoxEngineManager.resolveEphemeralTestGoEnvironment(DialDesyncConfig.DEFAULT_OFF).containsKey(DialDesyncConfig.ENV_VAR))
 
         assertEquals(
             "strict.dns.hello.17.example.com",

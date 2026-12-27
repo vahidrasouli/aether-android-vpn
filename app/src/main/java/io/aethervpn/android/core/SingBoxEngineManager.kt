@@ -311,23 +311,6 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             return SINGBOX_CONN_PREFIX_REGEX.replace(noAnsi, "").trim()
         }
 
-        internal fun resolveGoEnvironment(
-            config: VpnConfig,
-            dialDesync: DialDesyncConfig? = null
-        ): Map<String, String?> {
-            val env = linkedMapOf<String, String?>()
-            // Unset GOMEMLIMIT so Go's GC never pauses TCP streams during downloads.
-            env["GOMEMLIMIT"] = null
-            env["GOGC"] = config.sbGoGc.ifBlank { "100" }
-            env["GOMAXPROCS"] = if (config.sbGoMaxProcs.equals("Auto", ignoreCase = true) || config.sbGoMaxProcs.isBlank()) {
-                null
-            } else {
-                config.sbGoMaxProcs
-            }
-            env[DialDesyncConfig.ENV_VAR] = dialDesync?.toEnvSpec()
-            return env
-        }
-
         internal fun queryBinaryVersion(binary: File): String? {
             return runCatching {
                 val proc = ProcessBuilder(binary.absolutePath, "version")
@@ -346,18 +329,6 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                     .joinToString(" | ")
                     .takeIf { it.isNotBlank() }
             }.getOrNull()
-        }
-
-        internal fun resolveEphemeralTestGoEnvironment(
-            dialDesync: DialDesyncConfig? = null
-        ): Map<String, String> = linkedMapOf<String, String>().apply {
-            put("GOMEMLIMIT", "24MiB")
-            put("GOMAXPROCS", "1")
-            put("GOGC", "25")
-            val spec = dialDesync?.toEnvSpec()
-            if (spec != null) {
-                put(DialDesyncConfig.ENV_VAR, spec)
-            }
         }
 
         internal const val UNSUPPORTED_PROTOCOL_ERROR =

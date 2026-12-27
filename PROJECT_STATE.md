@@ -8,7 +8,7 @@
   - **HEV SOCKS5 Tunnel** (`heiher/hev-socks5-tunnel` `2.20.0`, `libhev-socks5-tunnel.so`): TUN-to-SOCKS5 (`127.0.0.1:1819`), `TProxyService` JNI.
   - **Psiphon Tunnel Core** (`scripts/build-psiphon.sh`, Go `1.26.3`): `libpsiphon-tunnel-core.so` executed via `execve()`, patched with `FRONTED-MEEK-CDN-OSSH`, S3/inproxy support.
   - **Xray-core Engine** (`scripts/build-xray.sh`, `XTLS/Xray-core` `v26.12.22`, Go `1.27`): Primary ARM64 proxy core (`libxray.so`) with modular `dpiEvasion` patch (`patches/xray/`), `type=xhttp` (`packet-up`), `tls`/`reality`, `fp`, `alpn`, `dns.` redirect, and split `libxray.so` delta patching (`UpdateManager.kt`/`BsPatch.kt`; CI-verified green in run `51549202843`; standalone updater removed in Phase 2 `b221`). Pinned across minor builds for deterministic APK `bsdiff` deltas with config-driven `dpi_evasion`.
-  - **Sing-box Legacy Core** (`scripts/build-singbox.sh`, `v1.12.25`): `[LIMITATION/ASSUMPTION]` Removal to leave `Xray-core` as sole proxy core is requested, **but not yet removed in repo code/CI** (`libsing-box.so`, `scripts/build-singbox.sh`, `patches/sing-box/dial-desync/`, and `SingBoxEngineManager.kt` fallback with `[SingBox]` tags are still present on `main` @ `af14f7a`).
+  - **Sing-box Legacy Core** (`v1.12.25`): Removed from active tree (`patches/sing-box/` and `scripts/build-singbox.sh` deleted; `Xray-core` `v26.12.22` is sole proxy core). Internal Kotlin class names (`SingBoxEngineManager.kt`, etc.) and `DialDesyncConfig.ENV_VAR` env-scrubbing remain for compatibility.
   - **Soar DNS Tunnel** (`scripts/build-soar.sh`, `soar-rs-wrapper/`, Rust `getlantern/soar-rs` @ `062dab3`, Apache-2.0): `libsoar.so` ARM64 DNS tunnel wrapper (16KB ELF aligned, 2-worker Tokio RT; CI-verified green in run `50828411030`; legacy Go `soar-wrapper/` removed).
 - **CI/CD**: `.github/workflows/android-build.yml` (Gradle `8.9`, JDK 17, NDK `26.3.11579264`, `cargo-ndk 3.5.4`, rolling `debug-latest` pre-releases + tag-gated `v*` releases).
 
@@ -106,7 +106,7 @@
 - **Known Limitations / Unverified Areas**:
   - `gradle/wrapper/gradle-wrapper.jar` is not committed in `gradle/wrapper/` (CI uses `gradle/actions/setup-gradle@v4` with Gradle `8.9`; local builds require pre-installed Gradle `8.9` or bootstrapping the wrapper).
   - `docs/README.md` and `docs/VERIFICATION_AND_LIMITATIONS.md` reflect pre-Xray-core/Psiphon architecture and need updating if used as user-facing docs.
-  - `[LIMITATION/ASSUMPTION]` Legacy `libsing-box.so` / `scripts/build-singbox.sh` / `[SingBox]` fallback removal is requested by policy but has not yet been executed in repository code or `.github/workflows/android-build.yml`.
+  - `[LIMITATION/ASSUMPTION]` Legacy `patches/sing-box/` and `scripts/build-singbox.sh` are removed; only internal Kotlin `SingBox*` class names and `DialDesyncConfig.ENV_VAR` env scrubbing remain for compatibility.
   - `[LIMITATION/ASSUMPTION]` Automated device benchmark metrics (`scripts/benchmark-device.sh`, Always-On Lockdown) remain manual outside CI.
   - `arti-client` (Tor) remains excluded (`default-features = false`) for APK/RAM efficiency; Zero Trust OTP UI is not wired.
 
@@ -114,6 +114,5 @@
 - Pending on-device verification for `b252`: Wi-Fi Debug 60s same profile as `b251`; expect no disconnect churn and check `prewarm-pool` discard reason counts; then `Warn`. Also check split-delta `stage=`/`reason=` if fallback occurs, and chain mode `dpiEvasion=bypassed(chain)`.
 - Pending acceptance: in-app delta update from `b223` (manually installed full APK after predicted `b222→b223` bootstrap failure) to the next published build, reaching the Android installer prompt and installing successfully. Changed-Xray two-patch split remains unproven on device.
 - Runtime log check on device (`b216`+) to confirm `churn_close` on healthy transfers no longer triggers `fallback-plain` (`ttl_s=600`).
-- Remove legacy `libsing-box.so`, `scripts/build-singbox.sh`, `patches/sing-box/`, and `SingBoxEngineManager` fallback if permanent sing-box removal is confirmed on `main`.
 - `[LIMITATION/ASSUMPTION]` Run remaining physical ARM64 benchmarks (`scripts/benchmark-device.sh`) and end-to-end split-delta hardware verification on device.
 - Sync `README.md` / `docs/` with the current Xray-core `v26.12.22`, Aether `v2.5.0`, Psiphon, `soar-rs`, and `UpdateManager` architecture when preparing the next release tag.

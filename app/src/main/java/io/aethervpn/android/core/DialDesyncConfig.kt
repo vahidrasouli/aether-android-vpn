@@ -104,41 +104,6 @@ data class DialDesyncConfig(
     }
 
     /**
-     * Formats the runtime environment variable spec consumed by `patches/sing-box/dial-desync/dial_desync.go`.
-     * Returns null when mode is Off or Inherit.
-     */
-    fun toEnvSpec(): String? = when (mode) {
-        DialDesyncMode.DECOY_SNI -> {
-            val parsed = parsedDecoySpec()
-            buildString {
-                append("mode=decoy_sni;sni=")
-                if (parsed.dnsRedirect) {
-                    append("dns.")
-                }
-                append(parsed.sni)
-                append(";ttl=")
-                append(parsed.ttl)
-                if (parsed.method != "swap") {
-                    append(";method=")
-                    append(parsed.method)
-                }
-                if (parsed.drop != "auto") {
-                    append(";drop=")
-                    append(parsed.drop)
-                }
-                if (parsed.strict) {
-                    append(";strict=1")
-                }
-            }
-        }
-        DialDesyncMode.TCP_OOB ->
-            "mode=oob;spec=${normalizedParam().removePrefix("oob.")}"
-        DialDesyncMode.TTL_DESYNC ->
-            "mode=ttl;spec=${normalizedParam().removePrefix("ttl.")}"
-        DialDesyncMode.OFF, DialDesyncMode.INHERIT -> null
-    }
-
-    /**
      * Emits the structured `dial_desync` JSON metadata object attached to outbound configs
      * for export, inspection, and test verification. Returns null when Off or Inherit.
      */
@@ -412,26 +377,6 @@ data class DialDesyncConfig(
                 obj.optString("ttl").ifBlank { DEFAULT_TTL_VALUE }
             }
             return DialDesyncConfig(mode = mode, param = param.trim(), decoyTtl = ttl.trim())
-        }
-
-        /**
-         * Strips the app-level `dial_desync` JSON field before handing config files to
-         * `libsing-box.so` (which decodes options strictly without unknown fields).
-         * Runtime activation is passed via [ENV_VAR].
-         */
-        fun stripFromRuntimeJson(runtimeJson: String): String {
-            if (!runtimeJson.contains("\"$JSON_KEY\"")) return runtimeJson
-            return runCatching {
-                val root = JSONObject(runtimeJson)
-                val outbounds = root.optJSONArray("outbounds")
-                if (outbounds != null) {
-                    for (i in 0 until outbounds.length()) {
-                        val ob = outbounds.optJSONObject(i) ?: continue
-                        ob.remove(JSON_KEY)
-                    }
-                }
-                root.toString(2)
-            }.getOrDefault(runtimeJson)
         }
     }
 }
