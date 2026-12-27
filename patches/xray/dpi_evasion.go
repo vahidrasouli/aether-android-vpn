@@ -3319,7 +3319,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 			e.hops = pHops
 			e.ttl = pTTL
 			e.guessed = true
-			if pDrop == "ttl" || pDrop == "frag" || (pDrop == "ipopt" && !ipv6) || (pDrop == "md5" && md5OK) {
+			if pDrop == "ttl" || pDrop == "frag" || pDrop == "frag_tcp" || (pDrop == "ipopt" && !ipv6) || (pDrop == "md5" && md5OK) {
 				e.drop = pDrop
 			}
 		}
@@ -3387,6 +3387,8 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 	chosenDrop := "ttl"
 	if e.drop == "frag" && !dc.isStruckLocked(e, "frag") {
 		chosenDrop = "frag"
+	} else if e.drop == "frag_tcp" && !dc.isStruckLocked(e, "frag_tcp") {
+		chosenDrop = "frag_tcp"
 	} else if !dc.isStruckLocked(e, "ttl") && (e.drop == "" || e.drop == "ttl") {
 		chosenDrop = "ttl"
 	} else if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
@@ -4166,7 +4168,7 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 		return "plain", usedTtl, false, false, false
 	}
 	// Do not let a stale in-flight ttl short close downgrade an already escalated strategy.
-	if curDrop == "ttl" && (e.drop == "ipopt" || e.drop == "frag" || e.drop == "md5") {
+	if curDrop == "ttl" && (e.drop == "ipopt" || e.drop == "frag" || e.drop == "frag_tcp" || e.drop == "md5") {
 		cur := e.drop
 		dc.mu.Unlock()
 		return cur, e.ttl, false, false, false
@@ -4178,6 +4180,11 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 			e.drop = "frag"
 			dc.mu.Unlock()
 			return "frag", e.ttl, true, false, false
+		}
+		if !dc.isStruckLocked(e, "frag_tcp") {
+			e.drop = "frag_tcp"
+			dc.mu.Unlock()
+			return "frag_tcp", e.ttl, true, false, false
 		}
 		if md5OK && !dc.isStruckLocked(e, "md5") {
 			e.drop = "md5"
@@ -4191,6 +4198,23 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 	}
 	if curDrop == "frag" {
 		e.struck["frag"] = true
+		if !dc.isStruckLocked(e, "frag_tcp") {
+			e.drop = "frag_tcp"
+			dc.mu.Unlock()
+			return "frag_tcp", e.ttl, true, false, false
+		}
+		if md5OK && !dc.isStruckLocked(e, "md5") {
+			e.drop = "md5"
+			dc.mu.Unlock()
+			return "md5", e.ttl, true, false, false
+		}
+		e.ttlVerified = false
+		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)
+		dc.mu.Unlock()
+		return "plain", e.ttl, true, true, false
+	}
+	if curDrop == "frag_tcp" {
+		e.struck["frag_tcp"] = true
 		if md5OK && !dc.isStruckLocked(e, "md5") {
 			e.drop = "md5"
 			dc.mu.Unlock()
@@ -4207,6 +4231,11 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 			e.drop = "frag"
 			dc.mu.Unlock()
 			return "frag", e.ttl, true, false, false
+		}
+		if !dc.isStruckLocked(e, "frag_tcp") {
+			e.drop = "frag_tcp"
+			dc.mu.Unlock()
+			return "frag_tcp", e.ttl, true, false, false
 		}
 		e.ttlVerified = false
 		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)
@@ -5630,6 +5659,9 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 	if curDrop == "frag" {
 		return c.sendFragmentedClientHello(p, skip, cachedHops)
 	}
+	if curDrop == "frag_tcp" {
+		return c.sendTcpSegmentedClientHello(p, skip, cachedHops, fragTcpSegmentDelay)
+	}
 	if curDrop == "ipopt" && c.ipv6 {
 		return c.fallback(p, "ipopt is IPv4-only")
 	}
@@ -6698,9 +6730,11 @@ func buildFakeSniDecoyHead(hello []byte, start, end int, decoySni string) (decoy
 }
 
 const (
-	fragMaxSNISegments = 4
-	fragSegmentDelay   = 2 * time.Millisecond
-	fragMaxTotalDelay  = 10 * time.Millisecond
+	fragMaxSNISegments   = 4
+	fragSegmentDelay     = 2 * time.Millisecond
+	fragMaxTotalDelay    = 10 * time.Millisecond
+	fragTcpSegmentDelay  = 25 * time.Millisecond
+	fragTcpMaxTotalDelay = 100 * time.Millisecond
 )
 
 // clientHelloSNISpan returns the [start, end) byte offsets of the ClientHello
@@ -6934,8 +6968,97 @@ func (c *decoySniConn) sendFragmentedClientHello(p []byte, skip, cachedHops int)
 		sentAt:  time.Now(),
 	}
 	c.attempt.Store(att)
-	logDpiEvasionDiag("fire-frag", "cid=%d host=%s sni=%s sni_found=%t sni_start=%d sni_end=%d cuts=%v segs=%d delay_ms=%d bytes=%d",
-		c.connID, c.host, c.sni, sniOK, sniStart, sniEnd, cuts, len(records), delayTotal.Milliseconds(), len(hello))
+	logDpiEvasionDiag("fire-frag", "cid=%d variant=tls_rec host=%s sni=%s sni_found=%t sni_start=%d sni_end=%d cuts=%v segs=%d delay_ms=%d tx=%d bytes=%d",
+		c.connID, c.host, c.sni, sniOK, sniStart, sniEnd, cuts, len(records), delayTotal.Milliseconds(), c.txBytes.Load(), len(hello))
+	return len(p), nil
+}
+
+// segmentClientHelloRaw splits the exact raw ClientHello bytes (no added TLS
+// record headers, zero decoy bytes) at ascending cuts inside the SNI hostname.
+func segmentClientHelloRaw(data []byte) (segs [][]byte, cuts []int, sniStart, sniEnd int, sniOK bool) {
+	if len(data) <= tlsRecordHeaderSize+16 || data[0] != tlsRecordHandshake {
+		return nil, nil, 0, 0, false
+	}
+	cuts, sniStart, sniEnd, sniOK = clientHelloSNICuts(data, fragMaxSNISegments)
+	if !sniOK {
+		recLen := int(binary.BigEndian.Uint16(data[3:5]))
+		if recLen < 16 || tlsRecordHeaderSize+recLen > len(data) {
+			return nil, nil, 0, 0, false
+		}
+		cuts = []int{tlsRecordHeaderSize + recLen/2}
+	}
+	prev := 0
+	for _, cut := range cuts {
+		if cut <= prev || cut >= len(data) {
+			return nil, nil, sniStart, sniEnd, sniOK
+		}
+		segs = append(segs, data[prev:cut])
+		prev = cut
+	}
+	segs = append(segs, data[prev:])
+	return segs, cuts, sniStart, sniEnd, sniOK
+}
+
+// sendTcpSegmentedClientHello writes the exact raw ClientHello stream in small
+// TCP writes split strictly inside the SNI hostname with TCP_NODELAY and a
+// bounded inter-segment delay (20-50ms range, total capped by fragTcpMaxTotalDelay).
+func (c *decoySniConn) sendTcpSegmentedClientHello(p []byte, skip, cachedHops int, segDelay time.Duration) (int, error) {
+	if skip > 0 {
+		n, err := c.Conn.Write(p[:skip])
+		if n > 0 {
+			c.txBytes.Add(int64(n))
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+	hello := p[skip:]
+	realSid, _ := tlsSessionID(hello, 0x01)
+	segs, cuts, sniStart, sniEnd, sniOK := segmentClientHelloRaw(hello)
+	var delayTotal time.Duration
+	if len(segs) < 2 {
+		n, err := c.Conn.Write(hello)
+		if n > 0 {
+			c.txBytes.Add(int64(n))
+		}
+		if err != nil {
+			return 0, err
+		}
+	} else {
+		if raw, err := c.SyscallConn(); err == nil {
+			_ = raw.Control(func(fd uintptr) {
+				_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NODELAY, 1)
+			})
+		}
+		for i, seg := range segs {
+			n, err := c.Conn.Write(seg)
+			if n > 0 {
+				c.txBytes.Add(int64(n))
+			}
+			if err != nil {
+				return 0, err
+			}
+			if i+1 < len(segs) && segDelay > 0 && delayTotal+segDelay <= fragTcpMaxTotalDelay {
+				time.Sleep(segDelay)
+				delayTotal += segDelay
+			}
+		}
+	}
+	c.phase.Store(1)
+	att := &decoyAttempt{
+		host:    c.host,
+		sni:     c.sni,
+		realSni: c.sni,
+		drop:    "frag_tcp",
+		path:    "frag_tcp",
+		ttl:     0,
+		hops:    cachedHops,
+		realSid: copyBytes(realSid),
+		sentAt:  time.Now(),
+	}
+	c.attempt.Store(att)
+	logDpiEvasionDiag("fire-frag", "cid=%d variant=tcp_seg host=%s sni=%s sni_found=%t sni_start=%d sni_end=%d cuts=%v segs=%d delay_ms=%d tx=%d bytes=%d",
+		c.connID, c.host, c.sni, sniOK, sniStart, sniEnd, cuts, len(segs), delayTotal.Milliseconds(), c.txBytes.Load(), len(hello))
 	return len(p), nil
 }
 

@@ -76,6 +76,26 @@ class UpdateManagerTest {
     }
 
     @Test
+    fun formatSplitFailureReasonClassifiesStageAndCode() {
+        val dlErr = java.io.IOException("connection reset")
+        val dl = UpdateManager.formatSplitFailureReason("download_apk_patch", dlErr)
+        assertTrue(dl.contains("stage=download_apk_patch"))
+        assertTrue(dl.contains("reason=io_error"))
+
+        val sha = UpdateManager.formatSplitFailureReason("apply", IllegalStateException("SHA-256 mismatch on reconstructed APK"))
+        assertTrue(sha.contains("stage=verify"))
+        assertTrue(sha.contains("reason=sha256_mismatch"))
+
+        val sig = UpdateManager.formatSplitFailureReason("apply", IllegalStateException("Signer certificate mismatch"))
+        assertTrue(sig.contains("stage=signer"))
+        assertTrue(sig.contains("reason=signer_mismatch"))
+
+        val base = UpdateManager.formatSplitFailureReason("apply", IllegalStateException("Base libxray.so missing for split delta"))
+        assertTrue(base.contains("stage=apply"))
+        assertTrue(base.contains("reason=missing_base_xray"))
+    }
+
+    @Test
     fun channelEndpointSelectionIsolatesDebugAndRelease() {
         assertEquals(
             "https://api.github.com/repos/vahidrasouli/aether-android-vpn/releases/tags/debug-latest",

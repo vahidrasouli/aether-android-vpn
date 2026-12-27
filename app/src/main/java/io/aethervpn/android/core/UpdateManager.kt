@@ -1462,6 +1462,29 @@ object UpdateManager {
      * reassembled APK against [targetApkSha256]. On any failure, deletes temp artifacts and leaves
      * [outputApkFile] untouched.
      */
+    internal fun formatSplitFailureReason(stage: String, err: Throwable?): String {
+        val msg = err?.message.orEmpty()
+        val lower = msg.lowercase(Locale.US)
+        val effectiveStage = when {
+            lower.contains("signer") || lower.contains("signature") -> "signer"
+            lower.contains("sha") || lower.contains("checksum") || lower.contains("integrity") || lower.contains("size mismatch") -> "verify"
+            else -> stage
+        }
+        val reason = when {
+            lower.contains("signer") || lower.contains("signature") -> "signer_mismatch"
+            lower.contains("sha") || lower.contains("checksum") || lower.contains("integrity") -> "sha256_mismatch"
+            lower.contains("size mismatch") || lower.contains("truncated") || lower.contains("content-range") -> "size_mismatch"
+            lower.contains("base libxray") || lower.contains("oldxrayrawsha256") -> "missing_base_xray"
+            lower.contains("http ") || lower.contains("status ") -> "http_error"
+            lower.contains("timeout") || lower.contains("timed out") -> "timeout"
+            lower.contains("corrupt") || lower.contains("bspatch") -> "patch_corrupt"
+            err is IOException -> "io_error"
+            else -> "unknown"
+        }
+        val detail = msg.replace('\n', ' ').trim().take(160).ifBlank { err?.javaClass?.simpleName ?: "none" }
+        return "stage=$effectiveStage reason=$reason detail=$detail"
+    }
+
     internal fun applySplitDeltaPatch(
         baseApkFile: File,
         baseXrayFile: File?,
@@ -1657,6 +1680,7 @@ object UpdateManager {
                 val totalSplitBytes = split.combinedSize
                 var apkPatchFile: File? = null
                 var xrayPatchFile: File? = null
+                var splitStage = "download_apk_patch"
                 try {
                     val apkPatchRes = downloadApk(
                         downloadUrl = split.apkNoXrayPatchDownloadUrl,
@@ -1677,6 +1701,7 @@ object UpdateManager {
                     apkPatchFile = apkPatchRes.getOrThrow()
 
                     if (!split.xrayUnchanged) {
+                        splitStage = "download_xray_patch"
                         val xrayUrl = split.xrayPatchDownloadUrl!!
                         val baseOffset = split.apkNoXrayPatchSize
                         val xrayPatchRes = downloadApk(
@@ -1699,6 +1724,7 @@ object UpdateManager {
                         xrayPatchFile = xrayPatchRes.getOrThrow()
                     }
 
+                    splitStage = "apply"
                     onStatus("Reassembling signed APK...")
                     val targetFile = File(updatesDir, safeTargetName)
                     val splitRes = withContext(Dispatchers.IO) {
@@ -1725,7 +1751,8 @@ object UpdateManager {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    DiagnosticsLog.record("Update", "Split delta failed (split_apply_failed: ${e.message})")
+                    val reason = formatSplitFailureReason(splitStage, e)
+                    DiagnosticsLog.record("Update", "Split delta failed $reason")
                     onStatus("Split delta failed, trying full delta...")
                 } finally {
                     runCatching { apkPatchFile?.delete() }

@@ -3646,11 +3646,20 @@ func TestDpiEvasionShortConfirmedCloseEscalationAndNoPoison(t *testing.T) {
 	if bypass, _ := dc.shouldBypassPlain(ipoptHost, "auto"); bypass {
 		t.Fatalf("frag escalation must be tried before plain fallback")
 	}
-	// 2b. Repeated short confirmed close on frag (md5 unsupported) escalates to plain with short TTL.
+	// 2b. Repeated short confirmed close on frag escalates to frag_tcp before md5/plain.
 	dc.recordShortConfirmedCloseFailure(ipoptHost, "frag", 10, 14, false, false)
 	d, _, fb, plain, _ = dc.recordShortConfirmedCloseFailure(ipoptHost, "frag", 10, 14, false, false)
+	if d != "frag_tcp" || !fb || plain {
+		t.Fatalf("expected repeated short close on frag -> frag_tcp, got drop=%s fb=%t plain=%t", d, fb, plain)
+	}
+	if bypass, _ := dc.shouldBypassPlain(ipoptHost, "auto"); bypass {
+		t.Fatalf("frag_tcp escalation must be tried before plain fallback")
+	}
+	// 2c. Repeated short confirmed close on frag_tcp (md5 unsupported) escalates to plain with short TTL.
+	dc.recordShortConfirmedCloseFailure(ipoptHost, "frag_tcp", 10, 14, false, false)
+	d, _, fb, plain, _ = dc.recordShortConfirmedCloseFailure(ipoptHost, "frag_tcp", 10, 14, false, false)
 	if d != "plain" || !fb || !plain {
-		t.Fatalf("expected repeated short close on frag -> plain fallback, got drop=%s fb=%t plain=%t", d, fb, plain)
+		t.Fatalf("expected repeated short close on frag_tcp -> plain fallback, got drop=%s fb=%t plain=%t", d, fb, plain)
 	}
 	if bypass, reason := dc.shouldBypassPlain(ipoptHost, "auto"); !bypass || reason != "short_confirmed_close" {
 		t.Fatalf("expected shouldBypassPlain=true reason=short_confirmed_close, got %t %q", bypass, reason)
@@ -4039,6 +4048,18 @@ func TestDpiEvasionReadErrorShortConfirmedCloseEscalatesToPlain(t *testing.T) {
 	}
 	_ = runReadFail("frag").Close()
 	_ = runReadFail("frag").Close()
+	dpiEvasionDropCache.mu.RLock()
+	eAfterFrag, _ := dpiEvasionDropCache.entryLocked(host)
+	dropAfterFrag := ""
+	if eAfterFrag != nil {
+		dropAfterFrag = eAfterFrag.drop
+	}
+	dpiEvasionDropCache.mu.RUnlock()
+	if dropAfterFrag != "frag_tcp" {
+		t.Fatalf("expected second short confirmed close on frag to escalate to frag_tcp, got %q", dropAfterFrag)
+	}
+	_ = runReadFail("frag_tcp").Close()
+	_ = runReadFail("frag_tcp").Close()
 	if dpiEvasionMD5Supported() {
 		dpiEvasionDropCache.mu.RLock()
 		e, _ := dpiEvasionDropCache.entryLocked(host)
@@ -4048,7 +4069,7 @@ func TestDpiEvasionReadErrorShortConfirmedCloseEscalatesToPlain(t *testing.T) {
 		}
 		dpiEvasionDropCache.mu.RUnlock()
 		if dropAfter != "md5" {
-			t.Fatalf("expected second short confirmed close on frag with md5 supported to escalate to md5, got %q", dropAfter)
+			t.Fatalf("expected second short confirmed close on frag_tcp with md5 supported to escalate to md5, got %q", dropAfter)
 		}
 		_ = runReadFail("md5").Close()
 		_ = runReadFail("md5").Close()
@@ -4114,6 +4135,8 @@ func TestDpiEvasionConfirmedStalledTimerEscalatesWithoutClose(t *testing.T) {
 	c2 := runStalled("ipopt")
 	c3 := runStalled("frag")
 	c4 := runStalled("frag")
+	c3b := runStalled("frag_tcp")
+	c4b := runStalled("frag_tcp")
 	if dpiEvasionMD5Supported() {
 		c5 := runStalled("md5")
 		c6 := runStalled("md5")
@@ -4127,6 +4150,8 @@ func TestDpiEvasionConfirmedStalledTimerEscalatesWithoutClose(t *testing.T) {
 	c2.stopVerdictTimer()
 	c3.stopVerdictTimer()
 	c4.stopVerdictTimer()
+	c3b.stopVerdictTimer()
+	c4b.stopVerdictTimer()
 
 	// Healthy sustained connection cancels the timer and must NOT escalate.
 	healthyHost := "104.18.32.54"
@@ -4320,6 +4345,45 @@ func TestDpiEvasionFragmentClientHelloSNISplitByteExact(t *testing.T) {
 	}
 	if !shouldLogHostWindow("wrap_bypass", "104.18.32.56", "short_confirmed_close") {
 		t.Fatalf("wrap_bypass log for different host must be emitted")
+	}
+}
+
+func TestDpiEvasionTcpSegmentedClientHelloByteExact(t *testing.T) {
+	sni := "chatgpt.com"
+	hello := buildTestClientHelloWithPQKeyShareBeforeSNI(sni, 32, 1600)
+	sniIdx := bytes.Index(hello, []byte(sni))
+	if sniIdx < 0 {
+		t.Fatalf("test ClientHello missing SNI %q", sni)
+	}
+	capConn := &captureWriteConn{}
+	c := &decoySniConn{
+		Conn:     capConn,
+		host:     "104.18.32.55",
+		sni:      sni,
+		openedAt: time.Now(),
+	}
+	written, err := c.sendTcpSegmentedClientHello(hello, 0, 14, 0)
+	if err != nil {
+		t.Fatalf("sendTcpSegmentedClientHello error: %v", err)
+	}
+	if written != len(hello) {
+		t.Fatalf("expected written=%d, got %d", len(hello), written)
+	}
+	if c.txBytes.Load() != int64(len(hello)) {
+		t.Fatalf("expected txBytes=%d, got %d", len(hello), c.txBytes.Load())
+	}
+	if len(capConn.writes) < 2 {
+		t.Fatalf("expected multiple raw TCP segments, got %d", len(capConn.writes))
+	}
+	var joined []byte
+	for _, seg := range capConn.writes {
+		joined = append(joined, seg...)
+	}
+	if !bytes.Equal(joined, hello) {
+		t.Fatalf("raw TCP segmented ClientHello mismatch: got %d bytes, want %d", len(joined), len(hello))
+	}
+	if att := c.attempt.Load(); att == nil || att.drop != "frag_tcp" {
+		t.Fatalf("expected attempt.drop=frag_tcp, got %+v", att)
 	}
 }
 
