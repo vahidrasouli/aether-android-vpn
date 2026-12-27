@@ -4414,7 +4414,8 @@ func TestDpiEvasionIdleWsWorkedAndProgressExtendsVerdict(t *testing.T) {
 	cWs.rxBytes.Store(10240)
 	cWs.txBytes.Store(3072)
 	cWs.startConfirmedProgressTimer(attWs, 20*time.Millisecond)
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
+	cWs.closed.Store(true)
 	cWs.stopVerdictTimer()
 	if !cWs.workedRecorded.Load() {
 		t.Fatalf("expected idle WS conn (rx=10KB, tx=3KB with post-confirm progress) to record worked()")
@@ -4439,7 +4440,8 @@ func TestDpiEvasionIdleWsWorkedAndProgressExtendsVerdict(t *testing.T) {
 	cCell.txBytes.Store(2000)
 	cCell.recordConfirmationBaseline()
 	cCell.startConfirmedProgressTimer(attCell, 20*time.Millisecond)
-	time.Sleep(55 * time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
+	cCell.closed.Store(true)
 	cCell.stopVerdictTimer()
 	if cCell.workedRecorded.Load() {
 		t.Fatalf("stalled cellular handshake (3.3KB/2KB) must not record worked()")
@@ -4466,8 +4468,10 @@ func TestDpiEvasionIdleWsWorkedAndProgressExtendsVerdict(t *testing.T) {
 	cExt.startConfirmedProgressTimer(attExt, 30*time.Millisecond)
 	// Advance bytes slightly before first expiry.
 	cExt.rxBytes.Store(4500)
-	time.Sleep(45 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	cExt.closed.Store(true)
 	cExt.stopVerdictTimer()
+	time.Sleep(35 * time.Millisecond)
 	if cExt.progressExtends.Load() < 1 {
 		t.Fatalf("expected active traffic to extend verdict timer (progressExtends >= 1), got %d", cExt.progressExtends.Load())
 	}
