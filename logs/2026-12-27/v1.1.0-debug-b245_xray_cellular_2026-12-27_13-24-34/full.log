@@ -1,0 +1,215 @@
+14:22:43.573 [HYBRID][TUNNEL] [Chain] TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (ws+tls)
+14:22:43.623 [XRAY][DPI_EVASION] [Xray] Starting xray-core on 127.0.0.1:1825 [dpiEvasion=Off] [iface=rmnet0 netType=cellular epoch=1]
+14:22:43.683 [XRAY][XRAY] [Xray] Xray 26.12.22 (Xray, Penetrates Everything.) 26.12.22 (go1.27.5 android/arm64)
+14:22:43.685 [XRAY][XRAY] [Xray] A unified platform for anti-censorship.
+14:22:43.687 [XRAY][XRAY] [Xray] 2026/12/27 13:22:43.683306 [Info] infra/conf/serial: Reading config: &{Name:/data/user/0/io.aethervpn.android/files/xray/xray-config.json Format:json}
+14:22:43.691 [XRAY][ERROR] [Xray] 2026/12/27 13:22:43.689083 [Warning] common/errors: The feature WebSocket transport (with ALPN http/1.1, etc.) is deprecated, not recommended for using and might be removed. Please migrate to XHTTP H2 & H3 as soon as possible.
+14:22:43.695 [XRAY][ERROR] [Xray] 2026/12/27 13:22:43.690518 [Warning] common/errors: This feature "host" in "headers" is deprecated, will be removed soon and being migrated to independent "host". Please update your config(s) according to release note and documentation before removal.
+14:22:43.697 [XRAY][XRAY] [Xray] 2026/12/27 13:22:43.694135 [Debug] app/log: Logger started
+14:22:43.715 [XRAY][XRAY] [Xray] 2026/12/27 13:22:43.714481 [Info] transport/internet/raw: listening tcp on 127.0.0.1:1825
+14:22:43.718 [XRAY][XRAY] [Xray] 2026/12/27 13:22:43.714945 [Warning] core: Xray 26.12.22 started
+14:22:43.749 [XRAY][XRAY] [Xray] Ready on 127.0.0.1:1825
+14:22:43.750 [XRAY][ERROR] [Xray] 2026/12/27 13:22:43.749698 from tcp:127.0.0.1:36270 rejected  proxy/socks: failed to read request > EOF
+14:22:43.753 [XRAY][ERROR] [Xray] 2026/12/27 13:22:43.749779 [Info] [1012687438] app/proxyman/inbound: connection ends > proxy/socks: failed to read request > proxy/socks: failed to read request > EOF
+14:22:43.765 [APP][TUNNEL] [Tunnel] HEV mapdns active (198.18.0.2:53)
+14:22:43.774 [APP][TUNNEL] [Tunnel] Per-app routing before establish(): mode=ALL_APPS, selfExcluded=true
+14:22:43.778 [APP][TUNNEL] [Tunnel] Split tunnel: All apps (self io.aethervpn.android excluded)
+14:22:44.065 [APP][TUNNEL] [Tunnel] HEV config (Xray Only): mtu=1400 (cellular=true), tcpBuf=131072, socks=127.0.0.1:1825, mapdns=true
+14:22:44.120 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.119160 [Info] [3182115335] proxy/socks: TCP Connect request to tcp:1.1.1.1:443
+14:22:44.125 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.123144 [Info] [1044255861] proxy/socks: TCP Connect request to tcp:mtalk.google.com:443
+14:22:44.132 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.128040 [Info] [3182115335] app/dispatcher: sniffed domain: cloudflare.com
+14:22:44.139 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.128149 [Info] [3182115335] app/dispatcher: default route for tcp:cloudflare.com:443
+14:22:44.143 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.128170 from tcp:127.0.0.1:36278 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+14:22:44.145 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.128193 [Info] [3182115335] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:22:44.147 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.134621 [Debug] [3182115335] transport/internet: dialing to tcp:188.114.99.0:443
+14:22:44.149 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.147662 [Info] [3506597132] proxy/socks: TCP Connect request to tcp:mtalk.google.com:443
+14:22:44.161 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.160016 [Info] [1044255861] app/dispatcher: sniffed domain: mtalk.google.com
+14:22:44.163 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.160149 [Info] [1044255861] app/dispatcher: default route for tcp:mtalk.google.com:443
+14:22:44.166 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.160198 [Info] [1044255861] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:22:44.168 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.160410 from tcp:127.0.0.1:36282 accepted tcp:mtalk.google.com:443 [socks-in >> proxy]
+14:22:44.171 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.166250 [Debug] [1044255861] transport/internet: dialing to tcp:188.114.99.0:443
+14:22:44.227 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.225652 [Info] [3506597132] app/dispatcher: sniffed domain: mtalk.google.com
+14:22:44.230 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.225783 [Info] [3506597132] app/dispatcher: default route for tcp:mtalk.google.com:443
+14:22:44.235 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.225828 [Info] [3506597132] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:22:44.237 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.226033 from tcp:127.0.0.1:36288 accepted tcp:mtalk.google.com:443 [socks-in >> proxy]
+14:22:44.239 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.226209 [Debug] [3506597132] transport/internet: dialing to tcp:188.114.99.0:443
+14:22:44.266 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.265868 [Info] [2938495512] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+14:22:44.275 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.267355 from tcp:127.0.0.1:36298 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+14:22:44.293 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.267440 [Info] [2938495512] app/dispatcher: sniffed domain: mtalk.google.com
+14:22:44.302 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.267457 [Info] [2938495512] app/dispatcher: default route for tcp:mtalk.google.com:5228
+14:22:44.313 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.267471 [Info] [2938495512] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:22:44.315 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.267481 [Debug] [2938495512] transport/internet: dialing to tcp:188.114.99.0:443
+14:22:44.618 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.617854 [Info] [3182115335] proxy/vless/outbound: tunneling request to tcp:1.1.1.1:443 via 188.114.99.0:443
+14:22:44.649 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.648339 [Info] [3506597132] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:443 via 188.114.99.0:443
+14:22:44.704 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.703670 [Info] [1044255861] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:443 via 188.114.99.0:443
+14:22:44.775 [XRAY][XRAY] [Xray] 2026/12/27 13:22:44.774747 [Info] [2938495512] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+14:22:57.214 [APP][ERROR] [TunnelValidator] probe_fail target=cloudflare.com:443 (1.1.1.1) attempt=1/3 duration_ms=13115 localProxy=127.0.0.1:1825 err=java.net.SocketTimeoutException: SSL handshake timed out cause=none
+14:22:57.834 [XRAY][XRAY] [Xray] 2026/12/27 13:22:57.832690 [Info] [4174661022] proxy/socks: TCP Connect request to tcp:1.1.1.1:443
+14:22:57.842 [XRAY][XRAY] [Xray] 2026/12/27 13:22:57.840305 from tcp:127.0.0.1:36318 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+14:22:57.850 [XRAY][XRAY] [Xray] 2026/12/27 13:22:57.840635 [Info] [4174661022] app/dispatcher: sniffed domain: cloudflare.com
+14:22:57.855 [XRAY][XRAY] [Xray] 2026/12/27 13:22:57.840785 [Info] [4174661022] app/dispatcher: default route for tcp:cloudflare.com:443
+14:22:57.860 [XRAY][XRAY] [Xray] 2026/12/27 13:22:57.840873 [Info] [4174661022] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:22:57.865 [XRAY][XRAY] [Xray] 2026/12/27 13:22:57.840937 [Debug] [4174661022] transport/internet: dialing to tcp:188.114.99.0:443
+14:22:58.466 [XRAY][XRAY] [Xray] 2026/12/27 13:22:58.465438 [Info] [4174661022] proxy/vless/outbound: tunneling request to tcp:1.1.1.1:443 via 188.114.99.0:443
+14:23:00.445 [XRAY][ERROR] [Xray] 2026/12/27 13:23:00.443057 [Info] [4174661022] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer request payload > websocket: close sent
+14:23:00.473 [XRAY][XRAY] [Xray] Connected (Xray Only • Decoy222 ID 🇮🇩 | OK) | IP=138.2.131.138 | WARP=off | Colo=FRA | 2620ms
+14:23:05.874 [XRAY][XRAY] [Xray] 2026/12/27 13:23:05.869067 [Info] [1767804462] proxy/socks: TCP Connect request to tcp:mozilla.cloudflare-dns.com:443
+14:23:05.882 [XRAY][XRAY] [Xray] 2026/12/27 13:23:05.869470 [Info] [1767804462] app/dispatcher: sniffed domain: mozilla.cloudflare-dns.com
+14:23:05.898 [XRAY][XRAY] [Xray] 2026/12/27 13:23:05.869624 from tcp:127.0.0.1:36332 accepted tcp:mozilla.cloudflare-dns.com:443 [socks-in >> proxy]
+14:23:05.901 [XRAY][XRAY] [Xray] 2026/12/27 13:23:05.869569 [Info] [1767804462] app/dispatcher: default route for tcp:mozilla.cloudflare-dns.com:443
+14:23:05.904 [XRAY][XRAY] [Xray] 2026/12/27 13:23:05.869901 [Info] [1767804462] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:05.915 [XRAY][XRAY] [Xray] 2026/12/27 13:23:05.871572 [Debug] [1767804462] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:06.312 [XRAY][XRAY] [Xray] 2026/12/27 13:23:06.311507 [Info] [1767804462] proxy/vless/outbound: tunneling request to tcp:mozilla.cloudflare-dns.com:443 via 188.114.99.0:443
+14:23:06.889 [XRAY][XRAY] [Xray] 2026/12/27 13:23:06.888407 [Info] [2789243044] proxy/socks: TCP Connect request to tcp:194.221.250.50:443
+14:23:06.898 [XRAY][XRAY] [Xray] 2026/12/27 13:23:06.892161 [Info] [2789243044] app/dispatcher: sniffed domain: www.google.com
+14:23:06.904 [XRAY][XRAY] [Xray] 2026/12/27 13:23:06.892339 [Info] [2789243044] app/dispatcher: default route for tcp:www.google.com:443
+14:23:06.907 [XRAY][XRAY] [Xray] 2026/12/27 13:23:06.892585 [Info] [2789243044] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:06.911 [XRAY][XRAY] [Xray] 2026/12/27 13:23:06.892823 from tcp:127.0.0.1:36338 accepted tcp:194.221.250.50:443 [socks-in >> proxy]
+14:23:06.915 [XRAY][XRAY] [Xray] 2026/12/27 13:23:06.893057 [Debug] [2789243044] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:07.346 [XRAY][XRAY] [Xray] 2026/12/27 13:23:07.344010 [Info] [2789243044] proxy/vless/outbound: tunneling request to tcp:194.221.250.50:443 via 188.114.99.0:443
+14:23:07.811 [XRAY][XRAY] [Xray] 2026/12/27 13:23:07.810303 [Info] [4022425078] proxy/socks: TCP Connect request to tcp:[2001:67c:4e8:f004::a]:443
+14:23:07.820 [XRAY][XRAY] [Xray] 2026/12/27 13:23:07.812020 [Info] [4022425078] app/dispatcher: default route for tcp:[2001:67c:4e8:f004::a]:443
+14:23:07.826 [XRAY][XRAY] [Xray] 2026/12/27 13:23:07.812188 [Info] [4022425078] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:07.830 [XRAY][XRAY] [Xray] 2026/12/27 13:23:07.812370 from tcp:127.0.0.1:36342 accepted tcp:[2001:67c:4e8:f004::a]:443 [socks-in >> proxy]
+14:23:07.834 [XRAY][XRAY] [Xray] 2026/12/27 13:23:07.813734 [Debug] [4022425078] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:07.850 [XRAY][XRAY] [Xray] 2026/12/27 13:23:07.849193 [Info] [1331352890] proxy/socks: TCP Connect request to tcp:[2001:67c:4e8:f004::b]:443
+14:23:07.855 [XRAY][XRAY] [Xray] 2026/12/27 13:23:07.849915 [Info] [1331352890] app/dispatcher: default route for tcp:[2001:67c:4e8:f004::b]:443
+14:23:07.858 [XRAY][XRAY] [Xray] 2026/12/27 13:23:07.850020 [Info] [1331352890] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:07.864 [XRAY][XRAY] [Xray] 2026/12/27 13:23:07.850105 from tcp:127.0.0.1:36346 accepted tcp:[2001:67c:4e8:f004::b]:443 [socks-in >> proxy]
+14:23:07.868 [XRAY][XRAY] [Xray] 2026/12/27 13:23:07.850809 [Debug] [1331352890] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:08.352 [XRAY][XRAY] [Xray] 2026/12/27 13:23:08.351021 [Info] [4022425078] proxy/vless/outbound: tunneling request to tcp:[2001:67c:4e8:f004::a]:443 via 188.114.99.0:443
+14:23:08.454 [XRAY][XRAY] [Xray] 2026/12/27 13:23:08.453751 [Info] [1331352890] proxy/vless/outbound: tunneling request to tcp:[2001:67c:4e8:f004::b]:443 via 188.114.99.0:443
+14:23:10.933 [XRAY][XRAY] [Xray] 2026/12/27 13:23:10.932069 [Info] [125288669] proxy/socks: TCP Connect request to tcp:149.154.167.92:5222
+14:23:10.947 [XRAY][XRAY] [Xray] 2026/12/27 13:23:10.937806 [Info] [125288669] app/dispatcher: default route for tcp:149.154.167.92:5222
+14:23:10.951 [XRAY][XRAY] [Xray] 2026/12/27 13:23:10.937899 from tcp:127.0.0.1:36352 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+14:23:10.956 [XRAY][XRAY] [Xray] 2026/12/27 13:23:10.938504 [Info] [125288669] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:10.960 [XRAY][XRAY] [Xray] 2026/12/27 13:23:10.940305 [Debug] [125288669] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:11.410 [XRAY][XRAY] [Xray] 2026/12/27 13:23:11.409860 [Info] [125288669] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:5222 via 188.114.99.0:443
+14:23:16.674 [XRAY][XRAY] [Xray] 2026/12/27 13:23:16.673207 [Info] [4271328884] proxy/socks: TCP Connect request to tcp:194.221.250.50:443
+14:23:16.679 [XRAY][XRAY] [Xray] 2026/12/27 13:23:16.676025 [Info] [4271328884] app/dispatcher: sniffed domain: www.google.com
+14:23:16.683 [XRAY][XRAY] [Xray] 2026/12/27 13:23:16.676150 [Info] [4271328884] app/dispatcher: default route for tcp:www.google.com:443
+14:23:16.687 [XRAY][XRAY] [Xray] 2026/12/27 13:23:16.676218 [Info] [4271328884] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:16.691 [XRAY][XRAY] [Xray] 2026/12/27 13:23:16.676408 from tcp:127.0.0.1:36358 accepted tcp:194.221.250.50:443 [socks-in >> proxy]
+14:23:16.696 [XRAY][XRAY] [Xray] 2026/12/27 13:23:16.676994 [Debug] [4271328884] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:17.216 [XRAY][XRAY] [Xray] 2026/12/27 13:23:17.215579 [Info] [4271328884] proxy/vless/outbound: tunneling request to tcp:194.221.250.50:443 via 188.114.99.0:443
+14:23:19.320 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.317358 [Info] [3809558340] proxy/socks: TCP Connect request to tcp:beacons.gvt2.com:443
+14:23:19.325 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.318016 [Info] [3809558340] app/dispatcher: sniffed domain: beacons.gvt2.com
+14:23:19.333 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.318100 [Info] [3809558340] app/dispatcher: default route for tcp:beacons.gvt2.com:443
+14:23:19.335 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.318152 [Info] [3809558340] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:19.336 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.318097 from tcp:127.0.0.1:36364 accepted tcp:beacons.gvt2.com:443 [socks-in >> proxy]
+14:23:19.338 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.318684 [Debug] [3809558340] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:19.339 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.330655 [Info] [1866305389] proxy/socks: TCP Connect request to tcp:beacons5.gvt3.com:443
+14:23:19.341 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.331203 [Info] [1866305389] app/dispatcher: sniffed domain: beacons5.gvt3.com
+14:23:19.342 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.331297 [Info] [1866305389] app/dispatcher: default route for tcp:beacons5.gvt3.com:443
+14:23:19.343 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.331347 [Info] [1866305389] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:19.344 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.331337 from tcp:127.0.0.1:36370 accepted tcp:beacons5.gvt3.com:443 [socks-in >> proxy]
+14:23:19.346 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.331550 [Debug] [1866305389] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:19.642 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.641230 [Info] [1627077415] proxy/socks: TCP Connect request to tcp:beacons5.gvt3.com:443
+14:23:19.644 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.641932 [Info] [1627077415] app/dispatcher: sniffed domain: beacons5.gvt3.com
+14:23:19.646 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.642009 [Info] [1627077415] app/dispatcher: default route for tcp:beacons5.gvt3.com:443
+14:23:19.647 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.642039 [Info] [1627077415] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:19.649 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.642111 from tcp:127.0.0.1:36376 accepted tcp:beacons5.gvt3.com:443 [socks-in >> proxy]
+14:23:19.651 [XRAY][XRAY] [Xray] 2026/12/27 13:23:19.642693 [Debug] [1627077415] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:20.015 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.009515 [Info] [3809558340] proxy/vless/outbound: tunneling request to tcp:beacons.gvt2.com:443 via 188.114.99.0:443
+14:23:20.022 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.013101 [Info] [1866305389] proxy/vless/outbound: tunneling request to tcp:beacons5.gvt3.com:443 via 188.114.99.0:443
+14:23:20.191 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.190024 [Info] [703531219] proxy/socks: TCP Connect request to tcp:play.googleapis.com:443
+14:23:20.201 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.192240 [Info] [703531219] app/dispatcher: sniffed domain: play.googleapis.com
+14:23:20.207 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.192438 [Info] [703531219] app/dispatcher: default route for tcp:play.googleapis.com:443
+14:23:20.214 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.192799 [Info] [703531219] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:20.217 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.193312 from tcp:127.0.0.1:36382 accepted tcp:play.googleapis.com:443 [socks-in >> proxy]
+14:23:20.220 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.194613 [Debug] [703531219] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:20.383 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.380782 [Info] [1627077415] proxy/vless/outbound: tunneling request to tcp:beacons5.gvt3.com:443 via 188.114.99.0:443
+14:23:20.633 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.630288 [Info] [1917910977] proxy/socks: TCP Connect request to tcp:check-host.net:443
+14:23:20.645 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.630602 [Info] [1835834957] proxy/socks: TCP Connect request to tcp:safebrowsing.googleapis.com:443
+14:23:20.651 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.637256 [Info] [1917910977] app/dispatcher: sniffed domain: check-host.net
+14:23:20.663 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.637352 [Info] [1917910977] app/dispatcher: default route for tcp:check-host.net:443
+14:23:20.667 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.637376 from tcp:127.0.0.1:36390 accepted tcp:check-host.net:443 [socks-in >> proxy]
+14:23:20.670 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.637390 [Info] [1917910977] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:20.673 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.637932 [Debug] [1917910977] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:20.676 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.639134 [Info] [1835834957] app/dispatcher: sniffed domain: safebrowsing.googleapis.com
+14:23:20.679 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.639263 [Info] [1835834957] app/dispatcher: default route for tcp:safebrowsing.googleapis.com:443
+14:23:20.681 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.639313 from tcp:127.0.0.1:36392 accepted tcp:safebrowsing.googleapis.com:443 [socks-in >> proxy]
+14:23:20.684 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.639324 [Info] [1835834957] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:20.686 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.639831 [Debug] [1835834957] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:20.887 [XRAY][XRAY] [Xray] 2026/12/27 13:23:20.886735 [Info] [703531219] proxy/vless/outbound: tunneling request to tcp:play.googleapis.com:443 via 188.114.99.0:443
+14:23:21.182 [XRAY][XRAY] [Xray] 2026/12/27 13:23:21.181124 [Info] [1917910977] proxy/vless/outbound: tunneling request to tcp:check-host.net:443 via 188.114.99.0:443
+14:23:21.197 [XRAY][XRAY] [Xray] 2026/12/27 13:23:21.195105 [Info] [1835834957] proxy/vless/outbound: tunneling request to tcp:safebrowsing.googleapis.com:443 via 188.114.99.0:443
+14:23:22.022 [XRAY][ERROR] [Xray] 2026/12/27 13:23:22.021696 [Info] [703531219] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer request payload > websocket: close sent
+14:23:22.148 [XRAY][XRAY] [Xray] 2026/12/27 13:23:22.146625 [Info] [3932533964] proxy/socks: client UDP connection from udp:127.0.0.1:51056
+14:23:22.153 [XRAY][XRAY] [Xray] 2026/12/27 13:23:22.146825 [Debug] [3932533964] proxy/socks: send packet to udp:check-host.net:443 with 1250 bytes
+14:23:22.157 [XRAY][XRAY] [Xray] 2026/12/27 13:23:22.146914 [Debug] [3932533964] app/routing: dispatch request to: udp:check-host.net:443
+14:23:22.160 [XRAY][XRAY] [Xray] 2026/12/27 13:23:22.146952 [Info] [3932533964] app/routing: establishing new connection for udp:check-host.net:443
+14:23:22.163 [XRAY][XRAY] [Xray] 2026/12/27 13:23:22.146976 [Debug] [3932533964] proxy/socks: send packet to udp:check-host.net:443 with 1250 bytes
+14:23:22.167 [XRAY][XRAY] [Xray] 2026/12/27 13:23:22.146996 [Debug] [3932533964] app/routing: dispatch request to: udp:check-host.net:443
+14:23:22.170 [XRAY][XRAY] [Xray] 2026/12/27 13:23:22.147494 [Info] [3932533964] app/dispatcher: sniffed domain: check-host.net
+14:23:22.173 [XRAY][XRAY] [Xray] 2026/12/27 13:23:22.147594 [Info] [3932533964] app/dispatcher: taking detour [block] for [udp:check-host.net:443]
+14:23:22.177 [XRAY][XRAY] [Xray] 2026/12/27 13:23:22.147646 [Info] [3932533964] proxy/freedom: target blocked by a firewall rule: udp:check-host.net:443, blackholing connection for 50s
+14:23:22.181 [XRAY][XRAY] [Xray] 2026/12/27 13:23:22.147702 from udp:127.0.0.1:51056 accepted udp:check-host.net:443 [socks-in -> block]
+14:23:22.441 [XRAY][XRAY] [Xray] 2026/12/27 13:23:22.439800 [Debug] [3932533964] proxy/socks: send packet to udp:check-host.net:443 with 1250 bytes
+14:23:22.450 [XRAY][XRAY] [Xray] 2026/12/27 13:23:22.439933 [Debug] [3932533964] app/routing: dispatch request to: udp:check-host.net:443
+14:23:23.042 [XRAY][XRAY] [Xray] 2026/12/27 13:23:23.041243 [Debug] [3932533964] proxy/socks: send packet to udp:check-host.net:443 with 1250 bytes
+14:23:23.045 [XRAY][XRAY] [Xray] 2026/12/27 13:23:23.041356 [Debug] [3932533964] app/routing: dispatch request to: udp:check-host.net:443
+14:23:24.244 [XRAY][XRAY] [Xray] 2026/12/27 13:23:24.243515 [Debug] [3932533964] proxy/socks: send packet to udp:check-host.net:443 with 1250 bytes
+14:23:24.247 [XRAY][XRAY] [Xray] 2026/12/27 13:23:24.243614 [Debug] [3932533964] app/routing: dispatch request to: udp:check-host.net:443
+14:23:26.144 [XRAY][XRAY] [Xray] 2026/12/27 13:23:26.142193 [Debug] [3932533964] proxy/socks: send packet to udp:check-host.net:443 with 1250 bytes
+14:23:26.152 [XRAY][XRAY] [Xray] 2026/12/27 13:23:26.142595 [Debug] [3932533964] app/routing: dispatch request to: udp:check-host.net:443
+14:23:31.149 [XRAY][XRAY] [Xray] 2026/12/27 13:23:31.146746 [Info] [3932533964] app/proxyman/inbound: connection ends > read udp 127.0.0.1:46393: use of closed network connection
+14:23:31.156 [XRAY][XRAY] [Xray] 2026/12/27 13:23:31.147208 [Debug] [3932533964] app/routing: UDP input closed locally > io: read/write on closed pipe
+14:23:39.733 [XRAY][XRAY] [Xray] 2026/12/27 13:23:39.732003 [Info] [1346241762] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+14:23:39.737 [XRAY][XRAY] [Xray] 2026/12/27 13:23:39.733229 [Info] [1346241762] app/dispatcher: default route for tcp:149.154.165.136:443
+14:23:39.741 [XRAY][XRAY] [Xray] 2026/12/27 13:23:39.733343 [Info] [1346241762] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:39.745 [XRAY][XRAY] [Xray] 2026/12/27 13:23:39.733437 from tcp:127.0.0.1:36412 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+14:23:39.749 [XRAY][XRAY] [Xray] 2026/12/27 13:23:39.734108 [Debug] [1346241762] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:40.274 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.273659 [Info] [1346241762] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+14:23:40.731 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.730356 [Info] [300000167] proxy/socks: TCP Connect request to tcp:194.221.250.50:443
+14:23:40.736 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.731373 [Info] [300000167] app/dispatcher: sniffed domain: www.google.com
+14:23:40.742 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.731477 [Info] [300000167] app/dispatcher: default route for tcp:www.google.com:443
+14:23:40.745 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.731520 [Info] [300000167] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:40.749 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.731534 from tcp:127.0.0.1:36416 accepted tcp:194.221.250.50:443 [socks-in >> proxy]
+14:23:40.753 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.732063 [Debug] [300000167] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:40.762 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.743441 [Info] [1413672741] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+14:23:40.765 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.745095 [Info] [1413672741] app/dispatcher: default route for tcp:149.154.167.92:443
+14:23:40.768 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.745239 from tcp:127.0.0.1:36420 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+14:23:40.774 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.745522 [Info] [1413672741] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:40.777 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.746125 [Debug] [1413672741] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:40.780 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.759789 [Info] [2357138043] proxy/socks: TCP Connect request to tcp:dns.google.com:443
+14:23:40.783 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.760269 [Info] [2357138043] app/dispatcher: sniffed domain: dns.google.com
+14:23:40.787 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.760380 from tcp:127.0.0.1:36424 accepted tcp:dns.google.com:443 [socks-in >> proxy]
+14:23:40.791 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.760395 [Info] [2357138043] app/dispatcher: default route for tcp:dns.google.com:443
+14:23:40.795 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.760637 [Info] [2357138043] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:40.798 [XRAY][XRAY] [Xray] 2026/12/27 13:23:40.761214 [Debug] [2357138043] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:41.252 [XRAY][XRAY] [Xray] 2026/12/27 13:23:41.251765 [Info] [300000167] proxy/vless/outbound: tunneling request to tcp:194.221.250.50:443 via 188.114.99.0:443
+14:23:41.269 [XRAY][XRAY] [Xray] 2026/12/27 13:23:41.267836 [Info] [1413672741] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+14:23:41.370 [XRAY][XRAY] [Xray] 2026/12/27 13:23:41.370119 [Info] [2357138043] proxy/vless/outbound: tunneling request to tcp:dns.google.com:443 via 188.114.99.0:443
+14:23:50.654 [XRAY][XRAY] [Xray] 2026/12/27 13:23:50.653602 [Info] [2449319442] proxy/socks: TCP Connect request to tcp:194.221.250.50:443
+14:23:50.660 [XRAY][XRAY] [Xray] 2026/12/27 13:23:50.654248 [Info] [2449319442] app/dispatcher: sniffed domain: www.google.com
+14:23:50.664 [XRAY][XRAY] [Xray] 2026/12/27 13:23:50.654557 [Info] [2449319442] app/dispatcher: default route for tcp:www.google.com:443
+14:23:50.665 [XRAY][XRAY] [Xray] 2026/12/27 13:23:50.654598 from tcp:127.0.0.1:36434 accepted tcp:194.221.250.50:443 [socks-in >> proxy]
+14:23:50.667 [XRAY][XRAY] [Xray] 2026/12/27 13:23:50.654858 [Info] [2449319442] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:50.669 [XRAY][XRAY] [Xray] 2026/12/27 13:23:50.655693 [Debug] [2449319442] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:51.434 [XRAY][XRAY] [Xray] 2026/12/27 13:23:51.433012 [Info] [2449319442] proxy/vless/outbound: tunneling request to tcp:194.221.250.50:443 via 188.114.99.0:443
+14:23:52.538 [XRAY][XRAY] [Xray] 2026/12/27 13:23:52.537179 [Info] [2393174558] proxy/socks: TCP Connect request to tcp:149.154.167.222:443
+14:23:52.542 [XRAY][XRAY] [Xray] 2026/12/27 13:23:52.537867 [Info] [2393174558] app/dispatcher: default route for tcp:149.154.167.222:443
+14:23:52.546 [XRAY][XRAY] [Xray] 2026/12/27 13:23:52.537973 from tcp:127.0.0.1:36440 accepted tcp:149.154.167.222:443 [socks-in >> proxy]
+14:23:52.554 [XRAY][XRAY] [Xray] 2026/12/27 13:23:52.538135 [Info] [2393174558] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:52.557 [XRAY][XRAY] [Xray] 2026/12/27 13:23:52.538636 [Debug] [2393174558] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:53.082 [XRAY][XRAY] [Xray] 2026/12/27 13:23:53.081745 [Info] [2393174558] proxy/vless/outbound: tunneling request to tcp:149.154.167.222:443 via 188.114.99.0:443
+14:23:56.021 [XRAY][XRAY] [Xray] 2026/12/27 13:23:56.021111 [Info] [3168073982] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+14:23:56.024 [XRAY][XRAY] [Xray] 2026/12/27 13:23:56.022045 [Info] [3168073982] app/dispatcher: default route for tcp:149.154.165.136:443
+14:23:56.026 [XRAY][XRAY] [Xray] 2026/12/27 13:23:56.022160 [Info] [3168073982] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:56.027 [XRAY][XRAY] [Xray] 2026/12/27 13:23:56.022397 from tcp:127.0.0.1:36446 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+14:23:56.029 [XRAY][XRAY] [Xray] 2026/12/27 13:23:56.022580 [Debug] [3168073982] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:56.440 [XRAY][XRAY] [Xray] 2026/12/27 13:23:56.439428 [Info] [3168073982] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+14:23:56.595 [XRAY][XRAY] [Xray] 2026/12/27 13:23:56.594955 [Info] [3536243202] proxy/socks: TCP Connect request to tcp:149.154.175.56:443
+14:23:56.598 [XRAY][XRAY] [Xray] 2026/12/27 13:23:56.595360 [Info] [3536243202] app/dispatcher: default route for tcp:149.154.175.56:443
+14:23:56.600 [XRAY][XRAY] [Xray] 2026/12/27 13:23:56.595483 from tcp:127.0.0.1:36452 accepted tcp:149.154.175.56:443 [socks-in >> proxy]
+14:23:56.601 [XRAY][XRAY] [Xray] 2026/12/27 13:23:56.595598 [Info] [3536243202] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:23:56.603 [XRAY][XRAY] [Xray] 2026/12/27 13:23:56.596251 [Debug] [3536243202] transport/internet: dialing to tcp:188.114.99.0:443
+14:23:57.078 [XRAY][XRAY] [Xray] 2026/12/27 13:23:57.077446 [Info] [3536243202] proxy/vless/outbound: tunneling request to tcp:149.154.175.56:443 via 188.114.99.0:443
+14:24:06.971 [XRAY][XRAY] [Xray] 2026/12/27 13:24:06.970247 [Info] [2027795865] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+14:24:06.973 [XRAY][XRAY] [Xray] 2026/12/27 13:24:06.970837 [Info] [2027795865] app/dispatcher: default route for tcp:149.154.165.136:443
+14:24:06.974 [XRAY][XRAY] [Xray] 2026/12/27 13:24:06.970872 [Info] [2027795865] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+14:24:06.976 [XRAY][XRAY] [Xray] 2026/12/27 13:24:06.970947 from tcp:127.0.0.1:36458 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+14:24:06.979 [XRAY][XRAY] [Xray] 2026/12/27 13:24:06.971400 [Debug] [2027795865] transport/internet: dialing to tcp:188.114.99.0:443
+14:24:07.429 [XRAY][XRAY] [Xray] 2026/12/27 13:24:07.429328 [Info] [2027795865] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+14:24:15.221 [APP][SYSTEM] [System] User requested disconnect
