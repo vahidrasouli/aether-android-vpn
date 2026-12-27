@@ -137,7 +137,6 @@ class SingBoxTuningTest {
     }
 
     @Test
-    @Test
     fun hevTunnelManagerWritesTelegramSafeTimeoutsForSingBoxOnly() {
         val mgr = io.aethervpn.android.core.HevTunnelManager(java.io.File(System.getProperty("java.io.tmpdir") ?: "."))
         val yaml = mgr.generateYamlConfig(
