@@ -1464,7 +1464,7 @@ object UpdateManager {
      */
     internal fun formatSplitFailureReason(stage: String, err: Throwable?): String {
         val msg = err?.message.orEmpty()
-        val lower = msg.lowercase(Locale.US)
+        val lower = msg.lowercase(java.util.Locale.US)
         val effectiveStage = when {
             lower.contains("signer") || lower.contains("signature") -> "signer"
             lower.contains("sha") || lower.contains("checksum") || lower.contains("integrity") || lower.contains("size mismatch") -> "verify"
@@ -1478,7 +1478,7 @@ object UpdateManager {
             lower.contains("http ") || lower.contains("status ") -> "http_error"
             lower.contains("timeout") || lower.contains("timed out") -> "timeout"
             lower.contains("corrupt") || lower.contains("bspatch") -> "patch_corrupt"
-            err is IOException -> "io_error"
+            err is java.io.IOException -> "io_error"
             else -> "unknown"
         }
         val detail = msg.replace('\n', ' ').trim().take(160).ifBlank { err?.javaClass?.simpleName ?: "none" }
