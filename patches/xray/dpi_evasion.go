@@ -444,6 +444,8 @@ var (
 	dpiEvasionDnsFlightMu sync.Mutex
 	dpiEvasionDnsFlights  = make(map[string]*dpiEvasionDnsFlight)
 	dpiEvasionLogMu       sync.Mutex
+	dpiEvasionBypassLogMu sync.Mutex
+	dpiEvasionBypassLog   = make(map[string]time.Time)
 	dpiEvasionLogState    = make(map[string]*dpiEvasionLogBucket)
 	dpiEvasionHelloCache   sync.Map // map[string]*helloTemplate
 	dpiEvasionLogInterval  = 3 * time.Second
@@ -891,6 +893,31 @@ func logDpiEvasionThrottled(bucket, format string, args ...any) {
 	}
 	fmt.Fprintf(os.Stderr, "[DpiEvasion] lvl=%s comp=%s epoch=%d iface=%s %s\n",
 		dpiLogLevelName(lvl), bucket, epoch, iface, msg)
+}
+
+func shouldLogHostWindow(bucket, host, reason string) bool {
+	if host == "" {
+		host = "-"
+	}
+	key := bucket + "|" + host + "|" + reason
+	now := time.Now()
+	dpiEvasionBypassLogMu.Lock()
+	defer dpiEvasionBypassLogMu.Unlock()
+	if len(dpiEvasionBypassLog) >= 128 {
+		for k, ts := range dpiEvasionBypassLog {
+			if now.Sub(ts) >= dpiEvasionSummaryWindow {
+				delete(dpiEvasionBypassLog, k)
+			}
+		}
+		if len(dpiEvasionBypassLog) >= 128 {
+			clear(dpiEvasionBypassLog)
+		}
+	}
+	if last, ok := dpiEvasionBypassLog[key]; ok && now.Sub(last) < dpiEvasionSummaryWindow {
+		return false
+	}
+	dpiEvasionBypassLog[key] = now
+	return true
 }
 
 func logDpiEvasionDiag(comp, format string, args ...any) {
@@ -2497,6 +2524,7 @@ const (
 	ipoptCooldownBase         = 60 * time.Second
 	ipoptCooldownMax          = 5 * time.Minute
 	plainFallbackTTL          = 10 * time.Minute
+	plainFallbackShortTTL     = 90 * time.Second
 	plainFallbackReachedFloor = 5
 	plainFallbackReachedLimit = 3
 	settleCapMaxSuppress      = 2
@@ -2873,7 +2901,14 @@ func (dc *ttlCache) isPlainFallbackLocked(e *dropCacheEntry, now time.Time, epoc
 }
 
 func (dc *ttlCache) setPlainFallbackLocked(e *dropCacheEntry, now time.Time, epoch uint64, reason string) {
-	e.plainUntil = now.Add(plainFallbackTTL)
+	dc.setPlainFallbackWithTTLLocked(e, now, epoch, reason, plainFallbackTTL)
+}
+
+func (dc *ttlCache) setPlainFallbackWithTTLLocked(e *dropCacheEntry, now time.Time, epoch uint64, reason string, ttl time.Duration) {
+	if ttl <= 0 {
+		ttl = plainFallbackTTL
+	}
+	e.plainUntil = now.Add(ttl)
 	e.plainEpoch = epoch
 	e.plainReason = reason
 	e.drop = "plain"
@@ -3284,7 +3319,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 			e.hops = pHops
 			e.ttl = pTTL
 			e.guessed = true
-			if pDrop == "ttl" || (pDrop == "ipopt" && !ipv6) || (pDrop == "md5" && md5OK) {
+			if pDrop == "ttl" || pDrop == "frag" || (pDrop == "ipopt" && !ipv6) || (pDrop == "md5" && md5OK) {
 				e.drop = pDrop
 			}
 		}
@@ -3350,10 +3385,14 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 		ttlSrc = "cached"
 	}
 	chosenDrop := "ttl"
-	if !dc.isStruckLocked(e, "ttl") && (e.drop == "" || e.drop == "ttl") {
+	if e.drop == "frag" && !dc.isStruckLocked(e, "frag") {
+		chosenDrop = "frag"
+	} else if !dc.isStruckLocked(e, "ttl") && (e.drop == "" || e.drop == "ttl") {
 		chosenDrop = "ttl"
 	} else if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
 		chosenDrop = "ipopt"
+	} else if !dc.isStruckLocked(e, "frag") {
+		chosenDrop = "frag"
 	} else if md5OK && !dc.isStruckLocked(e, "md5") {
 		chosenDrop = "md5"
 	} else {
@@ -4090,13 +4129,14 @@ func (dc *ttlCache) recordWindowedFailure(host, curDrop, reason string, force, a
 	return next, fb || forgiven, false
 }
 
-// recordShortConfirmedCloseFailure counts confirmed connections that close quickly
+// recordShortConfirmedCloseFailure counts confirmed connections that stall or close
 // with only handshake-sized rx/tx in dpiEvasionFailWindow. A single disconnect does
-// not poison state. Once dpiEvasionFailWindowThreshold is hit:
-//   - ipopt: cools down and strikes ipopt, tries md5 if supported, else plain fallback.
-//   - ttl: secondary bounded step-up toward hops-2 / hops-1 (never >= hops, max
-//     dpiEvasionShortCloseMaxSteps steps), then existing escalation ladder / plain fallback.
-//   - md5: strikes md5 and activates plain fallback.
+// not poison state. Once dpiEvasionFailWindowThreshold is hit, auto mode escalates
+// through bounded strategies before plain fallback (shorter TTL for periodic re-probe):
+//   - ipopt: cools down and strikes ipopt -> frag -> md5 (if supported) -> plain (90s).
+//   - ttl: bounded step-up toward hops-2 / hops-1 (max dpiEvasionShortCloseMaxSteps) -> frag -> existing ladder.
+//   - frag: strikes frag -> md5 (if supported) -> plain (90s).
+//   - md5: strikes md5 -> frag -> plain (90s).
 func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedTtl, hops int, ipv6, md5OK bool) (nextDrop string, nextTtl int, fellBack bool, plainActivated bool, stepped bool) {
 	if host == "" {
 		return curDrop, usedTtl, false, false, false
@@ -4127,8 +4167,8 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 		dc.mu.Unlock()
 		return "plain", usedTtl, false, false, false
 	}
-	// Do not let a stale in-flight ttl short close downgrade an already escalated drop mode.
-	if curDrop == "ttl" && (e.drop == "ipopt" || e.drop == "md5") {
+	// Do not let a stale in-flight ttl short close downgrade an already escalated strategy.
+	if curDrop == "ttl" && (e.drop == "ipopt" || e.drop == "frag" || e.drop == "md5") {
 		cur := e.drop
 		dc.mu.Unlock()
 		return cur, e.ttl, false, false, false
@@ -4136,20 +4176,42 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 	if curDrop == "ipopt" {
 		e.struck["ipopt"] = true
 		dc.setIPOptCooldownLocked(e, now)
+		if !dc.isStruckLocked(e, "frag") {
+			e.drop = "frag"
+			dc.mu.Unlock()
+			return "frag", e.ttl, true, false, false
+		}
 		if md5OK && !dc.isStruckLocked(e, "md5") {
 			e.drop = "md5"
 			dc.mu.Unlock()
 			return "md5", e.ttl, true, false, false
 		}
 		e.ttlVerified = false
-		dc.setPlainFallbackLocked(e, now, epoch, "short_confirmed_close")
+		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)
+		dc.mu.Unlock()
+		return "plain", e.ttl, true, true, false
+	}
+	if curDrop == "frag" {
+		e.struck["frag"] = true
+		if md5OK && !dc.isStruckLocked(e, "md5") {
+			e.drop = "md5"
+			dc.mu.Unlock()
+			return "md5", e.ttl, true, false, false
+		}
+		e.ttlVerified = false
+		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)
 		dc.mu.Unlock()
 		return "plain", e.ttl, true, true, false
 	}
 	if curDrop == "md5" {
 		e.struck["md5"] = true
+		if !dc.isStruckLocked(e, "frag") {
+			e.drop = "frag"
+			dc.mu.Unlock()
+			return "frag", e.ttl, true, false, false
+		}
 		e.ttlVerified = false
-		dc.setPlainFallbackLocked(e, now, epoch, "short_confirmed_close")
+		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)
 		dc.mu.Unlock()
 		return "plain", e.ttl, true, true, false
 	}
@@ -4179,6 +4241,13 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 			dc.mu.Unlock()
 			return "ttl", next, false, false, true
 		}
+	}
+	// After bounded TTL step variants are exhausted, try fragmentation before ipopt/md5/plain.
+	if !dc.isStruckLocked(e, "frag") {
+		e.struck["ttl"] = true
+		e.drop = "frag"
+		dc.mu.Unlock()
+		return "frag", e.ttl, true, false, false
 	}
 	dc.mu.Unlock()
 
@@ -4361,13 +4430,15 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 		host, targetIP := remoteHostIP(conn.RemoteAddr())
 		if cfg.drop == "auto" && !ipv6 {
 			if bypass, reason := dpiEvasionDropCache.shouldBypassPlain(host, cfg.drop); bypass {
-				_, iface, netType := currentNetContext()
-				logDpiEvasionThrottled("fallback-plain",
-					"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=%s ttl_s=%d",
-					host, cfg.sni, iface, netType, reason, int(plainFallbackTTL.Seconds()))
-				logDpiEvasionDiag("conn-trace",
-					"conn_id=0 dst_ip=%s real_sni=- drop_mode=plain cfg_ttl=%d eff_ttl=0 measured_hops=0 tx_bytes=0 rx_bytes=0 duration_ms=0 stage=wrap_bypass err=plain_fallback:%s",
-					host, cfg.ttl, reason)
+				if shouldLogHostWindow("wrap_bypass", host, reason) {
+					_, iface, netType := currentNetContext()
+					logDpiEvasionThrottled("fallback-plain",
+						"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=%s ttl_s=%d",
+						host, cfg.sni, iface, netType, reason, int(plainFallbackShortTTL.Seconds()))
+					logDpiEvasionDiag("conn-trace",
+						"conn_id=0 dst_ip=%s real_sni=- drop_mode=plain cfg_ttl=%d eff_ttl=0 measured_hops=0 tx_bytes=0 rx_bytes=0 duration_ms=0 stage=wrap_bypass err=plain_fallback:%s",
+						host, cfg.ttl, reason)
+				}
 				return conn
 			}
 		}
@@ -4784,7 +4855,7 @@ func (c *decoySniConn) recordShortConfirmedClose(att *decoyAttempt, durMs, rx, t
 		_, _, netType := currentNetContext()
 		logDpiEvasionThrottled("fallback-plain",
 			"net_type=%s host=%s sni=%s ttl_s=%d reason=short_confirmed_close",
-			netType, att.host, att.sni, int(plainFallbackTTL.Seconds()))
+			netType, att.host, att.sni, int(plainFallbackShortTTL.Seconds()))
 	} else if fellBack {
 		logDpiEvasionThrottled("fallback-drop",
 			"tcp=%v sni=%s from=%s to=%s reason=short_confirmed_close",
@@ -5544,6 +5615,9 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 	}
 	c.stateMu.Unlock()
 
+	if curDrop == "frag" {
+		return c.sendFragmentedClientHello(p, skip, cachedHops)
+	}
 	if curDrop == "ipopt" && c.ipv6 {
 		return c.fallback(p, "ipopt is IPv4-only")
 	}
@@ -5556,11 +5630,13 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 	if c.allowFallback && !hadFreshPick {
 		effDrop, effTtl, effHops := dpiEvasionDropCache.pickWithHopsForSNI(c.host, c.sni, "auto", curTtl, c.ipv6)
 		if effDrop == "plain" && !c.strict {
-			_, iface, netType := currentNetContext()
-			logDpiEvasionThrottled("fallback-plain",
-				"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=active_plain_bypass ttl_s=%d",
-				c.host, c.sni, iface, netType, int(plainFallbackTTL.Seconds()))
-			c.emitConnTrace("spoof_bypass", "active_plain_bypass")
+			if shouldLogHostWindow("spoof_bypass", c.host, "active_plain_bypass") {
+				_, iface, netType := currentNetContext()
+				logDpiEvasionThrottled("fallback-plain",
+					"comp=fallback-plain host=%s sni=%s iface=%s net_type=%s reason=active_plain_bypass ttl_s=%d",
+					c.host, c.sni, iface, netType, int(plainFallbackShortTTL.Seconds()))
+				c.emitConnTrace("spoof_bypass", "active_plain_bypass")
+			}
 			return c.Conn.Write(p)
 		}
 		if effDrop != "" && effDrop != "plain" {
@@ -6607,6 +6683,127 @@ func buildFakeSniDecoyHead(hello []byte, start, end int, decoySni string) (decoy
 	out := make([]byte, finalLen)
 	copy(out, d[:finalLen])
 	return out, nil
+}
+
+// clientHelloSNIMidpoint returns a TLS-record byte offset strictly inside the
+// ClientHello SNI hostname (extension 0x0000), or (0, false) if not found.
+func clientHelloSNIMidpoint(data []byte) (int, bool) {
+	if len(data) <= tlsRecordHeaderSize+4 || data[0] != tlsRecordHandshake || data[tlsRecordHeaderSize] != 0x01 {
+		return 0, false
+	}
+	recEnd := tlsRecordHeaderSize + int(binary.BigEndian.Uint16(data[3:5]))
+	if recEnd > len(data) {
+		return 0, false
+	}
+	pos := tlsRecordHeaderSize + 4 + 2 + 32 // hs hdr (4) + legacy_version (2) + random (32)
+	if pos >= recEnd {
+		return 0, false
+	}
+	sidLen := int(data[pos])
+	pos += 1 + sidLen
+	if pos+2 > recEnd {
+		return 0, false
+	}
+	csLen := int(binary.BigEndian.Uint16(data[pos : pos+2]))
+	pos += 2 + csLen
+	if pos+1 > recEnd {
+		return 0, false
+	}
+	cmLen := int(data[pos])
+	pos += 1 + cmLen
+	if pos+2 > recEnd {
+		return 0, false
+	}
+	extLen := int(binary.BigEndian.Uint16(data[pos : pos+2]))
+	pos += 2
+	extEnd := pos + extLen
+	if extEnd > recEnd {
+		extEnd = recEnd
+	}
+	for pos+4 <= extEnd {
+		extType := binary.BigEndian.Uint16(data[pos : pos+2])
+		eLen := int(binary.BigEndian.Uint16(data[pos+2 : pos+4]))
+		pos += 4
+		if pos+eLen > extEnd {
+			return 0, false
+		}
+		if extType == 0 && eLen >= 5 {
+			nameType := data[pos+2]
+			nameLen := int(binary.BigEndian.Uint16(data[pos+3 : pos+5]))
+			nameStart := pos + 5
+			if nameType == 0 && nameLen >= 2 && nameStart+nameLen <= pos+eLen {
+				return nameStart + nameLen/2, true
+			}
+		}
+		pos += eLen
+	}
+	return 0, false
+}
+
+// fragmentClientHello splits a TLS ClientHello record at the SNI midpoint (or
+// body midpoint fallback) into two valid TLS Handshake records with zero decoy
+// bytes, preserving the exact inner handshake byte stream.
+func fragmentClientHello(data []byte) ([]byte, int, bool) {
+	if len(data) <= tlsRecordHeaderSize+16 || data[0] != tlsRecordHandshake {
+		return data, 0, false
+	}
+	cut, ok := clientHelloSNIMidpoint(data)
+	if !ok {
+		recLen := int(binary.BigEndian.Uint16(data[3:5]))
+		if recLen < 16 || tlsRecordHeaderSize+recLen > len(data) {
+			return data, 0, false
+		}
+		cut = tlsRecordHeaderSize + recLen/2
+	}
+	split := splitTlsRecord(data, cut)
+	if len(split) == 0 || cut <= tlsRecordHeaderSize || cut >= len(split) {
+		return data, 0, false
+	}
+	return split, cut, true
+}
+
+func (c *decoySniConn) sendFragmentedClientHello(p []byte, skip, cachedHops int) (int, error) {
+	if skip > 0 {
+		if _, err := c.Conn.Write(p[:skip]); err != nil {
+			return 0, err
+		}
+	}
+	hello := p[skip:]
+	realSid, _ := tlsSessionID(hello, 0x01)
+	split, cut, ok := fragmentClientHello(hello)
+	if !ok {
+		if _, err := c.Conn.Write(hello); err != nil {
+			return 0, err
+		}
+	} else {
+		if raw, err := c.SyscallConn(); err == nil {
+			_ = raw.Control(func(fd uintptr) {
+				_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NODELAY, 1)
+			})
+		}
+		if _, err := c.Conn.Write(split[:cut]); err != nil {
+			return 0, err
+		}
+		if _, err := c.Conn.Write(split[cut:]); err != nil {
+			return 0, err
+		}
+	}
+	c.phase.Store(1)
+	att := &decoyAttempt{
+		host:    c.host,
+		sni:     c.sni,
+		realSni: c.sni,
+		drop:    "frag",
+		path:    "frag",
+		ttl:     0,
+		hops:    cachedHops,
+		realSid: copyBytes(realSid),
+		sentAt:  time.Now(),
+	}
+	c.attempt.Store(att)
+	logDpiEvasionDiag("fire-frag", "cid=%d host=%s sni=%s split=%t cut=%d bytes=%d",
+		c.connID, c.host, c.sni, ok, cut, len(hello))
+	return len(p), nil
 }
 
 func splitTlsRecord(data []byte, cuts ...int) []byte {

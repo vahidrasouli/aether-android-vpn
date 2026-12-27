@@ -3638,16 +3638,32 @@ func TestDpiEvasionShortConfirmedCloseEscalationAndNoPoison(t *testing.T) {
 		t.Fatalf("single short close must not activate plain fallback")
 	}
 
-	// 2. Second short confirmed close in window escalates ipopt -> plain fallback (md5 unsupported).
+	// 2. Second short confirmed close in window escalates ipopt -> frag (before md5/plain).
 	d, _, fb, plain, _ = dc.recordShortConfirmedCloseFailure(ipoptHost, "ipopt", 10, 14, false, false)
+	if d != "frag" || !fb || plain {
+		t.Fatalf("expected repeated short close on ipopt -> frag, got drop=%s fb=%t plain=%t", d, fb, plain)
+	}
+	if bypass, _ := dc.shouldBypassPlain(ipoptHost, "auto"); bypass {
+		t.Fatalf("frag escalation must be tried before plain fallback")
+	}
+	// 2b. Repeated short confirmed close on frag (md5 unsupported) escalates to plain with short TTL.
+	dc.recordShortConfirmedCloseFailure(ipoptHost, "frag", 10, 14, false, false)
+	d, _, fb, plain, _ = dc.recordShortConfirmedCloseFailure(ipoptHost, "frag", 10, 14, false, false)
 	if d != "plain" || !fb || !plain {
-		t.Fatalf("expected repeated short close on ipopt -> plain fallback, got drop=%s fb=%t plain=%t", d, fb, plain)
+		t.Fatalf("expected repeated short close on frag -> plain fallback, got drop=%s fb=%t plain=%t", d, fb, plain)
 	}
 	if bypass, reason := dc.shouldBypassPlain(ipoptHost, "auto"); !bypass || reason != "short_confirmed_close" {
 		t.Fatalf("expected shouldBypassPlain=true reason=short_confirmed_close, got %t %q", bypass, reason)
 	}
+	dc.mu.RLock()
+	eIpopt, _ := dc.entryLocked(ipoptHost)
+	remPlain := time.Until(eIpopt.plainUntil)
+	dc.mu.RUnlock()
+	if remPlain <= 0 || remPlain > plainFallbackShortTTL+5*time.Second {
+		t.Fatalf("expected short plain fallback TTL <= %v, got %v", plainFallbackShortTTL, remPlain)
+	}
 
-	// 3. TTL mode with measured hops=14, ttl=10: secondary bounded step-up (10->11->12), never >= hops, then escalate.
+	// 3. TTL mode with measured hops=14, ttl=10: secondary bounded step-up (10->11->12), never >= hops, then escalate to frag.
 	ttlHost := "104.18.32.51"
 	dc.recordMeasuredForSNICapped(ttlHost, "chatgpt.com", 14, 10)
 	// First window: single close does nothing; second steps 10 -> 11.
@@ -3665,13 +3681,11 @@ func TestDpiEvasionShortConfirmedCloseEscalationAndNoPoison(t *testing.T) {
 	if nextTtl >= 14 {
 		t.Fatalf("ttl step-up must never reach measured hops=14, got %d", nextTtl)
 	}
-	// After step-up budget exhausted, next repeated short close escalates to ipopt (then plain).
-	dc.recordShortConfirmedCloseFailure(ttlHost, "ttl", 12, 14, false, false)
-	dc.recordShortConfirmedCloseFailure(ttlHost, "ttl", 12, 14, false, false)
+	// After step-up budget exhausted, next repeated short close escalates to frag (before ipopt/md5/plain).
 	dc.recordShortConfirmedCloseFailure(ttlHost, "ttl", 12, 14, false, false)
 	d, _, fb, _, stepped = dc.recordShortConfirmedCloseFailure(ttlHost, "ttl", 12, 14, false, false)
-	if stepped || d != "ipopt" || !fb {
-		t.Fatalf("expected ttl escalation to ipopt after step budget exhausted, got drop=%s fb=%t stepped=%t", d, fb, stepped)
+	if stepped || d != "frag" || !fb {
+		t.Fatalf("expected ttl escalation to frag after step budget exhausted, got drop=%s fb=%t stepped=%t", d, fb, stepped)
 	}
 }
 
@@ -4013,6 +4027,18 @@ func TestDpiEvasionReadErrorShortConfirmedCloseEscalatesToPlain(t *testing.T) {
 	}
 	c2 := runReadFail("ipopt")
 	_ = c2.Close()
+	dpiEvasionDropCache.mu.RLock()
+	eAfterIPOpt, _ := dpiEvasionDropCache.entryLocked(host)
+	dropAfterIPOpt := ""
+	if eAfterIPOpt != nil {
+		dropAfterIPOpt = eAfterIPOpt.drop
+	}
+	dpiEvasionDropCache.mu.RUnlock()
+	if dropAfterIPOpt != "frag" {
+		t.Fatalf("expected second short confirmed close on ipopt to escalate to frag, got %q", dropAfterIPOpt)
+	}
+	_ = runReadFail("frag").Close()
+	_ = runReadFail("frag").Close()
 	if dpiEvasionMD5Supported() {
 		dpiEvasionDropCache.mu.RLock()
 		e, _ := dpiEvasionDropCache.entryLocked(host)
@@ -4022,7 +4048,7 @@ func TestDpiEvasionReadErrorShortConfirmedCloseEscalatesToPlain(t *testing.T) {
 		}
 		dpiEvasionDropCache.mu.RUnlock()
 		if dropAfter != "md5" {
-			t.Fatalf("expected second short confirmed close on ipopt with md5 supported to escalate to md5, got %q", dropAfter)
+			t.Fatalf("expected second short confirmed close on frag with md5 supported to escalate to md5, got %q", dropAfter)
 		}
 		_ = runReadFail("md5").Close()
 		_ = runReadFail("md5").Close()
@@ -4086,15 +4112,21 @@ func TestDpiEvasionConfirmedStalledTimerEscalatesWithoutClose(t *testing.T) {
 		t.Fatalf("single stalled confirmed conn must not trigger plain fallback")
 	}
 	c2 := runStalled("ipopt")
+	c3 := runStalled("frag")
+	c4 := runStalled("frag")
 	if dpiEvasionMD5Supported() {
-		_ = runStalled("md5")
-		_ = runStalled("md5")
+		c5 := runStalled("md5")
+		c6 := runStalled("md5")
+		c5.stopVerdictTimer()
+		c6.stopVerdictTimer()
 	}
 	if bypass, reason := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); !bypass || reason != "short_confirmed_close" {
 		t.Fatalf("expected stalled confirmed conns to escalate to plain without Close(), got bypass=%t reason=%q", bypass, reason)
 	}
 	c1.stopVerdictTimer()
 	c2.stopVerdictTimer()
+	c3.stopVerdictTimer()
+	c4.stopVerdictTimer()
 
 	// Healthy sustained connection cancels the timer and must NOT escalate.
 	healthyHost := "104.18.32.54"
@@ -4123,6 +4155,83 @@ func TestDpiEvasionConfirmedStalledTimerEscalatesWithoutClose(t *testing.T) {
 	}
 	if bypass, _ := dpiEvasionDropCache.shouldBypassPlain(healthyHost, "auto"); bypass {
 		t.Fatalf("healthy sustained conn must not escalate to plain")
+	}
+}
+
+type captureWriteConn struct {
+	net.Conn
+	writes [][]byte
+}
+
+func (c *captureWriteConn) Write(p []byte) (int, error) {
+	cp := make([]byte, len(p))
+	copy(cp, p)
+	c.writes = append(c.writes, cp)
+	return len(p), nil
+}
+
+func (c *captureWriteConn) Close() error { return nil }
+
+func TestDpiEvasionFragmentClientHelloSNISplitByteExact(t *testing.T) {
+	sni := "chatgpt.com"
+	hello := buildTestClientHello(sni, 32)
+	sniIdx := bytes.Index(hello, []byte(sni))
+	if sniIdx < 0 {
+		t.Fatalf("test ClientHello missing SNI %q", sni)
+	}
+	cut, ok := clientHelloSNIMidpoint(hello)
+	if !ok {
+		t.Fatalf("expected clientHelloSNIMidpoint to locate SNI %q", sni)
+	}
+	if cut <= sniIdx || cut >= sniIdx+len(sni) {
+		t.Fatalf("expected cut=%d strictly inside SNI span [%d, %d)", cut, sniIdx, sniIdx+len(sni))
+	}
+
+	capConn := &captureWriteConn{}
+	c := &decoySniConn{
+		Conn:     capConn,
+		host:     "104.18.32.55",
+		sni:      sni,
+		openedAt: time.Now(),
+	}
+	written, err := c.sendFragmentedClientHello(hello, 0, 14)
+	if err != nil {
+		t.Fatalf("sendFragmentedClientHello error: %v", err)
+	}
+	if written != len(hello) {
+		t.Fatalf("expected Write len=%d, got %d", len(hello), written)
+	}
+	if len(capConn.writes) != 2 {
+		t.Fatalf("expected 2 separate TLS record writes, got %d", len(capConn.writes))
+	}
+	var reassembled []byte
+	for i, rec := range capConn.writes {
+		if len(rec) <= tlsRecordHeaderSize || rec[0] != tlsRecordHandshake {
+			t.Fatalf("record %d invalid TLS handshake header: len=%d type=%#x", i, len(rec), rec[0])
+		}
+		rLen := int(binary.BigEndian.Uint16(rec[3:5]))
+		if tlsRecordHeaderSize+rLen != len(rec) {
+			t.Fatalf("record %d length mismatch: header=%d actual=%d", i, rLen, len(rec)-tlsRecordHeaderSize)
+		}
+		reassembled = append(reassembled, rec[tlsRecordHeaderSize:]...)
+	}
+	origBody := hello[tlsRecordHeaderSize:]
+	if !bytes.Equal(reassembled, origBody) {
+		t.Fatalf("reassembled fragmented ClientHello body mismatch: got %d bytes, want %d", len(reassembled), len(origBody))
+	}
+
+	// Verify wrap_bypass host-window throttling suppresses duplicate spam in same window.
+	dpiEvasionBypassLogMu.Lock()
+	clear(dpiEvasionBypassLog)
+	dpiEvasionBypassLogMu.Unlock()
+	if !shouldLogHostWindow("wrap_bypass", "104.18.32.55", "short_confirmed_close") {
+		t.Fatalf("first wrap_bypass log for host must be emitted")
+	}
+	if shouldLogHostWindow("wrap_bypass", "104.18.32.55", "short_confirmed_close") {
+		t.Fatalf("duplicate wrap_bypass log for same host/window must be suppressed")
+	}
+	if !shouldLogHostWindow("wrap_bypass", "104.18.32.56", "short_confirmed_close") {
+		t.Fatalf("wrap_bypass log for different host must be emitted")
 	}
 }
 
