@@ -217,6 +217,8 @@ func TestDpiEvasionLogLevelsAndDiagSuppression(t *testing.T) {
 }
 
 func TestDpiEvasionRTTTimerClamping(t *testing.T) {
+	resetAdaptiveSettle()
+	defer resetAdaptiveSettle()
 	// Unavailable RTT keeps exact defaults.
 	if got, ok := rttFromTCPInfo(nil); ok || got != 0 {
 		t.Fatalf("expected (0, false) for nil TCPInfo, got (%v, %t)", got, ok)
@@ -324,6 +326,8 @@ func TestDpiEvasionSkipPrivateAndPort80(t *testing.T) {
 }
 
 func TestDpiEvasionRTTSettleDurationForDrop(t *testing.T) {
+	resetAdaptiveSettle()
+	defer resetAdaptiveSettle()
 	// Fast ttl path stays clamped to [10ms, 50ms].
 	sTtl, maxTtl := rttSettleDurationForDrop(136*time.Millisecond, "ttl")
 	if sTtl != 34*time.Millisecond || maxTtl != dpiEvasionSettleMax {

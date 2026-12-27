@@ -1231,6 +1231,7 @@ func TestDpiEvasionSmartInitialEffTTLAndPersistedProfile(t *testing.T) {
 	// A fresh ttlCache loading the same profile file recovers good_ttl=11 without re-probing (clamped <= min(cfgTtl, hops-2)).
 	dc2 := newTTLCache(16)
 	dc2.profilePath = profileFile
+	defer dc2.flushProfileSave()
 	dc2.recordMeasuredForSNI("104.18.33.47", "chatgpt.com", 13)
 	if _, ttl := dc2.pickDrop("104.18.33.47", "auto", 12, false, true); ttl != 11 {
 		t.Fatalf("expected persisted good_ttl=11 after reload with cfgTtl=12, got %d", ttl)
