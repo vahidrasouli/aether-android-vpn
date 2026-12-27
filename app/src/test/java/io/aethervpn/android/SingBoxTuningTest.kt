@@ -741,7 +741,7 @@ class SingBoxTuningTest {
         assertEquals("10", parsedDnsAuto.ttl)
         assertEquals("auto", parsedDnsAuto.drop)
         assertTrue(parsedDnsAuto.dnsRedirect)
-        assertEquals("mode=decoy_sni;sni=dns.chatgpt.com;ttl=10", dnsAuto.toDpiEvasionSpec())
+        assertEquals("dns.auto.chatgpt.com", dnsAuto.toDpiEvasionSpec())
         assertTrue(dnsAuto.summaryLabel().contains("DNS redirect"))
         assertTrue(dnsAuto.summaryLabel().contains("swap"))
 
@@ -763,7 +763,7 @@ class SingBoxTuningTest {
         assertEquals("10", parsedAutoOnly.ttl)
         assertEquals("auto", parsedAutoOnly.drop)
         assertFalse(parsedAutoOnly.dnsRedirect)
-        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=10", autoOnly.toDpiEvasionSpec())
+        assertEquals("auto.chatgpt.com", autoOnly.toDpiEvasionSpec())
         assertFalse(autoOnly.summaryLabel().contains("DNS redirect"))
         assertTrue(autoOnly.effectiveHelperText().contains("Keeps server IP"))
 
@@ -778,14 +778,14 @@ class SingBoxTuningTest {
         assertEquals("swap", parsedStrict.method)
         assertEquals("ttl", parsedStrict.drop)
         assertTrue(parsedStrict.strict)
-        assertEquals("mode=decoy_sni;sni=example.com;ttl=17;drop=ttl;strict=1", strictSwap.toDpiEvasionSpec())
+        assertEquals("strict.17.example.com", strictSwap.toDpiEvasionSpec())
 
         val oobShorthand = DialDesyncConfig(mode = DialDesyncMode.TCP_OOB, param = "oob.0,_,0")
-        assertEquals("mode=oob;spec=0,_,0", oobShorthand.toDpiEvasionSpec())
+        assertEquals("oob.0,_,0", oobShorthand.toDpiEvasionSpec())
         assertEquals("DS·OOB", oobShorthand.badgeLabel())
 
         val ttlShorthand = DialDesyncConfig(mode = DialDesyncMode.TTL_DESYNC, param = "ttl.1,10")
-        assertEquals("mode=ttl;spec=1,10", ttlShorthand.toDpiEvasionSpec())
+        assertEquals("ttl.1,10", ttlShorthand.toDpiEvasionSpec())
         assertEquals("DS·TTL", ttlShorthand.badgeLabel())
     }
 
@@ -797,7 +797,7 @@ class SingBoxTuningTest {
             decoyTtl = "10"
         )
         assertEquals(
-            "mode=decoy_sni;sni=example.com;ttl=10;method=hello;drop=ipopt",
+            "hello.ipopt.example.com",
             helloIpopt.toDpiEvasionSpec()
         )
 
@@ -806,7 +806,7 @@ class SingBoxTuningTest {
             param = "get.12.chatgpt.com",
             decoyTtl = "10"
         )
-        assertEquals("mode=decoy_sni;sni=chatgpt.com;ttl=12;method=get;drop=ttl", getDecoy.toDpiEvasionSpec())
+        assertEquals("get.12.chatgpt.com", getDecoy.toDpiEvasionSpec())
 
         val md5Note = DialDesyncConfig(
             mode = DialDesyncMode.DECOY_SNI,
