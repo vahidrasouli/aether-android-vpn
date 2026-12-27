@@ -3910,7 +3910,7 @@ func TestDpiEvasionLocalEndpointOverridesStaleEnvHint(t *testing.T) {
 		t.Fatalf("expected iface=rmnet0 net_type=cellular, got iface=%q net_type=%q", iface, netType)
 	}
 	// Under cellular context, Wi-Fi ipopt state must NOT be reused.
-	if drop, _ := dpiEvasionDropCache.pickWithHops("104.18.32.52", "auto", 0, false); drop == "ipopt" {
+	if drop, _ := dpiEvasionDropCache.pick("104.18.32.52", "auto", 0, false); drop == "ipopt" {
 		t.Fatalf("expected stale Wi-Fi ipopt state not to leak into rmnet0/cellular context")
 	}
 }
