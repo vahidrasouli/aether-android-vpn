@@ -1,0 +1,565 @@
+13:31:18.341 [APP][UPDATER] [Updater] App updated to v1.1.0-debug-b241; relaunching MainActivity
+13:31:21.663 [APP][SYSTEM] [System] Updated to v1.1.0-debug-b241 — cleared stale cache
+13:31:59.073 [HYBRID][TUNNEL] [Chain] TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (ws+tls)
+13:31:59.197 [XRAY][DPI_EVASION] [Xray] Starting xray-core on 127.0.0.1:1825 [dpiEvasion=Decoy SNI (chatgpt.com, swap, TTL 10, DNS redirect)] [iface=rmnet0 netType=cellular epoch=1]
+13:31:59.614 [XRAY][XRAY] [Xray] Xray 26.12.22 (Xray, Penetrates Everything.) 26.12.22 (go1.27.5 android/arm64)
+13:31:59.619 [XRAY][XRAY] [Xray] A unified platform for anti-censorship.
+13:31:59.630 [XRAY][XRAY] [Xray] 2026/12/27 12:31:59.628676 [Info] infra/conf/serial: Reading config: &{Name:/data/user/0/io.aethervpn.android/files/xray/xray-config.json Format:json}
+13:31:59.636 [XRAY][ERROR] [Xray] 2026/12/27 12:31:59.635368 [Warning] common/errors: The feature WebSocket transport (with ALPN http/1.1, etc.) is deprecated, not recommended for using and might be removed. Please migrate to XHTTP H2 & H3 as soon as possible.
+13:31:59.641 [XRAY][ERROR] [Xray] 2026/12/27 12:31:59.639236 [Warning] common/errors: This feature "host" in "headers" is deprecated, will be removed soon and being migrated to independent "host". Please update your config(s) according to release note and documentation before removal.
+13:31:59.655 [XRAY][XRAY] [Xray] 2026/12/27 12:31:59.648700 [Debug] app/log: Logger started
+13:31:59.693 [XRAY][XRAY] [Xray] 2026/12/27 12:31:59.690962 [Info] transport/internet/raw: listening tcp on 127.0.0.1:1825
+13:31:59.698 [XRAY][XRAY] [Xray] 2026/12/27 12:31:59.691423 [Warning] core: Xray 26.12.22 started
+13:31:59.867 [XRAY][XRAY] [Xray] Ready on 127.0.0.1:1825
+13:31:59.869 [XRAY][ERROR] [Xray] 2026/12/27 12:31:59.868437 from tcp:127.0.0.1:32808 rejected  proxy/socks: failed to read request > EOF
+13:31:59.873 [XRAY][ERROR] [Xray] 2026/12/27 12:31:59.868489 [Info] [241224531] app/proxyman/inbound: connection ends > proxy/socks: failed to read request > proxy/socks: failed to read request > EOF
+13:31:59.886 [APP][TUNNEL] [Tunnel] HEV mapdns active (198.18.0.2:53)
+13:31:59.899 [APP][TUNNEL] [Tunnel] Per-app routing before establish(): mode=ALL_APPS, selfExcluded=true
+13:31:59.903 [APP][TUNNEL] [Tunnel] Split tunnel: All apps (self io.aethervpn.android excluded)
+13:32:00.177 [APP][TUNNEL] [Tunnel] HEV config (Xray Only): mtu=1400 (cellular=true), tcpBuf=131072, socks=127.0.0.1:1825, mapdns=true
+13:32:00.272 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.271517 [Info] [755871433] proxy/socks: TCP Connect request to tcp:1.1.1.1:443
+13:32:00.277 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.275604 [Info] [1649120894] proxy/socks: TCP Connect request to tcp:mtalk.google.com:443
+13:32:00.281 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.276120 [Info] [3838126610] proxy/socks: TCP Connect request to tcp:mtalk.google.com:443
+13:32:00.294 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.290332 [Info] [3838126610] app/dispatcher: sniffed domain: mtalk.google.com
+13:32:00.340 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.292967 [Info] [3838126610] app/dispatcher: default route for tcp:mtalk.google.com:443
+13:32:00.343 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.290517 from tcp:127.0.0.1:32830 accepted tcp:mtalk.google.com:443 [socks-in >> proxy]
+13:32:00.347 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.314285 [Info] [3838126610] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:00.350 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.320122 [Info] [755871433] app/dispatcher: sniffed domain: cloudflare.com
+13:32:00.353 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.320182 [Info] [755871433] app/dispatcher: default route for tcp:cloudflare.com:443
+13:32:00.356 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.320276 [Info] [755871433] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:00.359 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.320364 from tcp:127.0.0.1:32836 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+13:32:00.383 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.381918 [Debug] [3838126610] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:00.393 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.382001 [Debug] [755871433] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:00.406 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=loaded-spec epoch=0 iface=rmnet0 loaded mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=auto strict=false dns_redirect=true
+13:32:00.422 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.416357 [Info] [1649120894] app/dispatcher: sniffed domain: mtalk.google.com
+13:32:00.424 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.416767 from tcp:127.0.0.1:32822 accepted tcp:mtalk.google.com:443 [socks-in >> proxy]
+13:32:00.427 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.416765 [Info] [1649120894] app/dispatcher: default route for tcp:mtalk.google.com:443
+13:32:00.430 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.416948 [Info] [1649120894] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:00.434 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.417006 [Debug] [1649120894] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:00.525 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 iface=rmnet0 dns-redirect target=188.114.99.0:443 resolved=104.18.32.47:443 sni=chatgpt.com
+13:32:00.533 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 iface=rmnet0 dns-redirect target=188.114.99.0:443 resolved=104.18.32.47:443 sni=chatgpt.com
+13:32:00.549 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 iface=rmnet0 dns-redirect target=188.114.99.0:443 resolved=104.18.32.47:443 sni=chatgpt.com
+13:32:00.596 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.595180 [Info] [178513903] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+13:32:00.606 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.596275 [Info] [178513903] app/dispatcher: sniffed domain: mtalk.google.com
+13:32:00.612 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.596415 [Info] [178513903] app/dispatcher: default route for tcp:mtalk.google.com:5228
+13:32:00.617 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.596481 [Info] [178513903] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:00.624 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.596565 from tcp:127.0.0.1:32848 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+13:32:00.630 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 iface=rmnet0 dns-redirect target=188.114.99.0:443 resolved=104.18.32.47:443 sni=chatgpt.com
+13:32:00.642 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.597220 [Debug] [178513903] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:00.660 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:00.667 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=rmnet0 cid=1 ip=104.18.32.47:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt cfg_drop=auto
+13:32:00.676 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:00.679 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=rmnet0 cid=2 ip=104.18.32.47:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt cfg_drop=auto
+13:32:00.682 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:00.685 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=rmnet0 cid=3 ip=104.18.32.47:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt cfg_drop=auto
+13:32:00.698 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:00.704 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=rmnet0 cid=4 ip=104.18.32.47:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt cfg_drop=auto
+13:32:00.734 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=rmnet0 swap_ms=81 settle_ms=80 settle_capped=false rtt_ms=160 pre_ms=0 post_ms=80 wmem_ms=0
+13:32:00.745 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=rmnet0 fired cid=2 tcp=104.18.32.47:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt path=memfd+ipopt real_bytes=1913 swap_ms=81 settle_ms=80
+13:32:00.758 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=rmnet0 swap_ms=80 settle_ms=80 settle_capped=false rtt_ms=160 pre_ms=0 post_ms=80 wmem_ms=0
+13:32:00.783 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=rmnet0 fired cid=3 tcp=104.18.32.47:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt path=memfd+ipopt real_bytes=2009 swap_ms=80 settle_ms=80
+13:32:00.799 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=rmnet0 swap_ms=80 settle_ms=79 settle_capped=false rtt_ms=158 pre_ms=0 post_ms=79 wmem_ms=0
+13:32:00.813 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=rmnet0 fired cid=1 tcp=104.18.32.47:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt path=memfd+ipopt real_bytes=2009 swap_ms=80 settle_ms=79
+13:32:00.817 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=rmnet0 swap_ms=75 settle_ms=74 settle_capped=false rtt_ms=148 pre_ms=0 post_ms=74 wmem_ms=0
+13:32:00.819 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=rmnet0 fired cid=4 tcp=104.18.32.47:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt path=memfd+ipopt real_bytes=1945 swap_ms=75 settle_ms=74
+13:32:00.975 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=rmnet0 first_rx_ms=322 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+13:32:00.984 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=rmnet0 first_rx_ms=325 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+13:32:00.990 [XRAY][ERROR] [Xray] 2026/12/27 12:32:00.979545 [Error] [1649120894] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:00.996 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.979773 [Info] [1649120894] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:01.004 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 iface=rmnet0 dns-redirect target=188.114.99.0:443 resolved=104.18.32.47:443 sni=chatgpt.com
+13:32:01.010 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.979866 [Debug] [1649120894] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:01.015 [XRAY][ERROR] [Xray] 2026/12/27 12:32:00.981236 [Error] [3838126610] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:01.020 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.981361 [Info] [3838126610] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:01.027 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.981816 [Debug] [3838126610] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:01.034 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=rmnet0 first_rx_ms=329 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+13:32:01.042 [XRAY][ERROR] [Xray] 2026/12/27 12:32:00.986637 [Error] [755871433] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:01.048 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.986751 [Info] [755871433] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:01.054 [XRAY][XRAY] [Xray] 2026/12/27 12:32:00.987228 [Debug] [755871433] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:01.060 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=rmnet0 first_rx_ms=328 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+13:32:01.064 [XRAY][ERROR] [Xray] 2026/12/27 12:32:01.033391 [Error] [178513903] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:01.068 [XRAY][XRAY] [Xray] 2026/12/27 12:32:01.033533 [Info] [178513903] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:01.073 [XRAY][XRAY] [Xray] 2026/12/27 12:32:01.034009 [Debug] [178513903] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:01.084 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:01.090 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=rmnet0 cid=5 ip=104.18.32.47:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt cfg_drop=auto
+13:32:01.103 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:01.105 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:01.132 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:01.158 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=rmnet0 swap_ms=72 settle_ms=71 settle_capped=false rtt_ms=142 pre_ms=0 post_ms=72 wmem_ms=0
+13:32:01.161 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=rmnet0 fired cid=5 tcp=104.18.32.47:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt path=memfd+ipopt real_bytes=1913 swap_ms=72 settle_ms=71
+13:32:01.407 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=rmnet0 first_rx_ms=317 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+13:32:01.411 [XRAY][ERROR] [Xray] 2026/12/27 12:32:01.409199 [Error] [755871433] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:01.426 [XRAY][ERROR] [Xray] 2026/12/27 12:32:01.417023 [Error] [3838126610] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:01.437 [XRAY][ERROR] [Xray] 2026/12/27 12:32:01.420737 [Error] [1649120894] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:01.446 [XRAY][ERROR] [Xray] 2026/12/27 12:32:01.431118 [Error] [178513903] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:01.611 [XRAY][XRAY] [Xray] 2026/12/27 12:32:01.610456 [Info] [755871433] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:01.617 [XRAY][XRAY] [Xray] 2026/12/27 12:32:01.610903 [Debug] [755871433] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:01.626 [XRAY][XRAY] [Xray] 2026/12/27 12:32:01.619555 [Info] [3838126610] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:01.633 [XRAY][XRAY] [Xray] 2026/12/27 12:32:01.619674 [Debug] [3838126610] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:01.639 [XRAY][XRAY] [Xray] 2026/12/27 12:32:01.622673 [Info] [1649120894] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:01.643 [XRAY][XRAY] [Xray] 2026/12/27 12:32:01.623478 [Debug] [1649120894] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:01.650 [XRAY][XRAY] [Xray] 2026/12/27 12:32:01.632013 [Info] [178513903] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:01.656 [XRAY][XRAY] [Xray] 2026/12/27 12:32:01.632142 [Debug] [178513903] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:01.723 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:01.732 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:01.739 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:01.752 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:02.102 [XRAY][ERROR] [Xray] 2026/12/27 12:32:02.101131 [Error] [755871433] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:02.109 [XRAY][ERROR] [Xray] 2026/12/27 12:32:02.102781 [Error] [1649120894] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:02.114 [XRAY][ERROR] [Xray] 2026/12/27 12:32:02.102895 [Error] [3838126610] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:02.120 [XRAY][ERROR] [Xray] 2026/12/27 12:32:02.105256 [Error] [178513903] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:02.503 [XRAY][XRAY] [Xray] 2026/12/27 12:32:02.502400 [Info] [755871433] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:02.509 [XRAY][XRAY] [Xray] 2026/12/27 12:32:02.504700 [Debug] [755871433] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:02.516 [XRAY][XRAY] [Xray] 2026/12/27 12:32:02.504822 [Info] [3838126610] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:02.522 [XRAY][XRAY] [Xray] 2026/12/27 12:32:02.504895 [Debug] [3838126610] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:02.526 [XRAY][XRAY] [Xray] 2026/12/27 12:32:02.504934 [Info] [1649120894] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:02.532 [XRAY][XRAY] [Xray] 2026/12/27 12:32:02.504956 [Debug] [1649120894] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:02.537 [XRAY][XRAY] [Xray] 2026/12/27 12:32:02.507713 [Info] [178513903] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:02.541 [XRAY][XRAY] [Xray] 2026/12/27 12:32:02.507806 [Debug] [178513903] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:02.614 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:02.621 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:02.626 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:02.635 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:02.953 [XRAY][ERROR] [Xray] 2026/12/27 12:32:02.952150 [Error] [178513903] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:02.961 [XRAY][ERROR] [Xray] 2026/12/27 12:32:02.954582 [Error] [1649120894] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:02.968 [XRAY][ERROR] [Xray] 2026/12/27 12:32:02.954878 [Error] [755871433] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:02.976 [XRAY][ERROR] [Xray] 2026/12/27 12:32:02.956963 [Error] [3838126610] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:03.554 [XRAY][XRAY] [Xray] 2026/12/27 12:32:03.553259 [Info] [178513903] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:03.562 [XRAY][XRAY] [Xray] 2026/12/27 12:32:03.554107 [Debug] [178513903] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:03.567 [XRAY][XRAY] [Xray] 2026/12/27 12:32:03.555677 [Info] [1649120894] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:03.572 [XRAY][XRAY] [Xray] 2026/12/27 12:32:03.555764 [Debug] [1649120894] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:03.576 [XRAY][XRAY] [Xray] 2026/12/27 12:32:03.558713 [Info] [755871433] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:03.580 [XRAY][XRAY] [Xray] 2026/12/27 12:32:03.558809 [Debug] [755871433] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:03.584 [XRAY][XRAY] [Xray] 2026/12/27 12:32:03.558846 [Info] [3838126610] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:03.588 [XRAY][XRAY] [Xray] 2026/12/27 12:32:03.558868 [Debug] [3838126610] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:03.650 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:03.660 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:03.664 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:03.671 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:03.960 [XRAY][ERROR] [Xray] 2026/12/27 12:32:03.959184 [Error] [1649120894] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:03.974 [XRAY][ERROR] [Xray] 2026/12/27 12:32:03.972984 [Error] [755871433] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:03.985 [XRAY][ERROR] [Xray] 2026/12/27 12:32:03.975636 [Error] [3838126610] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:03.992 [XRAY][ERROR] [Xray] 2026/12/27 12:32:03.978052 [Error] [178513903] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:04.762 [XRAY][ERROR] [Xray] 2026/12/27 12:32:04.760498 [Info] [1649120894] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: failed to find an available destination > common/retry: [transport/internet/websocket: failed to dial WebSocket > transport/internet/websocket: failed to dial to (wss://188.114.99.0/):  > local error: tls: bad record MAC] > common/retry: all retry attempts failed
+13:32:04.774 [XRAY][ERROR] [Xray] 2026/12/27 12:32:04.773898 [Info] [755871433] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: failed to find an available destination > common/retry: [transport/internet/websocket: failed to dial WebSocket > transport/internet/websocket: failed to dial to (wss://188.114.99.0/):  > local error: tls: bad record MAC] > common/retry: all retry attempts failed
+13:32:04.776 [APP][ERROR] [TunnelValidator] probe_fail target=cloudflare.com:443 (1.1.1.1) attempt=1/3 duration_ms=4528 localProxy=127.0.0.1:1825 err=javax.net.ssl.SSLHandshakeException: Connection closed by peer cause=none
+13:32:04.782 [XRAY][ERROR] [Xray] 2026/12/27 12:32:04.777463 [Info] [3838126610] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: failed to find an available destination > common/retry: [transport/internet/websocket: failed to dial WebSocket > transport/internet/websocket: failed to dial to (wss://188.114.99.0/):  > local error: tls: bad record MAC] > common/retry: all retry attempts failed
+13:32:04.792 [XRAY][ERROR] [Xray] 2026/12/27 12:32:04.779296 [Info] [178513903] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: failed to find an available destination > common/retry: [transport/internet/websocket: failed to dial WebSocket > transport/internet/websocket: failed to dial to (wss://188.114.99.0/):  > local error: tls: bad record MAC] > common/retry: all retry attempts failed
+13:32:04.876 [XRAY][XRAY] [Xray] 2026/12/27 12:32:04.875743 [Info] [3749724487] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+13:32:04.914 [XRAY][XRAY] [Xray] 2026/12/27 12:32:04.913510 [Info] [3749724487] app/dispatcher: sniffed domain: mtalk.google.com
+13:32:04.929 [XRAY][XRAY] [Xray] 2026/12/27 12:32:04.913630 [Info] [3749724487] app/dispatcher: default route for tcp:mtalk.google.com:5228
+13:32:04.934 [XRAY][XRAY] [Xray] 2026/12/27 12:32:04.913686 [Info] [3749724487] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:04.939 [XRAY][XRAY] [Xray] 2026/12/27 12:32:04.913812 [Info] [70525307] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+13:32:04.945 [XRAY][XRAY] [Xray] 2026/12/27 12:32:04.917993 from tcp:127.0.0.1:32938 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+13:32:04.950 [XRAY][XRAY] [Xray] 2026/12/27 12:32:04.921007 [Debug] [3749724487] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:04.955 [XRAY][XRAY] [Xray] 2026/12/27 12:32:04.950568 [Info] [70525307] app/dispatcher: sniffed domain: mtalk.google.com
+13:32:04.961 [XRAY][XRAY] [Xray] 2026/12/27 12:32:04.950693 [Info] [70525307] app/dispatcher: default route for tcp:mtalk.google.com:5228
+13:32:04.965 [XRAY][XRAY] [Xray] 2026/12/27 12:32:04.950754 [Info] [70525307] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:04.970 [XRAY][XRAY] [Xray] 2026/12/27 12:32:04.950784 [Debug] [70525307] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:04.976 [XRAY][XRAY] [Xray] 2026/12/27 12:32:04.950857 from tcp:127.0.0.1:32942 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+13:32:05.051 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:05.060 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:05.139 [XRAY][XRAY] [Xray] 2026/12/27 12:32:05.138476 [Info] [3783029361] proxy/socks: TCP Connect request to tcp:1.1.1.1:443
+13:32:05.148 [XRAY][XRAY] [Xray] 2026/12/27 12:32:05.141841 [Info] [3783029361] app/dispatcher: sniffed domain: cloudflare.com
+13:32:05.153 [XRAY][XRAY] [Xray] 2026/12/27 12:32:05.141942 [Info] [3783029361] app/dispatcher: default route for tcp:cloudflare.com:443
+13:32:05.158 [XRAY][XRAY] [Xray] 2026/12/27 12:32:05.141991 [Info] [3783029361] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:05.166 [XRAY][XRAY] [Xray] 2026/12/27 12:32:05.142076 from tcp:127.0.0.1:32948 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+13:32:05.171 [XRAY][XRAY] [Xray] 2026/12/27 12:32:05.142359 [Debug] [3783029361] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:05.246 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:05.382 [XRAY][ERROR] [Xray] 2026/12/27 12:32:05.381531 [Error] [70525307] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:05.389 [XRAY][XRAY] [Xray] 2026/12/27 12:32:05.381657 [Info] [70525307] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:05.396 [XRAY][XRAY] [Xray] 2026/12/27 12:32:05.381689 [Debug] [70525307] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:05.401 [XRAY][ERROR] [Xray] 2026/12/27 12:32:05.384602 [Error] [3749724487] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:05.406 [XRAY][XRAY] [Xray] 2026/12/27 12:32:05.384704 [Info] [3749724487] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:05.410 [XRAY][XRAY] [Xray] 2026/12/27 12:32:05.384733 [Debug] [3749724487] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:05.485 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:05.493 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:05.572 [XRAY][ERROR] [Xray] 2026/12/27 12:32:05.571618 [Error] [3783029361] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:05.578 [XRAY][XRAY] [Xray] 2026/12/27 12:32:05.571754 [Info] [3783029361] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:05.584 [XRAY][XRAY] [Xray] 2026/12/27 12:32:05.571994 [Debug] [3783029361] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:05.682 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:05.804 [XRAY][ERROR] [Xray] 2026/12/27 12:32:05.803198 [Error] [3749724487] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:05.823 [XRAY][ERROR] [Xray] 2026/12/27 12:32:05.822593 [Error] [70525307] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:05.976 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=ssl-fail epoch=0 iface=rmnet0 tcp=104.18.32.47:443 sni=chatgpt.com drop=ipopt ttl=10 rx=3341 tx=2009 dur_ms=5329 rtt_ms=0 plain_rem_s=0 ipopt_cd_s=0 ttl_fails=0 ipopt_fails=0 eof_fails=0 redirects_10s=26 reason=short_confirmed_close
+13:32:05.985 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=3 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=2009 rx_bytes=3341 duration_ms=5329 stage=confirmed_timeout err=short_confirmed_close
+13:32:05.991 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=ssl-fail epoch=0 iface=rmnet0 tcp=104.18.32.47:443 sni=chatgpt.com drop=ipopt ttl=10 rx=3342 tx=1913 dur_ms=5336 rtt_ms=0 plain_rem_s=0 ipopt_cd_s=0 ttl_fails=0 ipopt_fails=0 eof_fails=0 redirects_10s=26 reason=short_confirmed_close
+13:32:05.997 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-drop epoch=0 iface=rmnet0 tcp=104.18.32.47:443 sni=chatgpt.com from=ipopt to=frag reason=short_confirmed_close
+13:32:06.004 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=2 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1913 rx_bytes=3342 duration_ms=5336 stage=confirmed_timeout err=short_confirmed_close
+13:32:06.009 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=ssl-fail epoch=0 iface=rmnet0 tcp=104.18.32.47:443 sni=chatgpt.com drop=ipopt ttl=10 rx=3342 tx=2009 dur_ms=5343 rtt_ms=0 plain_rem_s=0 ipopt_cd_s=59 ttl_fails=0 ipopt_fails=0 eof_fails=0 redirects_10s=26 reason=short_confirmed_close
+13:32:06.015 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=1 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=2009 rx_bytes=3342 duration_ms=5344 stage=confirmed_timeout err=short_confirmed_close
+13:32:06.027 [XRAY][XRAY] [Xray] 2026/12/27 12:32:06.004007 [Info] [3749724487] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:06.034 [XRAY][XRAY] [Xray] 2026/12/27 12:32:06.004110 [Debug] [3749724487] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:06.039 [XRAY][XRAY] [Xray] 2026/12/27 12:32:06.023694 [Info] [70525307] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:06.044 [XRAY][XRAY] [Xray] 2026/12/27 12:32:06.023803 [Debug] [70525307] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:06.049 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=ssl-fail epoch=0 iface=rmnet0 tcp=104.18.32.47:443 sni=chatgpt.com drop=ipopt ttl=10 rx=3341 tx=1945 dur_ms=5332 rtt_ms=0 plain_rem_s=0 ipopt_cd_s=59 ttl_fails=0 ipopt_fails=0 eof_fails=0 redirects_10s=28 reason=short_confirmed_close
+13:32:06.054 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-drop epoch=0 iface=rmnet0 tcp=104.18.32.47:443 sni=chatgpt.com from=ipopt to=frag reason=short_confirmed_close
+13:32:06.058 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=4 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1945 rx_bytes=3341 duration_ms=5333 stage=confirmed_timeout err=short_confirmed_close
+13:32:06.064 [XRAY][ERROR] [Xray] 2026/12/27 12:32:06.062913 [Error] [3783029361] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:32:06.110 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=frag cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:06.117 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-frag epoch=0 iface=rmnet0 cid=27 host=104.18.32.47 sni=chatgpt.com split=true cut=139 bytes=1913
+13:32:06.124 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=frag cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:06.129 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-frag epoch=0 iface=rmnet0 cid=28 host=104.18.32.47 sni=chatgpt.com split=true cut=1963 bytes=1977
+13:32:06.265 [XRAY][XRAY] [Xray] 2026/12/27 12:32:06.264326 [Info] [3783029361] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:06.268 [XRAY][XRAY] [Xray] 2026/12/27 12:32:06.264687 [Debug] [3783029361] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:06.375 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=frag cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:32:06.383 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-frag epoch=0 iface=rmnet0 cid=29 host=104.18.32.47 sni=chatgpt.com split=true cut=156 bytes=2009
+13:32:06.409 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=ssl-fail epoch=0 iface=rmnet0 tcp=104.18.32.47:443 sni=chatgpt.com drop=ipopt ttl=10 rx=3341 tx=2009 dur_ms=5326 rtt_ms=0 plain_rem_s=0 ipopt_cd_s=119 ttl_fails=0 ipopt_fails=0 eof_fails=0 redirects_10s=29 reason=short_confirmed_close
+13:32:06.414 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=6 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=2009 rx_bytes=3341 duration_ms=5326 stage=confirmed_timeout err=short_confirmed_close
+13:32:06.420 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-drop epoch=0 iface=rmnet0 tcp=104.18.32.47:443 sni=chatgpt.com from=ipopt to=frag reason=short_confirmed_close
+13:32:06.425 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=7 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1945 rx_bytes=3340 duration_ms=5332 stage=confirmed_timeout err=short_confirmed_close
+13:32:06.430 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=5 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1913 rx_bytes=3342 duration_ms=5341 stage=confirmed_timeout err=short_confirmed_close
+13:32:06.437 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-drop epoch=0 iface=rmnet0 tcp=104.18.32.47:443 sni=chatgpt.com from=ipopt to=frag reason=short_confirmed_close
+13:32:06.441 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=8 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=2009 rx_bytes=3341 duration_ms=5299 stage=confirmed_timeout err=short_confirmed_close
+13:32:06.446 [XRAY][XRAY] [Xray] 2026/12/27 12:32:06.431691 [Info] [70525307] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+13:32:06.451 [XRAY][XRAY] [Xray] 2026/12/27 12:32:06.433692 [Info] [3749724487] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+13:32:06.738 [XRAY][XRAY] [Xray] 2026/12/27 12:32:06.737080 [Info] [3783029361] proxy/vless/outbound: tunneling request to tcp:1.1.1.1:443 via 188.114.99.0:443
+13:32:07.100 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=9 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=2009 rx_bytes=3340 duration_ms=5377 stage=confirmed_timeout err=short_confirmed_close
+13:32:07.123 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-drop epoch=0 iface=rmnet0 tcp=104.18.32.47:443 sni=chatgpt.com from=ipopt to=frag reason=short_confirmed_close
+13:32:07.135 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=12 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1977 rx_bytes=3340 duration_ms=5349 stage=confirmed_timeout err=short_confirmed_close
+13:32:07.145 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=10 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1913 rx_bytes=3340 duration_ms=5371 stage=confirmed_timeout err=short_confirmed_close
+13:32:07.150 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=11 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1945 rx_bytes=3341 duration_ms=5363 stage=confirmed_timeout err=short_confirmed_close
+13:32:07.952 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=14 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=2009 rx_bytes=3340 duration_ms=5330 stage=confirmed_timeout err=short_confirmed_close
+13:32:07.966 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=13 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1913 rx_bytes=3342 duration_ms=5336 stage=confirmed_timeout err=short_confirmed_close
+13:32:07.978 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=16 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1913 rx_bytes=3342 duration_ms=5332 stage=confirmed_timeout err=short_confirmed_close
+13:32:07.984 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=15 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=2009 rx_bytes=3341 duration_ms=5332 stage=confirmed_timeout err=short_confirmed_close
+13:32:08.204 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=28 dst_ip=104.18.32.47 real_sni=chatgpt.com drop_mode=frag cfg_ttl=10 eff_ttl=0 measured_hops=14 tx_bytes=0 rx_bytes=9652 duration_ms=2078 stage=short_confirmed_close err=short_confirmed_close
+13:32:08.537 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=hops-measured epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com cfg_ttl=10 measured=14 ceiling=10 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached prev_ttl=10
+13:32:08.546 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=hops-measured epoch=0 iface=rmnet0 hops host=104.18.32.47 measured=14 eff_ttl=10 mark=0
+13:32:08.953 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=17 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1913 rx_bytes=3342 duration_ms=5302 stage=confirmed_timeout err=short_confirmed_close
+13:32:08.972 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=19 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1913 rx_bytes=3341 duration_ms=5313 stage=confirmed_timeout err=short_confirmed_close
+13:32:08.984 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=18 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1913 rx_bytes=3342 duration_ms=5316 stage=confirmed_timeout err=short_confirmed_close
+13:32:08.991 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=20 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=2009 rx_bytes=3340 duration_ms=5309 stage=confirmed_timeout err=short_confirmed_close
+13:32:10.383 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=22 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=2009 rx_bytes=3341 duration_ms=5328 stage=confirmed_timeout err=short_confirmed_close
+13:32:10.396 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=21 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1977 rx_bytes=3341 duration_ms=5337 stage=confirmed_timeout err=short_confirmed_close
+13:32:10.571 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=23 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1913 rx_bytes=3342 duration_ms=5324 stage=confirmed_timeout err=short_confirmed_close
+13:32:10.803 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=24 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1913 rx_bytes=3342 duration_ms=5317 stage=confirmed_timeout err=short_confirmed_close
+13:32:10.823 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=25 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1945 rx_bytes=3341 duration_ms=5331 stage=confirmed_timeout err=short_confirmed_close
+13:32:11.063 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=26 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1977 rx_bytes=3341 duration_ms=5379 stage=confirmed_timeout err=short_confirmed_close
+13:32:11.228 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 net_type=cellular host=104.18.32.47 sni=chatgpt.com ttl_s=90 reason=short_confirmed_close
+13:32:11.234 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=27 dst_ip=104.18.32.47 real_sni=chatgpt.com drop_mode=frag cfg_ttl=10 eff_ttl=0 measured_hops=14 tx_bytes=0 rx_bytes=9593 duration_ms=5117 stage=confirmed_timeout err=short_confirmed_close
+13:32:11.513 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=29 dst_ip=104.18.32.47 real_sni=chatgpt.com drop_mode=frag cfg_ttl=10 eff_ttl=0 measured_hops=14 tx_bytes=0 rx_bytes=7358 duration_ms=5138 stage=confirmed_timeout err=short_confirmed_close
+13:32:14.831 [XRAY][XRAY] [Xray] 2026/12/27 12:32:14.829964 [Info] [1979168992] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+13:32:14.841 [XRAY][XRAY] [Xray] 2026/12/27 12:32:14.833464 [Info] [1979168992] app/dispatcher: sniffed domain: mtalk.google.com
+13:32:14.849 [XRAY][XRAY] [Xray] 2026/12/27 12:32:14.833601 [Info] [1979168992] app/dispatcher: default route for tcp:mtalk.google.com:5228
+13:32:14.856 [XRAY][XRAY] [Xray] 2026/12/27 12:32:14.833671 [Info] [1979168992] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:14.860 [XRAY][XRAY] [Xray] 2026/12/27 12:32:14.834224 from tcp:127.0.0.1:32996 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+13:32:14.865 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 dns-redirect target=188.114.99.0:443 resolved=104.18.32.47:443 sni=chatgpt.com count=25 suppressed=24 iface=rmnet0
+13:32:14.870 [XRAY][XRAY] [Xray] 2026/12/27 12:32:14.834783 [Debug] [1979168992] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:14.959 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=104.18.32.47 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=short_confirmed_close ttl_s=90
+13:32:14.968 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=0 dst_ip=104.18.32.47 real_sni=- drop_mode=plain cfg_ttl=10 eff_ttl=0 measured_hops=0 tx_bytes=0 rx_bytes=0 duration_ms=0 stage=wrap_bypass err=plain_fallback:short_confirmed_close
+13:32:15.459 [XRAY][XRAY] [Xray] 2026/12/27 12:32:15.458332 [Info] [1979168992] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+13:32:19.536 [APP][ERROR] [TunnelValidator] probe_fail target=cloudflare.com:443 (1.1.1.1) attempt=2/5 duration_ms=14405 localProxy=127.0.0.1:1825 err=java.net.SocketTimeoutException: Read timed out cause=none
+13:32:20.762 [XRAY][XRAY] [Xray] 2026/12/27 12:32:20.760608 [Info] [744608675] proxy/socks: TCP Connect request to tcp:1.1.1.1:443
+13:32:20.773 [XRAY][XRAY] [Xray] 2026/12/27 12:32:20.767390 [Info] [744608675] app/dispatcher: sniffed domain: cloudflare.com
+13:32:20.782 [XRAY][XRAY] [Xray] 2026/12/27 12:32:20.767535 [Info] [744608675] app/dispatcher: default route for tcp:cloudflare.com:443
+13:32:20.788 [XRAY][XRAY] [Xray] 2026/12/27 12:32:20.767626 [Info] [744608675] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:20.794 [XRAY][XRAY] [Xray] 2026/12/27 12:32:20.767533 from tcp:127.0.0.1:33010 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+13:32:20.799 [XRAY][XRAY] [Xray] 2026/12/27 12:32:20.770244 [Debug] [744608675] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:21.299 [XRAY][XRAY] [Xray] 2026/12/27 12:32:21.298095 [Info] [744608675] proxy/vless/outbound: tunneling request to tcp:1.1.1.1:443 via 188.114.99.0:443
+13:32:22.222 [XRAY][ERROR] [Xray] 2026/12/27 12:32:22.220808 [Info] [744608675] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer request payload > websocket: close sent
+13:32:22.264 [XRAY][XRAY] [Xray] Connected (Xray Only • Decoy222 ID 🇮🇩 | OK) | IP=138.2.131.138 | WARP=off | Colo=FRA | 1466ms
+13:32:33.062 [XRAY][XRAY] [Xray] 2026/12/27 12:32:33.056267 [Info] [3519507525] proxy/socks: TCP Connect request to tcp:androidplayprotect-pa.googleapis.com:443
+13:32:33.066 [XRAY][XRAY] [Xray] 2026/12/27 12:32:33.057060 [Info] [3519507525] app/dispatcher: sniffed domain: androidplayprotect-pa.googleapis.com
+13:32:33.069 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 dns-redirect target=188.114.99.0:443 resolved=104.18.32.47:443 sni=chatgpt.com count=2 suppressed=1 iface=rmnet0
+13:32:33.072 [XRAY][XRAY] [Xray] 2026/12/27 12:32:33.057305 [Info] [3519507525] app/dispatcher: default route for tcp:androidplayprotect-pa.googleapis.com:443
+13:32:33.074 [XRAY][XRAY] [Xray] 2026/12/27 12:32:33.057407 [Info] [3519507525] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:33.076 [XRAY][XRAY] [Xray] 2026/12/27 12:32:33.057447 [Debug] [3519507525] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:33.078 [XRAY][XRAY] [Xray] 2026/12/27 12:32:33.056634 from tcp:127.0.0.1:33052 accepted tcp:androidplayprotect-pa.googleapis.com:443 [socks-in >> proxy]
+13:32:33.176 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=104.18.32.47 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=short_confirmed_close ttl_s=90
+13:32:33.181 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=0 dst_ip=104.18.32.47 real_sni=- drop_mode=plain cfg_ttl=10 eff_ttl=0 measured_hops=0 tx_bytes=0 rx_bytes=0 duration_ms=0 stage=wrap_bypass err=plain_fallback:short_confirmed_close
+13:32:33.641 [XRAY][XRAY] [Xray] 2026/12/27 12:32:33.640152 [Info] [3519507525] proxy/vless/outbound: tunneling request to tcp:androidplayprotect-pa.googleapis.com:443 via 188.114.99.0:443
+13:32:34.354 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.353207 [Info] [3816639178] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+13:32:34.366 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.364479 [Info] [3816639178] app/dispatcher: default route for tcp:149.154.167.92:443
+13:32:34.372 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.364655 [Info] [3816639178] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:34.379 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.364666 from tcp:127.0.0.1:33058 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+13:32:34.385 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.364748 [Info] [3728662041] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+13:32:34.390 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.364798 [Debug] [3816639178] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:34.395 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.369019 [Info] [1705358624] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+13:32:34.400 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.369131 [Info] [3728662041] app/dispatcher: default route for tcp:149.154.165.136:443
+13:32:34.404 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.369191 [Info] [2601776686] proxy/socks: TCP Connect request to tcp:dns.google.com:443
+13:32:34.408 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.369234 [Info] [3728662041] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:34.412 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.369230 from tcp:127.0.0.1:33064 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+13:32:34.416 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.370159 [Debug] [3728662041] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:34.420 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.370288 [Info] [1705358624] app/dispatcher: default route for tcp:149.154.165.136:443
+13:32:34.424 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.370338 from tcp:127.0.0.1:33068 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+13:32:34.428 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.370346 [Info] [1705358624] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:34.432 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.371028 [Debug] [1705358624] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:34.437 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.374067 [Info] [2601776686] app/dispatcher: sniffed domain: dns.google.com
+13:32:34.439 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.374200 [Info] [2601776686] app/dispatcher: default route for tcp:dns.google.com:443
+13:32:34.441 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.374267 from tcp:127.0.0.1:33070 accepted tcp:dns.google.com:443 [socks-in >> proxy]
+13:32:34.443 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.374274 [Info] [2601776686] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:34.445 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.374411 [Debug] [2601776686] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:34.845 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.844693 [Info] [1705358624] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+13:32:34.849 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.847926 [Info] [3816639178] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+13:32:34.858 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.855044 [Info] [2601776686] proxy/vless/outbound: tunneling request to tcp:dns.google.com:443 via 188.114.99.0:443
+13:32:34.864 [XRAY][XRAY] [Xray] 2026/12/27 12:32:34.861912 [Info] [3728662041] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+13:32:35.857 [XRAY][XRAY] [Xray] 2026/12/27 12:32:35.856291 [Info] [4214269762] proxy/socks: TCP Connect request to tcp:194.221.250.50:443
+13:32:35.862 [XRAY][XRAY] [Xray] 2026/12/27 12:32:35.858993 [Info] [4214269762] app/dispatcher: sniffed domain: www.google.com
+13:32:35.865 [XRAY][XRAY] [Xray] 2026/12/27 12:32:35.859147 [Info] [4214269762] app/dispatcher: default route for tcp:www.google.com:443
+13:32:35.868 [XRAY][XRAY] [Xray] 2026/12/27 12:32:35.859221 [Info] [4214269762] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:35.872 [XRAY][XRAY] [Xray] 2026/12/27 12:32:35.859160 from tcp:127.0.0.1:33082 accepted tcp:194.221.250.50:443 [socks-in >> proxy]
+13:32:35.875 [XRAY][XRAY] [Xray] 2026/12/27 12:32:35.859663 [Debug] [4214269762] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:36.466 [XRAY][XRAY] [Xray] 2026/12/27 12:32:36.464682 [Info] [4214269762] proxy/vless/outbound: tunneling request to tcp:194.221.250.50:443 via 188.114.99.0:443
+13:32:36.764 [XRAY][XRAY] [Xray] 2026/12/27 12:32:36.763033 [Info] [2891957169] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+13:32:36.775 [XRAY][XRAY] [Xray] 2026/12/27 12:32:36.771210 [Info] [2891957169] app/dispatcher: default route for tcp:149.154.167.92:443
+13:32:36.782 [XRAY][XRAY] [Xray] 2026/12/27 12:32:36.771344 [Info] [2891957169] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:36.787 [XRAY][XRAY] [Xray] 2026/12/27 12:32:36.771432 from tcp:127.0.0.1:33086 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+13:32:36.791 [XRAY][XRAY] [Xray] 2026/12/27 12:32:36.772430 [Debug] [2891957169] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:37.324 [XRAY][XRAY] [Xray] 2026/12/27 12:32:37.323403 [Info] [2891957169] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+13:32:52.812 [XRAY][XRAY] [Xray] 2026/12/27 12:32:52.811721 [Info] [138797880] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+13:32:52.820 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 dns-redirect target=188.114.99.0:443 resolved=104.18.32.47:443 sni=chatgpt.com count=7 suppressed=6 iface=rmnet0
+13:32:52.835 [XRAY][XRAY] [Xray] 2026/12/27 12:32:52.822027 [Info] [138797880] app/dispatcher: default route for tcp:149.154.167.92:443
+13:32:52.843 [XRAY][XRAY] [Xray] 2026/12/27 12:32:52.816592 from tcp:127.0.0.1:33104 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+13:32:52.853 [XRAY][XRAY] [Xray] 2026/12/27 12:32:52.822150 [Info] [138797880] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:52.858 [XRAY][XRAY] [Xray] 2026/12/27 12:32:52.822198 [Debug] [138797880] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:53.013 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=104.18.32.47 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=short_confirmed_close ttl_s=90
+13:32:53.016 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=0 dst_ip=104.18.32.47 real_sni=- drop_mode=plain cfg_ttl=10 eff_ttl=0 measured_hops=0 tx_bytes=0 rx_bytes=0 duration_ms=0 stage=wrap_bypass err=plain_fallback:short_confirmed_close
+13:32:53.491 [XRAY][XRAY] [Xray] 2026/12/27 12:32:53.489374 [Info] [138797880] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+13:32:59.300 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.300002 [Info] [2801691413] proxy/socks: client UDP connection from udp:127.0.0.1:34046
+13:32:59.302 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.300206 [Debug] [2801691413] proxy/socks: send packet to udp:beacons4.gvt2.com:443 with 1250 bytes
+13:32:59.304 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.300463 [Info] [2725691929] proxy/socks: TCP Connect request to tcp:beacons4.gvt2.com:443
+13:32:59.306 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.301025 [Info] [2725691929] app/dispatcher: sniffed domain: beacons4.gvt2.com
+13:32:59.307 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.301091 from tcp:127.0.0.1:33112 accepted tcp:beacons4.gvt2.com:443 [socks-in >> proxy]
+13:32:59.308 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.301103 [Info] [2725691929] app/dispatcher: default route for tcp:beacons4.gvt2.com:443
+13:32:59.310 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.301174 [Info] [2725691929] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:59.311 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.301202 [Debug] [2725691929] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:59.313 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.301224 [Debug] [2801691413] app/routing: dispatch request to: udp:beacons4.gvt2.com:443
+13:32:59.314 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.301244 [Info] [2801691413] app/routing: establishing new connection for udp:beacons4.gvt2.com:443
+13:32:59.316 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.301466 [Debug] [2801691413] proxy/socks: send packet to udp:beacons4.gvt2.com:443 with 1250 bytes
+13:32:59.318 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.301520 [Debug] [2801691413] app/routing: dispatch request to: udp:beacons4.gvt2.com:443
+13:32:59.321 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.302882 from udp:127.0.0.1:34046 accepted udp:beacons4.gvt2.com:443 [socks-in -> block]
+13:32:59.323 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.302883 [Info] [2801691413] app/dispatcher: sniffed domain: beacons4.gvt2.com
+13:32:59.324 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.303048 [Info] [2801691413] app/dispatcher: taking detour [block] for [udp:beacons4.gvt2.com:443]
+13:32:59.326 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.303152 [Info] [2801691413] proxy/freedom: target blocked by a firewall rule: udp:beacons4.gvt2.com:443, blackholing connection for 1m11s
+13:32:59.330 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.314669 [Info] [1108261751] proxy/socks: TCP Connect request to tcp:beacons.gcp.gvt2.com:443
+13:32:59.332 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.315538 [Info] [1108261751] app/dispatcher: sniffed domain: beacons.gcp.gvt2.com
+13:32:59.334 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.315605 [Info] [1108261751] app/dispatcher: default route for tcp:beacons.gcp.gvt2.com:443
+13:32:59.336 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.315632 [Info] [1108261751] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:59.337 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.315638 from tcp:127.0.0.1:33118 accepted tcp:beacons.gcp.gvt2.com:443 [socks-in >> proxy]
+13:32:59.339 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.315892 [Debug] [1108261751] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:59.340 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.325094 [Info] [2443335025] proxy/socks: TCP Connect request to tcp:google.com:443
+13:32:59.342 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.327348 [Info] [2443335025] app/dispatcher: sniffed domain: google.com
+13:32:59.343 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.327432 [Info] [2443335025] app/dispatcher: default route for tcp:google.com:443
+13:32:59.344 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.327469 [Info] [2443335025] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:59.346 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.327649 from tcp:127.0.0.1:33124 accepted tcp:google.com:443 [socks-in >> proxy]
+13:32:59.348 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.327891 [Debug] [2443335025] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:59.349 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.344154 [Info] [588461459] proxy/socks: TCP Connect request to tcp:clients2.google.com:443
+13:32:59.351 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.349217 from tcp:127.0.0.1:33130 accepted tcp:clients2.google.com:443 [socks-in >> proxy]
+13:32:59.352 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.348630 [Info] [588461459] app/dispatcher: sniffed domain: clients2.google.com
+13:32:59.354 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.349752 [Info] [588461459] app/dispatcher: default route for tcp:clients2.google.com:443
+13:32:59.355 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.349861 [Info] [588461459] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:59.357 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.349915 [Debug] [588461459] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:59.596 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.595862 [Debug] [2801691413] proxy/socks: send packet to udp:beacons4.gvt2.com:443 with 1250 bytes
+13:32:59.598 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.595988 [Debug] [2801691413] app/routing: dispatch request to: udp:beacons4.gvt2.com:443
+13:32:59.627 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.626751 [Info] [388478359] proxy/socks: TCP Connect request to tcp:beacons4.gvt2.com:443
+13:32:59.636 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.633337 [Info] [388478359] app/dispatcher: sniffed domain: beacons4.gvt2.com
+13:32:59.640 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.633462 [Info] [388478359] app/dispatcher: default route for tcp:beacons4.gvt2.com:443
+13:32:59.650 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.633523 [Info] [388478359] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:59.655 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.633802 from tcp:127.0.0.1:33136 accepted tcp:beacons4.gvt2.com:443 [socks-in >> proxy]
+13:32:59.660 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.634174 [Debug] [388478359] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:59.664 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.652473 [Info] [2920814917] proxy/socks: TCP Connect request to tcp:beacons.gcp.gvt2.com:443
+13:32:59.672 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.671674 [Info] [211046455] proxy/socks: TCP Connect request to tcp:beacons.gcp.gvt2.com:443
+13:32:59.680 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.673298 [Info] [2920814917] app/dispatcher: sniffed domain: beacons.gcp.gvt2.com
+13:32:59.683 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.673402 [Info] [2920814917] app/dispatcher: default route for tcp:beacons.gcp.gvt2.com:443
+13:32:59.686 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.673450 [Info] [2920814917] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:59.689 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.673494 [Debug] [2920814917] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:59.692 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.674142 from tcp:127.0.0.1:33142 accepted tcp:beacons.gcp.gvt2.com:443 [socks-in >> proxy]
+13:32:59.696 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.674301 [Info] [3602207727] proxy/socks: TCP Connect request to tcp:beacons.gcp.gvt2.com:443
+13:32:59.698 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.675729 [Info] [211046455] app/dispatcher: sniffed domain: beacons.gcp.gvt2.com
+13:32:59.702 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.675845 [Info] [211046455] app/dispatcher: default route for tcp:beacons.gcp.gvt2.com:443
+13:32:59.705 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.675893 [Info] [3602207727] app/dispatcher: sniffed domain: beacons.gcp.gvt2.com
+13:32:59.710 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.675919 [Info] [3602207727] app/dispatcher: default route for tcp:beacons.gcp.gvt2.com:443
+13:32:59.713 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.675948 [Info] [211046455] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:59.716 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.675966 [Info] [3602207727] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:59.718 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.676307 from tcp:127.0.0.1:33148 accepted tcp:beacons.gcp.gvt2.com:443 [socks-in >> proxy]
+13:32:59.719 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.676405 from tcp:127.0.0.1:33150 accepted tcp:beacons.gcp.gvt2.com:443 [socks-in >> proxy]
+13:32:59.722 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.676474 [Debug] [211046455] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:59.724 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.676543 [Debug] [3602207727] transport/internet: dialing to tcp:188.114.99.0:443
+13:32:59.792 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.791518 [Info] [2443335025] proxy/vless/outbound: tunneling request to tcp:google.com:443 via 188.114.99.0:443
+13:32:59.795 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.793615 [Info] [2725691929] proxy/vless/outbound: tunneling request to tcp:beacons4.gvt2.com:443 via 188.114.99.0:443
+13:32:59.895 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.893649 [Info] [1108261751] proxy/vless/outbound: tunneling request to tcp:beacons.gcp.gvt2.com:443 via 188.114.99.0:443
+13:32:59.907 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.905548 [Info] [588461459] proxy/vless/outbound: tunneling request to tcp:clients2.google.com:443 via 188.114.99.0:443
+13:32:59.936 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.935256 [Info] [2549952592] proxy/socks: TCP Connect request to tcp:www.nodeseek.com:443
+13:32:59.940 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.935866 [Info] [2549952592] app/dispatcher: sniffed domain: www.nodeseek.com
+13:32:59.943 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.935947 [Info] [2549952592] app/dispatcher: default route for tcp:www.nodeseek.com:443
+13:32:59.945 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.935974 from tcp:127.0.0.1:33160 accepted tcp:www.nodeseek.com:443 [socks-in >> proxy]
+13:32:59.948 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.936001 [Info] [2549952592] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:32:59.951 [XRAY][XRAY] [Xray] 2026/12/27 12:32:59.937090 [Debug] [2549952592] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:00.131 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.130524 [Info] [211046455] proxy/vless/outbound: tunneling request to tcp:beacons.gcp.gvt2.com:443 via 188.114.99.0:443
+13:33:00.196 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.195754 [Debug] [2801691413] proxy/socks: send packet to udp:beacons4.gvt2.com:443 with 1250 bytes
+13:33:00.200 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.195846 [Debug] [2801691413] app/routing: dispatch request to: udp:beacons4.gvt2.com:443
+13:33:00.203 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.197429 [Info] [2920814917] proxy/vless/outbound: tunneling request to tcp:beacons.gcp.gvt2.com:443 via 188.114.99.0:443
+13:33:00.209 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.208454 [Info] [388478359] proxy/vless/outbound: tunneling request to tcp:beacons4.gvt2.com:443 via 188.114.99.0:443
+13:33:00.242 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.241372 [Info] [3994569185] proxy/socks: TCP Connect request to tcp:www.nodeseek.com:443
+13:33:00.245 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.243037 from tcp:127.0.0.1:33166 accepted tcp:www.nodeseek.com:443 [socks-in >> proxy]
+13:33:00.248 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.243140 [Info] [3994569185] app/dispatcher: sniffed domain: www.nodeseek.com
+13:33:00.251 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.243168 [Info] [3994569185] app/dispatcher: default route for tcp:www.nodeseek.com:443
+13:33:00.254 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.243191 [Info] [3994569185] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:00.257 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.243209 [Debug] [3994569185] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:00.332 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.331627 [Info] [3602207727] proxy/vless/outbound: tunneling request to tcp:beacons.gcp.gvt2.com:443 via 188.114.99.0:443
+13:33:00.451 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.450645 [Info] [2549952592] proxy/vless/outbound: tunneling request to tcp:www.nodeseek.com:443 via 188.114.99.0:443
+13:33:00.791 [XRAY][XRAY] [Xray] 2026/12/27 12:33:00.790838 [Info] [3994569185] proxy/vless/outbound: tunneling request to tcp:www.nodeseek.com:443 via 188.114.99.0:443
+13:33:01.020 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.019432 [Info] [428273544] proxy/socks: TCP Connect request to tcp:www.google.com:443
+13:33:01.024 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.020064 [Info] [428273544] app/dispatcher: sniffed domain: www.google.com
+13:33:01.030 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.020138 [Info] [428273544] app/dispatcher: default route for tcp:www.google.com:443
+13:33:01.032 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.020175 [Info] [428273544] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:01.035 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.020343 from tcp:127.0.0.1:33172 accepted tcp:www.google.com:443 [socks-in >> proxy]
+13:33:01.036 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.020564 [Debug] [428273544] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:01.116 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.115450 [Info] [3116235482] proxy/socks: TCP Connect request to tcp:www.google.com:443
+13:33:01.120 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.115967 [Info] [3116235482] app/dispatcher: sniffed domain: www.google.com
+13:33:01.124 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.116041 [Info] [3116235482] app/dispatcher: default route for tcp:www.google.com:443
+13:33:01.127 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.116114 [Info] [3116235482] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:01.131 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.116147 from tcp:127.0.0.1:33178 accepted tcp:www.google.com:443 [socks-in >> proxy]
+13:33:01.134 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.116597 [Debug] [3116235482] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:01.184 [XRAY][ERROR] [Xray] 2026/12/27 12:33:01.183352 [Info] [3994569185] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > write tcp 127.0.0.1:1825->127.0.0.1:33166: write: broken pipe
+13:33:01.400 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.398511 [Debug] [2801691413] proxy/socks: send packet to udp:beacons4.gvt2.com:443 with 1250 bytes
+13:33:01.403 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.398748 [Debug] [2801691413] app/routing: dispatch request to: udp:beacons4.gvt2.com:443
+13:33:01.589 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.588625 [Info] [428273544] proxy/vless/outbound: tunneling request to tcp:www.google.com:443 via 188.114.99.0:443
+13:33:01.602 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.599928 [Info] [2791639057] proxy/socks: TCP Connect request to tcp:www.google.com:443
+13:33:01.605 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.600390 [Info] [2791639057] app/dispatcher: sniffed domain: www.google.com
+13:33:01.608 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.600469 [Info] [2791639057] app/dispatcher: default route for tcp:www.google.com:443
+13:33:01.610 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.600497 [Info] [2791639057] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:01.615 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.600539 from tcp:127.0.0.1:33184 accepted tcp:www.google.com:443 [socks-in >> proxy]
+13:33:01.621 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.601058 [Debug] [2791639057] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:01.625 [XRAY][XRAY] [Xray] 2026/12/27 12:33:01.619525 [Info] [3116235482] proxy/vless/outbound: tunneling request to tcp:www.google.com:443 via 188.114.99.0:443
+13:33:02.265 [XRAY][XRAY] [Xray] 2026/12/27 12:33:02.263142 [Info] [2791639057] proxy/vless/outbound: tunneling request to tcp:www.google.com:443 via 188.114.99.0:443
+13:33:03.291 [XRAY][XRAY] [Xray] 2026/12/27 12:33:03.290420 [Debug] [2801691413] proxy/socks: send packet to udp:beacons4.gvt2.com:443 with 1250 bytes
+13:33:03.295 [XRAY][XRAY] [Xray] 2026/12/27 12:33:03.290534 [Debug] [2801691413] app/routing: dispatch request to: udp:beacons4.gvt2.com:443
+13:33:03.311 [XRAY][XRAY] [Xray] 2026/12/27 12:33:03.309941 [Info] [504105737] proxy/socks: TCP Connect request to tcp:172.67.70.75:443
+13:33:03.314 [XRAY][XRAY] [Xray] 2026/12/27 12:33:03.310439 [Info] [504105737] app/dispatcher: sniffed domain: www.nodeseek.com
+13:33:03.318 [XRAY][XRAY] [Xray] 2026/12/27 12:33:03.310519 [Info] [504105737] app/dispatcher: default route for tcp:www.nodeseek.com:443
+13:33:03.321 [XRAY][XRAY] [Xray] 2026/12/27 12:33:03.310552 [Info] [504105737] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:03.324 [XRAY][XRAY] [Xray] 2026/12/27 12:33:03.310706 from tcp:127.0.0.1:33192 accepted tcp:172.67.70.75:443 [socks-in >> proxy]
+13:33:03.327 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 dns-redirect target=188.114.99.0:443 resolved=104.18.32.47:443 sni=chatgpt.com count=14 suppressed=13 iface=rmnet0
+13:33:03.329 [XRAY][XRAY] [Xray] 2026/12/27 12:33:03.311013 [Debug] [504105737] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:03.415 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=104.18.32.47 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=short_confirmed_close ttl_s=90
+13:33:03.419 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=0 dst_ip=104.18.32.47 real_sni=- drop_mode=plain cfg_ttl=10 eff_ttl=0 measured_hops=0 tx_bytes=0 rx_bytes=0 duration_ms=0 stage=wrap_bypass err=plain_fallback:short_confirmed_close
+13:33:03.728 [XRAY][XRAY] [Xray] 2026/12/27 12:33:03.727870 [Info] [504105737] proxy/vless/outbound: tunneling request to tcp:172.67.70.75:443 via 188.114.99.0:443
+13:33:08.296 [XRAY][XRAY] [Xray] 2026/12/27 12:33:08.294830 [Debug] [2801691413] app/routing: UDP input closed locally > io: read/write on closed pipe
+13:33:08.304 [XRAY][XRAY] [Xray] 2026/12/27 12:33:08.295003 [Info] [2801691413] app/proxyman/inbound: connection ends > read udp 127.0.0.1:55574: use of closed network connection
+13:33:11.308 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.307793 [Info] [899125906] proxy/socks: TCP Connect request to tcp:hcaptcha.com:443
+13:33:11.312 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.310764 [Info] [899125906] app/dispatcher: sniffed domain: hcaptcha.com
+13:33:11.316 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.310823 [Info] [899125906] app/dispatcher: default route for tcp:hcaptcha.com:443
+13:33:11.323 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.310841 [Info] [899125906] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:11.327 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.310875 from tcp:127.0.0.1:33202 accepted tcp:hcaptcha.com:443 [socks-in >> proxy]
+13:33:11.328 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.311267 [Debug] [899125906] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:11.330 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.320672 [Info] [4067257156] proxy/socks: TCP Connect request to tcp:safebrowsing.google.com:443
+13:33:11.332 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.321547 [Info] [4067257156] app/dispatcher: sniffed domain: safebrowsing.google.com
+13:33:11.334 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.321601 [Info] [4067257156] app/dispatcher: default route for tcp:safebrowsing.google.com:443
+13:33:11.338 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.321643 from tcp:127.0.0.1:33206 accepted tcp:safebrowsing.google.com:443 [socks-in >> proxy]
+13:33:11.339 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.321775 [Info] [4067257156] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:11.340 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.322402 [Debug] [4067257156] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:11.746 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.745521 [Info] [899125906] proxy/vless/outbound: tunneling request to tcp:hcaptcha.com:443 via 188.114.99.0:443
+13:33:11.777 [XRAY][XRAY] [Xray] 2026/12/27 12:33:11.776506 [Info] [4067257156] proxy/vless/outbound: tunneling request to tcp:safebrowsing.google.com:443 via 188.114.99.0:443
+13:33:26.387 [XRAY][XRAY] [Xray] 2026/12/27 12:33:26.377604 [Info] [1391014568] proxy/socks: TCP Connect request to tcp:play.googleapis.com:443
+13:33:26.392 [XRAY][XRAY] [Xray] 2026/12/27 12:33:26.379107 from tcp:127.0.0.1:33224 accepted tcp:play.googleapis.com:443 [socks-in >> proxy]
+13:33:26.399 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 dns-redirect target=188.114.99.0:443 resolved=104.18.32.47:443 sni=chatgpt.com count=3 suppressed=2 iface=rmnet0
+13:33:26.405 [XRAY][XRAY] [Xray] 2026/12/27 12:33:26.380399 [Info] [1391014568] app/dispatcher: sniffed domain: play.googleapis.com
+13:33:26.408 [XRAY][XRAY] [Xray] 2026/12/27 12:33:26.380554 [Info] [1391014568] app/dispatcher: default route for tcp:play.googleapis.com:443
+13:33:26.411 [XRAY][XRAY] [Xray] 2026/12/27 12:33:26.380662 [Info] [1391014568] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:26.415 [XRAY][XRAY] [Xray] 2026/12/27 12:33:26.380725 [Debug] [1391014568] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:26.499 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=104.18.32.47 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=short_confirmed_close ttl_s=90
+13:33:26.507 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=0 dst_ip=104.18.32.47 real_sni=- drop_mode=plain cfg_ttl=10 eff_ttl=0 measured_hops=0 tx_bytes=0 rx_bytes=0 duration_ms=0 stage=wrap_bypass err=plain_fallback:short_confirmed_close
+13:33:27.141 [XRAY][XRAY] [Xray] 2026/12/27 12:33:27.139952 [Info] [1391014568] proxy/vless/outbound: tunneling request to tcp:play.googleapis.com:443 via 188.114.99.0:443
+13:33:31.972 [XRAY][XRAY] [Xray] 2026/12/27 12:33:31.971556 [Info] [3130051171] proxy/socks: TCP Connect request to tcp:play.googleapis.com:443
+13:33:31.983 [XRAY][XRAY] [Xray] 2026/12/27 12:33:31.978361 [Info] [3130051171] app/dispatcher: sniffed domain: play.googleapis.com
+13:33:31.987 [XRAY][XRAY] [Xray] 2026/12/27 12:33:31.978471 [Info] [3130051171] app/dispatcher: default route for tcp:play.googleapis.com:443
+13:33:31.991 [XRAY][XRAY] [Xray] 2026/12/27 12:33:31.978534 [Info] [3130051171] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:31.995 [XRAY][XRAY] [Xray] 2026/12/27 12:33:31.978614 from tcp:127.0.0.1:33236 accepted tcp:play.googleapis.com:443 [socks-in >> proxy]
+13:33:31.998 [XRAY][XRAY] [Xray] 2026/12/27 12:33:31.979351 [Debug] [3130051171] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:32.744 [XRAY][XRAY] [Xray] 2026/12/27 12:33:32.743320 [Info] [3130051171] proxy/vless/outbound: tunneling request to tcp:play.googleapis.com:443 via 188.114.99.0:443
+13:33:41.117 [XRAY][XRAY] [Xray] 2026/12/27 12:33:41.115917 [Info] [1883246510] proxy/socks: TCP Connect request to tcp:a.nel.cloudflare.com:443
+13:33:41.123 [XRAY][XRAY] [Xray] 2026/12/27 12:33:41.116816 [Info] [1883246510] app/dispatcher: sniffed domain: a.nel.cloudflare.com
+13:33:41.128 [XRAY][XRAY] [Xray] 2026/12/27 12:33:41.116929 [Info] [1883246510] app/dispatcher: default route for tcp:a.nel.cloudflare.com:443
+13:33:41.133 [XRAY][XRAY] [Xray] 2026/12/27 12:33:41.116962 from tcp:127.0.0.1:33264 accepted tcp:a.nel.cloudflare.com:443 [socks-in >> proxy]
+13:33:41.139 [XRAY][XRAY] [Xray] 2026/12/27 12:33:41.116996 [Info] [1883246510] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:41.143 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 dns-redirect target=188.114.99.0:443 resolved=104.18.32.47:443 sni=chatgpt.com count=2 suppressed=1 iface=rmnet0
+13:33:41.147 [XRAY][XRAY] [Xray] 2026/12/27 12:33:41.117918 [Debug] [1883246510] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:41.237 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:33:41.244 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 cid=30 ip=104.18.32.47:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl cfg_drop=auto count=25 suppressed=24 iface=rmnet0
+13:33:41.293 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 swap_ms=42 settle_ms=41 settle_capped=false rtt_ms=167 pre_ms=0 post_ms=42 wmem_ms=0 count=22 suppressed=21 iface=rmnet0
+13:33:41.300 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 fired cid=30 tcp=104.18.32.47:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl path=memfd+ttl real_bytes=1977 swap_ms=42 settle_ms=41 count=22 suppressed=21 iface=rmnet0
+13:33:41.535 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 first_rx_ms=284 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real count=25 suppressed=24 iface=rmnet0
+13:33:41.542 [XRAY][ERROR] [Xray] 2026/12/27 12:33:41.539858 [Error] [1883246510] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:33:41.549 [XRAY][XRAY] [Xray] 2026/12/27 12:33:41.540013 [Info] [1883246510] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:41.555 [XRAY][XRAY] [Xray] 2026/12/27 12:33:41.540512 [Debug] [1883246510] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:41.638 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:33:42.510 [XRAY][XRAY] [Xray] 2026/12/27 12:33:42.509317 [Info] [2719014737] proxy/socks: TCP Connect request to tcp:www.nodeseek.com:443
+13:33:42.519 [XRAY][XRAY] [Xray] 2026/12/27 12:33:42.511001 [Info] [2719014737] app/dispatcher: sniffed domain: www.nodeseek.com
+13:33:42.524 [XRAY][XRAY] [Xray] 2026/12/27 12:33:42.511145 [Info] [2719014737] app/dispatcher: default route for tcp:www.nodeseek.com:443
+13:33:42.527 [XRAY][XRAY] [Xray] 2026/12/27 12:33:42.511237 [Info] [2719014737] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:42.530 [XRAY][XRAY] [Xray] 2026/12/27 12:33:42.511716 from tcp:127.0.0.1:33274 accepted tcp:www.nodeseek.com:443 [socks-in >> proxy]
+13:33:42.533 [XRAY][XRAY] [Xray] 2026/12/27 12:33:42.512113 [Debug] [2719014737] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:42.612 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:33:42.905 [XRAY][ERROR] [Xray] 2026/12/27 12:33:42.902684 [Error] [2719014737] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:33:42.912 [XRAY][XRAY] [Xray] 2026/12/27 12:33:42.902853 [Info] [2719014737] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:42.918 [XRAY][XRAY] [Xray] 2026/12/27 12:33:42.903427 [Debug] [2719014737] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:43.009 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:33:43.387 [XRAY][ERROR] [Xray] 2026/12/27 12:33:43.386005 [Error] [2719014737] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:33:43.590 [XRAY][XRAY] [Xray] 2026/12/27 12:33:43.587209 [Info] [2719014737] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:43.597 [XRAY][XRAY] [Xray] 2026/12/27 12:33:43.587707 [Debug] [2719014737] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:43.693 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:33:43.978 [XRAY][ERROR] [Xray] 2026/12/27 12:33:43.976436 [Error] [2719014737] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:33:44.378 [XRAY][XRAY] [Xray] 2026/12/27 12:33:44.377156 [Info] [2719014737] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:44.388 [XRAY][XRAY] [Xray] 2026/12/27 12:33:44.382821 [Debug] [2719014737] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:44.479 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:33:44.690 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=no-answer epoch=0 iface=rmnet0 no-answer tcp=104.18.32.47:443 sni=chatgpt.com drop=ttl ttl=10 window=3s
+13:33:44.762 [XRAY][ERROR] [Xray] 2026/12/27 12:33:44.761372 [Error] [2719014737] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:33:45.365 [XRAY][XRAY] [Xray] 2026/12/27 12:33:45.362760 [Info] [2719014737] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:45.372 [XRAY][XRAY] [Xray] 2026/12/27 12:33:45.363420 [Debug] [2719014737] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:45.464 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:33:45.764 [XRAY][ERROR] [Xray] 2026/12/27 12:33:45.763405 [Error] [2719014737] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:33:46.536 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=ssl-fail epoch=0 tcp=104.18.32.47:443 sni=chatgpt.com drop=ttl ttl=10 rx=3342 tx=1977 dur_ms=5298 rtt_ms=0 plain_rem_s=0 ipopt_cd_s=204 ttl_fails=1 ipopt_fails=0 eof_fails=0 redirects_10s=7 reason=short_confirmed_close count=25 suppressed=24 iface=rmnet0
+13:33:46.544 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=eof-step epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com from_ttl=10 to_ttl=11 hops=14 reason=short_confirmed_close
+13:33:46.551 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=30 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ttl cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1977 rx_bytes=3342 duration_ms=5299 stage=confirmed_timeout err=short_confirmed_close
+13:33:46.566 [XRAY][ERROR] [Xray] 2026/12/27 12:33:46.565013 [Info] [2719014737] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: failed to find an available destination > common/retry: [transport/internet/websocket: failed to dial WebSocket > transport/internet/websocket: failed to dial to (wss://188.114.99.0/):  > local error: tls: bad record MAC] > common/retry: all retry attempts failed
+13:33:46.589 [XRAY][XRAY] [Xray] 2026/12/27 12:33:46.587603 [Info] [3078795516] proxy/socks: TCP Connect request to tcp:www.nodeseek.com:443
+13:33:46.593 [XRAY][XRAY] [Xray] 2026/12/27 12:33:46.589518 from tcp:127.0.0.1:33294 accepted tcp:www.nodeseek.com:443 [socks-in >> proxy]
+13:33:46.596 [XRAY][XRAY] [Xray] 2026/12/27 12:33:46.589435 [Info] [3078795516] app/dispatcher: sniffed domain: www.nodeseek.com
+13:33:46.599 [XRAY][XRAY] [Xray] 2026/12/27 12:33:46.589856 [Info] [3078795516] app/dispatcher: default route for tcp:www.nodeseek.com:443
+13:33:46.602 [XRAY][XRAY] [Xray] 2026/12/27 12:33:46.589990 [Info] [3078795516] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:46.605 [XRAY][XRAY] [Xray] 2026/12/27 12:33:46.590368 [Debug] [3078795516] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:46.688 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:33:46.983 [XRAY][ERROR] [Xray] 2026/12/27 12:33:46.981277 [Error] [3078795516] transport/internet/websocket: failed to dial to 188.114.99.0:443 > local error: tls: bad record MAC
+13:33:46.989 [XRAY][XRAY] [Xray] 2026/12/27 12:33:46.981511 [Info] [3078795516] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:46.996 [XRAY][XRAY] [Xray] 2026/12/27 12:33:46.981593 [Debug] [3078795516] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:47.080 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+13:33:47.899 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=32 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ttl cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=2009 rx_bytes=3340 duration_ms=5286 stage=confirmed_timeout err=short_confirmed_close
+13:33:48.382 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=eof-step epoch=0 iface=rmnet0 host=104.18.32.47 sni=chatgpt.com from_ttl=10 to_ttl=11 hops=14 reason=short_confirmed_close
+13:33:48.389 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=33 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ttl cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1913 rx_bytes=3340 duration_ms=5372 stage=confirmed_timeout err=short_confirmed_close
+13:33:48.972 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=34 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ttl cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1977 rx_bytes=3342 duration_ms=5279 stage=confirmed_timeout err=short_confirmed_close
+13:33:49.757 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-drop epoch=0 tcp=104.18.32.47:443 sni=chatgpt.com from=ttl to=frag reason=short_confirmed_close count=9 suppressed=8 iface=rmnet0
+13:33:49.760 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=35 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ttl cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=1977 rx_bytes=3341 duration_ms=5279 stage=confirmed_timeout err=short_confirmed_close
+13:33:50.129 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=no-answer epoch=0 iface=rmnet0 no-answer tcp=104.18.32.47:443 sni=chatgpt.com drop=ttl ttl=10 window=3s
+13:33:50.162 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.160447 [Info] [3347126877] proxy/socks: TCP Connect request to tcp:1.1.1.1:443
+13:33:50.169 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.168184 [Info] [3347126877] app/dispatcher: sniffed domain: cloudflare.com
+13:33:50.176 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.168322 [Info] [3347126877] app/dispatcher: default route for tcp:cloudflare.com:443
+13:33:50.182 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.168401 [Info] [3347126877] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:50.187 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.168404 from tcp:127.0.0.1:33302 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+13:33:50.195 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.169346 [Debug] [3347126877] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:50.279 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-plain epoch=0 iface=rmnet0 comp=fallback-plain host=104.18.32.47 sni=chatgpt.com iface=rmnet0 net_type=cellular reason=eof_ipopt_cooldown_exhausted ttl_s=90
+13:33:50.286 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=0 dst_ip=104.18.32.47 real_sni=- drop_mode=plain cfg_ttl=10 eff_ttl=0 measured_hops=0 tx_bytes=0 rx_bytes=0 duration_ms=0 stage=wrap_bypass err=plain_fallback:eof_ipopt_cooldown_exhausted
+13:33:50.760 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=36 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ttl cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=2009 rx_bytes=3340 duration_ms=5296 stage=confirmed_timeout err=short_confirmed_close
+13:33:50.836 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.835416 [Info] [542631414] proxy/socks: TCP Connect request to tcp:check-host.net:443
+13:33:50.838 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.835973 [Info] [542631414] app/dispatcher: sniffed domain: check-host.net
+13:33:50.840 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.836046 [Info] [542631414] app/dispatcher: default route for tcp:check-host.net:443
+13:33:50.842 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.836053 from tcp:127.0.0.1:33308 accepted tcp:check-host.net:443 [socks-in >> proxy]
+13:33:50.843 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.836080 [Info] [542631414] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:50.845 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.836603 [Debug] [542631414] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:50.892 [XRAY][XRAY] [Xray] 2026/12/27 12:33:50.892307 [Info] [3347126877] proxy/vless/outbound: tunneling request to tcp:1.1.1.1:443 via 188.114.99.0:443
+13:33:51.466 [XRAY][XRAY] [Xray] 2026/12/27 12:33:51.465182 [Info] [542631414] proxy/vless/outbound: tunneling request to tcp:check-host.net:443 via 188.114.99.0:443
+13:33:51.963 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=rmnet0 conn_id=37 dst_ip=104.18.32.47 real_sni=xx.jimobenpao.com drop_mode=ttl cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=2009 rx_bytes=3342 duration_ms=5274 stage=confirmed_timeout err=short_confirmed_close
+13:33:52.082 [XRAY][ERROR] [Xray] 2026/12/27 12:33:52.081032 [Info] [3347126877] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer request payload > websocket: close sent
+13:33:58.286 [XRAY][XRAY] [Xray] 2026/12/27 12:33:58.285797 [Info] [69055044] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+13:33:58.288 [XRAY][XRAY] [Xray] 2026/12/27 12:33:58.286502 from tcp:127.0.0.1:33320 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+13:33:58.289 [XRAY][XRAY] [Xray] 2026/12/27 12:33:58.286592 [Info] [4185594056] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+13:33:58.291 [XRAY][XRAY] [Xray] 2026/12/27 12:33:58.286656 [Info] [69055044] app/dispatcher: default route for tcp:149.154.165.136:443
+13:33:58.292 [XRAY][XRAY] [Xray] 2026/12/27 12:33:58.286687 [Info] [69055044] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:58.294 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 dns-redirect target=188.114.99.0:443 resolved=104.18.32.47:443 sni=chatgpt.com count=11 suppressed=10 iface=rmnet0
+13:33:58.295 [XRAY][XRAY] [Xray] 2026/12/27 12:33:58.287810 [Debug] [69055044] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:58.297 [XRAY][XRAY] [Xray] 2026/12/27 12:33:58.288781 from tcp:127.0.0.1:33318 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+13:33:58.299 [XRAY][XRAY] [Xray] 2026/12/27 12:33:58.288927 [Info] [4185594056] app/dispatcher: default route for tcp:149.154.165.136:443
+13:33:58.301 [XRAY][XRAY] [Xray] 2026/12/27 12:33:58.289001 [Info] [4185594056] transport/internet/websocket: creating connection to tcp:188.114.99.0:443
+13:33:58.302 [XRAY][XRAY] [Xray] 2026/12/27 12:33:58.289128 [Debug] [4185594056] transport/internet: dialing to tcp:188.114.99.0:443
+13:33:58.764 [XRAY][XRAY] [Xray] 2026/12/27 12:33:58.763399 [Info] [4185594056] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+13:33:58.767 [XRAY][XRAY] [Xray] 2026/12/27 12:33:58.764314 [Info] [69055044] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+13:34:03.762 [APP][SYSTEM] [System] User requested disconnect
