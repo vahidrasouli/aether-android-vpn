@@ -137,9 +137,11 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         val engineName = "xray-core"
         val envMap = resolveXrayEnvironment(effectiveDialDesync, config.sbLogLevel)
         val dpiLabel = formatStartupDpiEvasionLabel(effectiveDialDesync, upstreamSocksPort)
+        val ifaceLabel = activeNetIface.ifBlank { "-" }
+        val netTypeLabel = activeNetType.ifBlank { "-" }
         DiagnosticsLog.record(
             "Xray",
-            "Starting xray-core on 127.0.0.1:$listenPort [dpiEvasion=$dpiLabel]"
+            "Starting xray-core on 127.0.0.1:$listenPort [dpiEvasion=$dpiLabel] [iface=$ifaceLabel netType=$netTypeLabel epoch=$activeNetEpoch]"
         )
 
         val pb = ProcessBuilder(binary.absolutePath, "run", "-c", configFile.absolutePath)

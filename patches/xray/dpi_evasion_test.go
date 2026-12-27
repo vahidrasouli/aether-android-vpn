@@ -3756,7 +3756,7 @@ func TestDpiEvasionSustainedProgressWorked(t *testing.T) {
 		t.Fatalf("expected single short close to record failWinCount=1 (no poison), got %d", winCountAfterShort)
 	}
 
-	// Case B: Connection alive >= dpiEvasionConfirmedMinAlive confirms worked().
+	// Case B: Connection alive >= dpiEvasionConfirmedMinAlive WITHOUT rx/tx progress must NOT call worked().
 	cAlive := &decoySniConn{
 		Conn:          &fakeReadConn{data: append(append([]byte{}, serverHello...), bytes.Repeat([]byte{0xbb}, 64)...)},
 		host:          host,
@@ -3771,15 +3771,42 @@ func TestDpiEvasionSustainedProgressWorked(t *testing.T) {
 	if _, err := cAlive.Read(readBuf); err != nil {
 		t.Fatalf("unexpected alive Read error: %v", err)
 	}
-	if !cAlive.workedRecorded.Load() {
-		t.Fatalf("expected sustained alive duration to call worked()")
+	if cAlive.workedRecorded.Load() {
+		t.Fatalf("alive duration alone without rx/tx progress must NOT call worked()")
 	}
 	dpiEvasionDropCache.mu.RLock()
 	eAfterAlive, _ := dpiEvasionDropCache.entryLocked(host)
 	verifiedAfterAlive := eAfterAlive.ttlVerified
 	dpiEvasionDropCache.mu.RUnlock()
-	if !verifiedAfterAlive {
-		t.Fatalf("expected ttlVerified=true after sustained alive progress")
+	if verifiedAfterAlive {
+		t.Fatalf("alive duration alone must not set ttlVerified=true")
+	}
+
+	// Case C: Real RX progress >= dpiEvasionConfirmedMinRxBytes confirms worked().
+	cRx := &decoySniConn{
+		Conn:          &fakeReadConn{data: append(append([]byte{}, serverHello...), bytes.Repeat([]byte{0xcc}, dpiEvasionConfirmedMinRxBytes)...)},
+		host:          host,
+		sni:           "chatgpt.com",
+		allowFallback: true,
+		openedAt:      time.Now(),
+	}
+	cRx.attempt.Store(&decoyAttempt{
+		host: host, sni: "chatgpt.com", drop: "ttl", ttl: 10, hops: 14,
+		decoySid: decoySid, realSid: realSid, sentAt: time.Now(),
+	})
+	bigBuf := make([]byte, dpiEvasionConfirmedMinRxBytes+len(serverHello)+64)
+	if _, err := cRx.Read(bigBuf); err != nil {
+		t.Fatalf("unexpected sustained-rx Read error: %v", err)
+	}
+	if !cRx.workedRecorded.Load() {
+		t.Fatalf("expected rx >= dpiEvasionConfirmedMinRxBytes to call worked()")
+	}
+	dpiEvasionDropCache.mu.RLock()
+	eAfterRx, _ := dpiEvasionDropCache.entryLocked(host)
+	verifiedAfterRx := eAfterRx.ttlVerified
+	dpiEvasionDropCache.mu.RUnlock()
+	if !verifiedAfterRx {
+		t.Fatalf("expected ttlVerified=true after sustained rx progress")
 	}
 }
 
@@ -3829,6 +3856,135 @@ func TestDpiEvasionRTTSettleFloorAndDecoyQueueDrain(t *testing.T) {
 	}
 	if !decoyQueueDrained(&unix.TCPInfo{State: bpfTcpEstablished, Notsent_bytes: 64, Bytes_acked: 1128}, base, true, 128) {
 		t.Fatalf("Bytes_acked >= base+decoyLen must report queue drained")
+	}
+}
+
+func TestDpiEvasionLocalEndpointOverridesStaleEnvHint(t *testing.T) {
+	origResolve := resolveIfaceForLocalIPFn
+	origCache := dpiEvasionDropCache
+	origEpoch := dpiEvasionNetEpoch.Load()
+	dpiEvasionNetMu.Lock()
+	origIP := dpiEvasionLastLocalIP
+	origIface := dpiEvasionLastIface
+	origType := dpiEvasionLastNetType
+	dpiEvasionLastLocalIP = netip.MustParseAddr("192.168.1.50")
+	dpiEvasionLastIface = "wlan0"
+	dpiEvasionLastNetType = "wifi"
+	dpiEvasionNetMu.Unlock()
+	dpiEvasionDropCache = newTTLCache(16)
+	t.Setenv(dpiEvasionNetIfaceEnvVar, "wlan0")
+	t.Setenv(dpiEvasionNetTypeEnvVar, "wifi")
+	defer func() {
+		resolveIfaceForLocalIPFn = origResolve
+		dpiEvasionDropCache = origCache
+		dpiEvasionNetEpoch.Store(origEpoch)
+		dpiEvasionNetMu.Lock()
+		dpiEvasionLastLocalIP = origIP
+		dpiEvasionLastIface = origIface
+		dpiEvasionLastNetType = origType
+		dpiEvasionNetMu.Unlock()
+	}()
+
+	// Seed Wi-Fi ipopt entry under wlan0|wifi.
+	dpiEvasionDropCache.mu.Lock()
+	wifiEntry := dpiEvasionDropCache.getOrCreateLocked("104.18.32.52")
+	wifiEntry.drop = "ipopt"
+	dpiEvasionDropCache.mu.Unlock()
+
+	// Actual socket local IP belongs to rmnet0 despite stale wlan0/wifi env vars.
+	resolveIfaceForLocalIPFn = func(ip netip.Addr) string {
+		if ip.String() == "10.50.60.70" {
+			return "rmnet0"
+		}
+		return ""
+	}
+	changed := observeDpiEvasionLocalEndpoint(&net.TCPAddr{IP: net.ParseIP("10.50.60.70"), Port: 41234}, "")
+	if !changed {
+		t.Fatalf("expected network change when local IP maps to rmnet0 vs stale wlan0")
+	}
+	epoch, iface, netType := currentNetContext()
+	if epoch <= origEpoch {
+		t.Fatalf("expected netEpoch to increment from %d, got %d", origEpoch, epoch)
+	}
+	if iface != "rmnet0" || netType != "cellular" {
+		t.Fatalf("expected iface=rmnet0 net_type=cellular, got iface=%q net_type=%q", iface, netType)
+	}
+	// Under cellular context, Wi-Fi ipopt state must NOT be reused.
+	if drop, _ := dpiEvasionDropCache.pickWithHops("104.18.32.52", "auto", 0, false); drop == "ipopt" {
+		t.Fatalf("expected stale Wi-Fi ipopt state not to leak into rmnet0/cellular context")
+	}
+}
+
+func TestDpiEvasionReadErrorShortConfirmedCloseEscalatesToPlain(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	origLogLvl := dpiEvasionLogLevelVal.Load()
+	dpiEvasionLogLevelVal.Store(dpiLogDebug)
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() {
+		dpiEvasionDropCache = origCache
+		dpiEvasionLogLevelVal.Store(origLogLvl)
+	}()
+
+	host := "104.18.32.52"
+	realSid := bytes.Repeat([]byte{0x33}, 32)
+	decoySid := bytes.Repeat([]byte{0x11}, 32)
+	serverHello := make([]byte, tlsSessionIdOffset+1+32)
+	serverHello[0] = tlsRecordHandshake
+	serverHello[3] = 0
+	serverHello[4] = byte(len(serverHello) - tlsRecordHeaderSize)
+	serverHello[tlsRecordHeaderSize] = tlsHandshakeServerHello
+	serverHello[tlsSessionIdOffset] = 32
+	copy(serverHello[tlsSessionIdOffset+1:], realSid)
+	payload := append(append([]byte{}, serverHello...), bytes.Repeat([]byte{0xaa}, 128)...)
+
+	runReadFail := func() *decoySniConn {
+		c := &decoySniConn{
+			Conn:          &fakeReadConn{data: payload},
+			host:          host,
+			sni:           "chatgpt.com",
+			allowFallback: true,
+			openedAt:      time.Now().Add(-3 * time.Second),
+		}
+		c.phase.Store(2)
+		c.attempt.Store(&decoyAttempt{
+			host: host, sni: "chatgpt.com", drop: "ipopt", ttl: 10, hops: 14,
+			decoySid: decoySid, realSid: realSid, sentAt: time.Now(),
+		})
+		buf := make([]byte, 2048)
+		if _, err := c.Read(buf); err != nil {
+			t.Fatalf("unexpected first Read error: %v", err)
+		}
+		if !c.handshakeConfirmed.Load() {
+			t.Fatalf("expected handshakeConfirmed=true")
+		}
+		if !c.fastPath.Load() {
+			t.Fatalf("expected fastPath=true after phase=2 and handshakeConfirmed")
+		}
+		if c.workedRecorded.Load() {
+			t.Fatalf("alive>=2s without rx/tx progress must NOT mark worked")
+		}
+		// Second Read hits io.EOF on the fast path; must emit short_confirmed_close and conn-trace immediately.
+		if _, err := c.Read(buf); !errors.Is(err, io.EOF) {
+			t.Fatalf("expected io.EOF on second Read, got %v", err)
+		}
+		if !c.sslFailLogged.Load() {
+			t.Fatalf("expected fast-path Read error to record short_confirmed_close ssl-fail")
+		}
+		if !c.connTraceLogged.Load() {
+			t.Fatalf("expected Debug conn-trace on fast-path Read error")
+		}
+		return c
+	}
+
+	c1 := runReadFail()
+	_ = c1.Close()
+	if bypass, _ := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); bypass {
+		t.Fatalf("single short confirmed close must not trigger plain fallback")
+	}
+	c2 := runReadFail()
+	_ = c2.Close()
+	if bypass, reason := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); !bypass || reason != "short_confirmed_close" {
+		t.Fatalf("expected second short confirmed close to escalate ipopt to plain (short_confirmed_close), got bypass=%t reason=%q", bypass, reason)
 	}
 }
 

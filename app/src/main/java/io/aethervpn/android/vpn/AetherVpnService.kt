@@ -86,6 +86,59 @@ class AetherVpnService : VpnService() {
         @Volatile
         private var instanceRef: WeakReference<AetherVpnService>? = null
 
+        internal data class UnderlyingNetworkCandidate(
+            val hasInternet: Boolean,
+            val notVpn: Boolean,
+            val isValidated: Boolean,
+            val isWifiOrEthernet: Boolean,
+            val isCellular: Boolean,
+            val isActive: Boolean = false
+        )
+
+        /**
+         * Selects the best underlying network index for the VPN tunnel.
+         * Never lets an unvalidated Wi-Fi/Ethernet candidate override an active or validated cellular network.
+         */
+        internal fun selectBestUnderlyingNetworkIndex(candidates: List<UnderlyingNetworkCandidate>): Int {
+            var activeValidated = -1
+            var activeUsable = -1
+            var validatedWifiOrEth = -1
+            var validatedCellular = -1
+            var validatedOther = -1
+            var unvalidatedCellular = -1
+            var unvalidatedWifiOrEth = -1
+            var anyUsable = -1
+            for (i in candidates.indices) {
+                val c = candidates[i]
+                if (!c.hasInternet || !c.notVpn) continue
+                if (c.isActive && c.isValidated && activeValidated == -1) activeValidated = i
+                if (c.isActive && activeUsable == -1) activeUsable = i
+                if (c.isValidated) {
+                    when {
+                        c.isWifiOrEthernet && validatedWifiOrEth == -1 -> validatedWifiOrEth = i
+                        c.isCellular && validatedCellular == -1 -> validatedCellular = i
+                        validatedOther == -1 -> validatedOther = i
+                    }
+                } else {
+                    when {
+                        c.isCellular && unvalidatedCellular == -1 -> unvalidatedCellular = i
+                        c.isWifiOrEthernet && unvalidatedWifiOrEth == -1 -> unvalidatedWifiOrEth = i
+                        anyUsable == -1 -> anyUsable = i
+                    }
+                }
+            }
+            return when {
+                activeValidated != -1 -> activeValidated
+                activeUsable != -1 -> activeUsable
+                validatedWifiOrEth != -1 -> validatedWifiOrEth
+                validatedCellular != -1 -> validatedCellular
+                validatedOther != -1 -> validatedOther
+                unvalidatedCellular != -1 -> unvalidatedCellular
+                unvalidatedWifiOrEth != -1 -> unvalidatedWifiOrEth
+                else -> anyUsable
+            }
+        }
+
         internal fun shouldFallbackToMasqueH2(
             config: VpnConfig,
             primaryProtocol: AetherProtocol,
@@ -591,6 +644,7 @@ class AetherVpnService : VpnService() {
             val protector = SocketProtectorCallback { fd -> protect(fd) }
 
             if (plan.startSingBoxFirst) {
+                syncUnderlyingNetworkContextForStartup()
                 // Upstream Xray starts first on 127.0.0.1:1825
                 val sbResult = singBoxManager.start(
                     context = this@AetherVpnService,
@@ -636,6 +690,7 @@ class AetherVpnService : VpnService() {
                     }
                 }
 
+                syncUnderlyingNetworkContextForStartup()
                 // Downstream Xray starts after upstream SOCKS5 is ready, with detour -> upstream-socks
                 val sbResult = singBoxManager.start(
                     context = this@AetherVpnService,
@@ -1009,6 +1064,7 @@ class AetherVpnService : VpnService() {
                 lastSingBoxStartedFirst = plan.startSingBoxFirst
                 val protector = SocketProtectorCallback { fd -> protect(fd) }
                 val chainError: Throwable? = if (plan.startSingBoxFirst) {
+                    syncUnderlyingNetworkContextForStartup()
                     val sbRes = singBoxManager.start(
                         context = this@AetherVpnService,
                         config = config,
@@ -1036,6 +1092,7 @@ class AetherVpnService : VpnService() {
                     if (engRes.isFailure) {
                         engRes.exceptionOrNull()
                     } else {
+                        syncUnderlyingNetworkContextForStartup()
                         singBoxManager.start(
                             context = this@AetherVpnService,
                             config = config,
@@ -1539,39 +1596,62 @@ class AetherVpnService : VpnService() {
         DiagnosticsLog.record("Tunnel", "Split tunnel: $summary")
     }
 
+    private fun syncUnderlyingNetworkContextForStartup() {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val best = cm?.let { findBestUnderlyingNetwork(it) }
+        if (cm != null && best != null) {
+            val caps = runCatching { cm.getNetworkCapabilities(best) }.getOrNull()
+            val iface = runCatching { cm.getLinkProperties(best)?.interfaceName.orEmpty() }.getOrDefault("")
+            val netType = classifyNetworkType(caps, iface)
+            val handle = best.networkHandle
+            val changed = handle != activeNetworkId ||
+                (iface.isNotEmpty() && iface != activeNetworkIface) ||
+                (netType.isNotEmpty() && netType != activeNetworkType)
+            activeNetworkId = handle
+            activeNetworkIface = iface
+            activeNetworkType = netType
+            val epoch = if (changed) netEpoch.incrementAndGet() else netEpoch.get()
+            SingBoxEngineManager.updateNetworkContext(iface, netType, epoch)
+        } else {
+            activeNetworkId = -1L
+            activeNetworkIface = ""
+            activeNetworkType = ""
+            SingBoxEngineManager.updateNetworkContext("", "", netEpoch.get())
+        }
+    }
+
     private fun findBestUnderlyingNetwork(cm: ConnectivityManager): Network? {
         val active = runCatching { cm.activeNetwork }.getOrNull()
+        val activeHandle = active?.networkHandle
+        val networks = ArrayList<Network>()
+        val candidates = ArrayList<UnderlyingNetworkCandidate>()
+
+        fun addCandidate(net: Network, isActive: Boolean) {
+            val caps = runCatching { cm.getNetworkCapabilities(net) }.getOrNull() ?: return
+            networks.add(net)
+            candidates.add(
+                UnderlyingNetworkCandidate(
+                    hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                    notVpn = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+                    isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                    isWifiOrEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+                    isCellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                    isActive = isActive
+                )
+            )
+        }
+
         if (active != null) {
-            val caps = runCatching { cm.getNetworkCapabilities(active) }.getOrNull()
-            if (caps != null &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            ) {
-                return active
-            }
+            addCandidate(active, isActive = true)
         }
-        val candidates = runCatching { cm.allNetworks }.getOrNull().orEmpty()
-        var cellularFallback: Network? = null
-        var anyFallback: Network? = null
-        for (net in candidates) {
-            val caps = runCatching { cm.getNetworkCapabilities(net) }.getOrNull() ?: continue
-            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
-                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            ) {
-                continue
-            }
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-            ) {
-                return net
-            }
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-                cellularFallback = net
-            } else if (anyFallback == null) {
-                anyFallback = net
-            }
+        val all = runCatching { cm.allNetworks }.getOrNull().orEmpty()
+        for (net in all) {
+            if (activeHandle != null && net.networkHandle == activeHandle) continue
+            addCandidate(net, isActive = false)
         }
-        return cellularFallback ?: anyFallback
+        val idx = selectBestUnderlyingNetworkIndex(candidates)
+        return if (idx in networks.indices) networks[idx] else null
     }
 
     private fun registerNetworkCallback(
@@ -1758,6 +1838,7 @@ class AetherVpnService : VpnService() {
         activeNetworkId = -1L
         activeNetworkIface = ""
         activeNetworkType = ""
+        SingBoxEngineManager.updateNetworkContext("", "", netEpoch.get())
         networkLostDuringSession = false
         reconnectDebounceJob?.cancel()
         reconnectDebounceJob = null

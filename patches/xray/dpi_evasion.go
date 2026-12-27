@@ -3869,6 +3869,8 @@ func inNetworkGraceWindow(now time.Time) bool {
 	return false
 }
 
+var resolveIfaceForLocalIPFn = resolveIfaceForLocalIP
+
 func resolveIfaceForLocalIP(ip netip.Addr) string {
 	if !ip.IsValid() {
 		return ""
@@ -3923,7 +3925,9 @@ func observeDpiEvasionNetHint() bool {
 }
 
 // observeDpiEvasionLocalEndpoint detects Wi-Fi <-> Mobile / interface changes by comparing
-// the bound non-loopback local IP and active interface name against the last seen values.
+// the bound non-loopback local IP and socket-derived interface name against the last seen values.
+// DISCOVERED_NET_IFACE / DISCOVERED_NET_TYPE env vars are only used as a fallback when the
+// socket local endpoint cannot be mapped to an interface, never overriding a live local IP.
 // When a change is detected, stale hop/fallback, DNS-redirect, and pinned-IP caches are reset.
 func observeDpiEvasionLocalEndpoint(localAddr net.Addr, iface string) bool {
 	if localAddr == nil && iface == "" {
@@ -3938,19 +3942,23 @@ func observeDpiEvasionLocalEndpoint(localAddr net.Addr, iface string) bool {
 			}
 		}
 	}
+	if iface == "" && ip.IsValid() {
+		iface = resolveIfaceForLocalIPFn(ip)
+	}
 	if iface == "" {
 		if envIface := strings.TrimSpace(os.Getenv(dpiEvasionNetIfaceEnvVar)); envIface != "" {
 			iface = envIface
-		} else if ip.IsValid() {
-			iface = resolveIfaceForLocalIP(ip)
 		}
 	}
 	if !ip.IsValid() && iface == "" {
 		return false
 	}
-	netType := strings.ToLower(strings.TrimSpace(os.Getenv(dpiEvasionNetTypeEnvVar)))
-	if netType == "" && iface != "" {
+	netType := ""
+	if iface != "" {
 		netType = classifyNetType(iface)
+	}
+	if netType == "" {
+		netType = strings.ToLower(strings.TrimSpace(os.Getenv(dpiEvasionNetTypeEnvVar)))
 	}
 	dpiEvasionNetMu.Lock()
 	changed := false
@@ -4697,13 +4705,7 @@ func (c *decoySniConn) stopVerdictTimer() {
 }
 
 func (c *decoySniConn) hasSustainedProgress() bool {
-	if c.rxBytes.Load() >= dpiEvasionConfirmedMinRxBytes || c.txBytes.Load() >= dpiEvasionConfirmedMinTxBytes {
-		return true
-	}
-	if !c.openedAt.IsZero() && time.Since(c.openedAt) >= dpiEvasionConfirmedMinAlive {
-		return true
-	}
-	return false
+	return c.rxBytes.Load() >= dpiEvasionConfirmedMinRxBytes || c.txBytes.Load() >= dpiEvasionConfirmedMinTxBytes
 }
 
 func (c *decoySniConn) maybeRecordWorked(att *decoyAttempt, reason string) bool {
@@ -4721,12 +4723,13 @@ func (c *decoySniConn) recordShortConfirmedClose(att *decoyAttempt, durMs, rx, t
 	if att == nil {
 		return
 	}
-	c.sslFailLogged.Store(true)
-	resetAdaptiveSettleForKey(currentSettleKey(att.drop))
-	logDpiEvasionThrottled("ssl-fail",
-		"tcp=%v sni=%s drop=%s ttl=%d rx=%d tx=%d dur_ms=%d %s",
-		c.RemoteAddr(), att.sni, att.drop, att.ttl, rx, tx, durMs,
-		dpiEvasionDropCache.diagFields(att.host, 0, "short_confirmed_close"))
+	if c.sslFailLogged.CompareAndSwap(false, true) {
+		resetAdaptiveSettleForKey(currentSettleKey(att.drop))
+		logDpiEvasionThrottled("ssl-fail",
+			"tcp=%v sni=%s drop=%s ttl=%d rx=%d tx=%d dur_ms=%d %s",
+			c.RemoteAddr(), att.sni, att.drop, att.ttl, rx, tx, durMs,
+			dpiEvasionDropCache.diagFields(att.host, 0, "short_confirmed_close"))
+	}
 	if !c.allowFallback || !c.failureRecorded.CompareAndSwap(false, true) {
 		return
 	}
@@ -5040,6 +5043,42 @@ func (c *decoySniConn) Close() error {
 	return c.Conn.Close()
 }
 
+func (c *decoySniConn) handlePostReadError(err error) {
+	if err == nil {
+		return
+	}
+	isRST := errors.Is(err, syscall.ECONNRESET) || errors.Is(err, unix.ECONNRESET)
+	att := c.attempt.Load()
+	shortConfirmed := false
+	if !c.handshakeConfirmed.Load() && !c.reached.Load() {
+		if att != nil {
+			c.emitSSLFail(att, err, isRST)
+		}
+	} else if c.handshakeConfirmed.Load() && !c.workedRecorded.Load() && !c.reached.Load() && att != nil {
+		shortConfirmed = true
+		durMs := int64(0)
+		if !c.openedAt.IsZero() {
+			durMs = time.Since(c.openedAt).Milliseconds()
+		}
+		c.recordShortConfirmedClose(att, durMs, c.rxBytes.Load(), c.txBytes.Load())
+	}
+	readStage := "read_err"
+	if shortConfirmed {
+		readStage = "short_confirmed_close"
+	} else if errors.Is(err, io.EOF) {
+		if c.handshakeConfirmed.Load() {
+			readStage = "read_eof_confirmed"
+		} else if c.reached.Load() {
+			readStage = "read_eof_reached"
+		} else {
+			readStage = "read_eof"
+		}
+	} else if isRST {
+		readStage = "read_rst"
+	}
+	c.emitConnTrace(readStage, err.Error())
+}
+
 func (c *decoySniConn) Read(p []byte) (int, error) {
 	if c.fastPath.Load() {
 		n, err := c.Conn.Read(p)
@@ -5048,6 +5087,9 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 			if !c.workedRecorded.Load() && c.handshakeConfirmed.Load() && err == nil {
 				c.maybeRecordWorked(c.attempt.Load(), "tls_sustained_progress")
 			}
+		}
+		if err != nil {
+			c.handlePostReadError(err)
 		}
 		return n, err
 	}
@@ -5096,24 +5138,7 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 		c.maybeEnableFastPath()
 	}
 	if err != nil {
-		if !c.handshakeConfirmed.Load() && !c.reached.Load() {
-			if att := c.attempt.Load(); att != nil {
-				c.emitSSLFail(att, err, errors.Is(err, syscall.ECONNRESET) || errors.Is(err, unix.ECONNRESET))
-			}
-		}
-		readStage := "read_err"
-		if errors.Is(err, io.EOF) {
-			if c.handshakeConfirmed.Load() {
-				readStage = "read_eof_confirmed"
-			} else if c.reached.Load() {
-				readStage = "read_eof_reached"
-			} else {
-				readStage = "read_eof"
-			}
-		} else if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, unix.ECONNRESET) {
-			readStage = "read_rst"
-		}
-		c.emitConnTrace(readStage, err.Error())
+		c.handlePostReadError(err)
 	}
 	return n, err
 }

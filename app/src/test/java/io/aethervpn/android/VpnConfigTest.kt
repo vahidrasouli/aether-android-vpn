@@ -10,6 +10,7 @@ import io.aethervpn.android.core.ProfileLevel
 import io.aethervpn.android.core.ScanMode
 import io.aethervpn.android.core.TunnelPhase
 import io.aethervpn.android.core.VpnConfig
+import io.aethervpn.android.vpn.AetherVpnService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -430,5 +431,45 @@ class VpnConfigTest {
         assertEquals(original.handshakeViaCustom, restored.handshakeViaCustom)
         assertEquals(original.h3OpenerMode, restored.h3OpenerMode)
         assertEquals(original.noizeProfile, restored.noizeProfile)
+    }
+
+    @Test
+    fun selectBestUnderlyingNetworkPrefersActiveCellularOverUnvalidatedWifi() {
+        val unvalidatedWifi = AetherVpnService.UnderlyingNetworkCandidate(
+            hasInternet = true, notVpn = true, isValidated = false,
+            isWifiOrEthernet = true, isCellular = false, isActive = false
+        )
+        val activeUnvalidatedCellular = AetherVpnService.UnderlyingNetworkCandidate(
+            hasInternet = true, notVpn = true, isValidated = false,
+            isWifiOrEthernet = false, isCellular = true, isActive = true
+        )
+        val activeValidatedCellular = AetherVpnService.UnderlyingNetworkCandidate(
+            hasInternet = true, notVpn = true, isValidated = true,
+            isWifiOrEthernet = false, isCellular = true, isActive = true
+        )
+        val validatedWifi = AetherVpnService.UnderlyingNetworkCandidate(
+            hasInternet = true, notVpn = true, isValidated = true,
+            isWifiOrEthernet = true, isCellular = false, isActive = false
+        )
+        val validatedCellular = AetherVpnService.UnderlyingNetworkCandidate(
+            hasInternet = true, notVpn = true, isValidated = true,
+            isWifiOrEthernet = false, isCellular = true, isActive = false
+        )
+        val vpnSelf = AetherVpnService.UnderlyingNetworkCandidate(
+            hasInternet = true, notVpn = false, isValidated = true,
+            isWifiOrEthernet = true, isCellular = false, isActive = true
+        )
+
+        // Active cellular (even unvalidated) must win over unvalidated Wi-Fi.
+        assertEquals(1, AetherVpnService.selectBestUnderlyingNetworkIndex(listOf(unvalidatedWifi, activeUnvalidatedCellular)))
+        // Active validated cellular must win over non-active validated Wi-Fi.
+        assertEquals(1, AetherVpnService.selectBestUnderlyingNetworkIndex(listOf(validatedWifi, activeValidatedCellular)))
+        // Without active network, validated cellular beats unvalidated Wi-Fi.
+        assertEquals(1, AetherVpnService.selectBestUnderlyingNetworkIndex(listOf(unvalidatedWifi, validatedCellular)))
+        // Non-usable VPN/no-internet active network is skipped.
+        assertEquals(1, AetherVpnService.selectBestUnderlyingNetworkIndex(listOf(vpnSelf, validatedCellular)))
+        // Fallback when no active and nothing validated prefers cellular over unvalidated Wi-Fi.
+        val unvalidatedCell = activeUnvalidatedCellular.copy(isActive = false)
+        assertEquals(1, AetherVpnService.selectBestUnderlyingNetworkIndex(listOf(unvalidatedWifi, unvalidatedCell)))
     }
 }
