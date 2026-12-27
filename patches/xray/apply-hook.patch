@@ -216,7 +216,7 @@ diff --git a/transport/internet/system_dialer.go b/transport/internet/system_dia
 index 6089803..bfc4347 100644
 --- a/transport/internet/system_dialer.go
 +++ b/transport/internet/system_dialer.go
-@@ -174,7 +174,33 @@ func (d *DefaultSystemDialer) Dial(ctx context.Context, src net.Address, dest ne
+@@ -174,7 +174,28 @@ func (d *DefaultSystemDialer) Dial(ctx context.Context, src net.Address, dest ne
  		}
  	}
  
@@ -238,16 +238,11 @@ index 6089803..bfc4347 100644
 +				dialAddr = net.JoinHostPort(redirected.String(), port)
 +			}
 +		}
++		return dialDpiEvasionTCP(ctx, dialAddr, dpiSpec, func(dctx context.Context, addr string) (net.Conn, error) {
++			return dialer.DialContext(dctx, dest.Network.SystemString(), addr)
++		})
 +	}
-+
-+	conn, err := dialer.DialContext(ctx, dest.Network.SystemString(), dialAddr)
-+	if err != nil {
-+		return nil, err
-+	}
-+	if dest.Network == net.Network_TCP {
-+		conn = wrapDpiEvasion(conn, dpiSpec)
-+	}
-+	return conn, nil
++	return dialer.DialContext(ctx, dest.Network.SystemString(), dialAddr)
  }
  
  func (d *DefaultSystemDialer) DestIpAddress() net.IP {

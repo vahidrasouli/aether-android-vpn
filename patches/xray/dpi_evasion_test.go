@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -3023,6 +3024,7 @@ func TestDpiEvasionSmartInitialEffTTLAndPersistedProfile(t *testing.T) {
 	dc.profilePath = profileFile
 	dc.recordMeasuredForSNI("172.64.155.209", "chatgpt.com", 13)
 	dc.workedWithReason("172.64.155.209", "ttl", 11, "verified_reply")
+	dc.flushProfileSave()
 
 	// Rotating to another IP on the same (iface, netType, hops) reuses the proven good_ttl (clamped <= min(cfgTtl, hops-2)).
 	dc.recordMeasuredForSNI("104.18.32.47", "chatgpt.com", 13)
@@ -4481,6 +4483,233 @@ func TestDpiEvasionIdleWsWorkedAndProgressExtendsVerdict(t *testing.T) {
 	}
 	if cExt.sslFailLogged.Load() {
 		t.Fatalf("extending verdict timer must not log ssl-fail while traffic is flowing")
+	}
+}
+
+func TestDpiEvasionDNSStaleWhileRevalidateNonBlocking(t *testing.T) {
+	origLookup := dpiEvasionLookupIP
+	defer func() {
+		dpiEvasionLookupIP = origLookup
+		resetDpiEvasionCaches()
+	}()
+	resetDpiEvasionCaches()
+
+	baseGoroutines := runtime.NumGoroutine()
+	domain := "swr.example"
+	dpiEvasionDnsCacheMu.Lock()
+	putDpiEvasionDnsCacheLocked(domain, dpiEvasionDnsCacheEntry{
+		addrs:     []netip.Addr{netip.MustParseAddr("172.64.155.10")},
+		expiresAt: time.Now().Add(-time.Second),
+	}, time.Now())
+	dpiEvasionDnsCacheMu.Unlock()
+
+	var calls atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	dpiEvasionLookupIP = func(ctx context.Context, d string) ([]netip.Addr, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		return []netip.Addr{netip.MustParseAddr("172.64.155.20")}, nil
+	}
+
+	// Dial lookup must return stale address immediately without blocking on slow DNS refresh.
+	start := time.Now()
+	addrs, err := lookupDpiEvasionIPsCached(context.Background(), domain)
+	elapsed := time.Since(start)
+	if err != nil || len(addrs) != 1 || addrs[0].String() != "172.64.155.10" {
+		t.Fatalf("expected immediate stale addr 172.64.155.10, got addrs=%v err=%v", addrs, err)
+	}
+	if elapsed > 100*time.Millisecond {
+		t.Fatalf("expected non-blocking SWR return, took %v", elapsed)
+	}
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("expected background SWR refresh to start")
+	}
+
+	// Concurrent callers while refresh is in flight must not spawn extra flights.
+	for i := 0; i < 5; i++ {
+		got, gotErr := lookupDpiEvasionIPsCached(context.Background(), domain)
+		if gotErr != nil || len(got) != 1 || got[0].String() != "172.64.155.10" {
+			t.Fatalf("expected stale addr during refresh, got %v err=%v", got, gotErr)
+		}
+	}
+	if c := calls.Load(); c != 1 {
+		t.Fatalf("expected single-flight background refresh (1 call), got %d", c)
+	}
+
+	close(release)
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		dpiEvasionDnsCacheMu.RLock()
+		e := dpiEvasionDnsCache[domain]
+		dpiEvasionDnsCacheMu.RUnlock()
+		if len(e.addrs) == 1 && e.addrs[0].String() == "172.64.155.20" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	dpiEvasionDnsCacheMu.RLock()
+	after := dpiEvasionDnsCache[domain]
+	dpiEvasionDnsCacheMu.RUnlock()
+	if len(after.addrs) != 1 || after.addrs[0].String() != "172.64.155.20" {
+		t.Fatalf("expected refreshed addr 172.64.155.20, got %+v", after)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+	if g := runtime.NumGoroutine(); g > baseGoroutines+1 {
+		t.Fatalf("possible goroutine leak after SWR refresh: base=%d now=%d", baseGoroutines, g)
+	}
+}
+
+func TestDpiEvasionPrewarmPoolCapTTLNetChangeAndNoLeak(t *testing.T) {
+	baseGoroutines := runtime.NumGoroutine()
+	pool := newPrewarmConnPool()
+	pool.idleTTL = 60 * time.Millisecond
+	pool.wrapFn = func(c net.Conn, spec string) net.Conn { return c }
+
+	var dialCount atomic.Int32
+	var closedCount atomic.Int32
+	makeConn := func(ctx context.Context, addr string) (net.Conn, error) {
+		dialCount.Add(1)
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return &closeCountingConn{Conn: c1, onClose: func() { closedCount.Add(1) }}, nil
+	}
+
+	netKey := "wlan0|wifi"
+	host := "198.51.100.10"
+	addr := "198.51.100.10:443"
+	spec := "dns.auto.chatgpt.com"
+	epoch := dpiEvasionNetEpoch.Load()
+
+	// Must not prewarm before worked().
+	pool.registerDialer(netKey, host, addr, spec, epoch, makeConn)
+	pool.schedulePrewarm(netKey, host, addr, spec, epoch, makeConn)
+	time.Sleep(20 * time.Millisecond)
+	if dialCount.Load() != 0 {
+		t.Fatalf("expected no prewarm before worked(), got %d dials", dialCount.Load())
+	}
+
+	// Escalation-only frag/frag_tcp must never prewarm.
+	pool.markWorkedAndSchedule(netKey, host, "frag", 0)
+	pool.markWorkedAndSchedule(netKey, host, "frag_tcp", 0)
+	time.Sleep(20 * time.Millisecond)
+	if dialCount.Load() != 0 {
+		t.Fatalf("expected no prewarm for frag/frag_tcp, got %d dials", dialCount.Load())
+	}
+
+	// First worked() on ttl enables prewarm; cap must hold at maxPerKey=2.
+	pool.markWorkedAndSchedule(netKey, host, "ttl", 10)
+	pool.schedulePrewarm(netKey, host, addr, spec, epoch, makeConn)
+	pool.schedulePrewarm(netKey, host, addr, spec, epoch, makeConn)
+	pool.schedulePrewarm(netKey, host, addr, spec, epoch, makeConn)
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		_, _, _, _, _, poolConns := pool.stats()
+		if poolConns == dpiEvasionPrewarmMaxPerKey {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, _, warmed, _, _, poolConns := pool.stats()
+	if poolConns != dpiEvasionPrewarmMaxPerKey {
+		t.Fatalf("expected capped pool size %d, got %d (warmed=%d)", dpiEvasionPrewarmMaxPerKey, poolConns, warmed)
+	}
+
+	// Fresh take hits pool and leaves 1 conn.
+	got, ok := pool.take(netKey, host, addr, spec, epoch, time.Now())
+	if !ok || got == nil {
+		t.Fatal("expected prewarm pool hit on fresh conn")
+	}
+	_ = got.Close()
+
+	// Expired idle conn must be discarded and closed.
+	time.Sleep(80 * time.Millisecond)
+	if expired, ok := pool.take(netKey, host, addr, spec, epoch, time.Now()); ok || expired != nil {
+		t.Fatal("expected expired prewarm conn to be discarded")
+	}
+	_, _, _, droppedTTL, _, poolConns := pool.stats()
+	if droppedTTL < 1 || poolConns != 0 {
+		t.Fatalf("expected droppedTTL>=1 and poolConns=0, got droppedTTL=%d poolConns=%d", droppedTTL, poolConns)
+	}
+
+	// Refill and verify net-change clearAll closes idle conns immediately.
+	pool.schedulePrewarm(netKey, host, addr, spec, epoch, makeConn)
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		_, _, _, _, _, poolConns = pool.stats()
+		if poolConns >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if poolConns < 1 {
+		t.Fatal("expected pool to refill before clearAll")
+	}
+	beforeClearClosed := closedCount.Load()
+	pool.clearAll("net_change")
+	_, _, _, _, droppedNet, poolConns := pool.stats()
+	if poolConns != 0 || droppedNet < 1 || closedCount.Load() <= beforeClearClosed {
+		t.Fatalf("expected clearAll to close idle conns, got poolConns=%d droppedNet=%d closed=%d->%d",
+			poolConns, droppedNet, beforeClearClosed, closedCount.Load())
+	}
+
+	time.Sleep(20 * time.Millisecond)
+	if g := runtime.NumGoroutine(); g > baseGoroutines+1 {
+		t.Fatalf("possible goroutine leak after pool clear: base=%d now=%d", baseGoroutines, g)
+	}
+}
+
+type closeCountingConn struct {
+	net.Conn
+	onClose func()
+	once    sync.Once
+}
+
+func (c *closeCountingConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(func() {
+		if c.onClose != nil {
+			c.onClose()
+		}
+	})
+	return err
+}
+
+func TestDpiEvasionAsyncProfileSaveNoLockHeldAndCoalesces(t *testing.T) {
+	baseGoroutines := runtime.NumGoroutine()
+	profileFile := filepath.Join(t.TempDir(), "async_ttl_profile.json")
+	dc := newTTLCache(16)
+	dc.profilePath = profileFile
+
+	// Rapid updates must coalesce safely and persist the latest TTL without holding dc.mu during IO.
+	for ttl := 6; ttl <= 11; ttl++ {
+		dc.mu.Lock()
+		d, p := dc.recordGoodProfileLocked("wlan0", "wifi", 14, ttl, "ttl")
+		dc.mu.Unlock()
+		if len(d) > 0 && p != "" {
+			dc.enqueueProfileSave(d, p)
+		}
+	}
+	dc.flushProfileSave()
+
+	dc2 := newTTLCache(16)
+	dc2.profilePath = profileFile
+	dc2.mu.Lock()
+	got, ok := dc2.lookupGoodTTLLocked("wlan0", "wifi", 14)
+	dc2.mu.Unlock()
+	if !ok || got != 11 {
+		t.Fatalf("expected coalesced async profile save TTL=11, got ok=%v ttl=%d", ok, got)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+	if g := runtime.NumGoroutine(); g > baseGoroutines+1 {
+		t.Fatalf("possible goroutine leak after async profile save: base=%d now=%d", baseGoroutines, g)
 	}
 }
 

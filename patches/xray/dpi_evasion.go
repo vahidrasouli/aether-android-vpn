@@ -94,6 +94,13 @@ const (
 	dpiEvasionDnsCacheTTL       = 90 * time.Second
 	dpiEvasionDnsNegCacheTTL    = 15 * time.Second
 	dpiEvasionDnsCacheMax       = 256
+	dpiEvasionDnsRefreshMax     = 4
+	dpiEvasionMaxHopProbes      = 2
+	dpiEvasionPrewarmMaxPerKey  = 2
+	dpiEvasionPrewarmMaxKeys    = 32
+	dpiEvasionPrewarmIdleTTL    = 20 * time.Second
+	dpiEvasionPrewarmDialTimeout = 4 * time.Second
+	dpiEvasionPrewarmMaxInFlight = 2
 	dpiEvasionSNIHintsMax       = 128
 	dpiEvasionMemfdPoolCap      = 12
 	dpiEvasionWatchInterval     = 50 * time.Millisecond
@@ -450,6 +457,9 @@ var (
 	dpiEvasionDnsCache    = make(map[string]dpiEvasionDnsCacheEntry)
 	dpiEvasionDnsFlightMu sync.Mutex
 	dpiEvasionDnsFlights  = make(map[string]*dpiEvasionDnsFlight)
+	dpiEvasionDnsRefreshSem = make(chan struct{}, dpiEvasionDnsRefreshMax)
+	dpiEvasionHopSem        = make(chan struct{}, dpiEvasionMaxHopProbes)
+	dpiEvasionPrewarmPool   = newPrewarmConnPool()
 	dpiEvasionLogMu       sync.Mutex
 	dpiEvasionBypassLogMu sync.Mutex
 	dpiEvasionBypassLog   = make(map[string]time.Time)
@@ -1777,14 +1787,37 @@ func lookupDpiEvasionIPs(ctx context.Context, domain string) ([]netip.Addr, erro
 
 func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr, error) {
 	now := time.Now()
+	var staleAddrs []netip.Addr
 	dpiEvasionDnsCacheMu.RLock()
-	if entry, ok := dpiEvasionDnsCache[domain]; ok && now.Before(entry.expiresAt) {
-		cached := entry.addrs
-		cachedErr := entry.err
-		dpiEvasionDnsCacheMu.RUnlock()
-		return cached, cachedErr
+	if entry, ok := dpiEvasionDnsCache[domain]; ok {
+		if now.Before(entry.expiresAt) {
+			cached := entry.addrs
+			cachedErr := entry.err
+			dpiEvasionDnsCacheMu.RUnlock()
+			return cached, cachedErr
+		}
+		if len(entry.addrs) > 0 {
+			staleAddrs = entry.addrs
+		}
 	}
 	dpiEvasionDnsCacheMu.RUnlock()
+
+	// Stale-while-revalidate: never block a dial on DNS lookup when a stale valid
+	// entry exists. Extend expiry briefly to avoid hot-looping failed refreshes and
+	// trigger a bounded, single-flight background refresh per host.
+	if len(staleAddrs) > 0 {
+		dpiEvasionDnsCacheMu.Lock()
+		if entry, ok := dpiEvasionDnsCache[domain]; ok && !now.Before(entry.expiresAt) && len(entry.addrs) > 0 {
+			staleAddrs = entry.addrs
+			putDpiEvasionDnsCacheLocked(domain, dpiEvasionDnsCacheEntry{
+				addrs:     staleAddrs,
+				expiresAt: now.Add(dpiEvasionDnsNegCacheTTL),
+			}, now)
+		}
+		dpiEvasionDnsCacheMu.Unlock()
+		triggerDpiEvasionDnsRefresh(domain, staleAddrs)
+		return staleAddrs, nil
+	}
 
 	if ctx == nil {
 		ctx = context.Background()
@@ -1815,6 +1848,48 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 		close(flight.done)
 	}()
 
+	startEpoch := dpiEvasionNetEpoch.Load()
+	addrs, err := executeDpiEvasionDnsLookup(ctx, domain, startEpoch, nil)
+	flight.addrs = addrs
+	flight.err = err
+	return addrs, err
+}
+
+func triggerDpiEvasionDnsRefresh(domain string, staleFallback []netip.Addr) {
+	// Single-flight per host.
+	dpiEvasionDnsFlightMu.Lock()
+	if _, ok := dpiEvasionDnsFlights[domain]; ok {
+		dpiEvasionDnsFlightMu.Unlock()
+		return
+	}
+	// Bounded background refresh concurrency.
+	select {
+	case dpiEvasionDnsRefreshSem <- struct{}{}:
+	default:
+		dpiEvasionDnsFlightMu.Unlock()
+		return
+	}
+	flight := &dpiEvasionDnsFlight{done: make(chan struct{})}
+	dpiEvasionDnsFlights[domain] = flight
+	dpiEvasionDnsFlightMu.Unlock()
+
+	startEpoch := dpiEvasionNetEpoch.Load()
+	staleCopy := append([]netip.Addr(nil), staleFallback...)
+	go func() {
+		defer func() {
+			<-dpiEvasionDnsRefreshSem
+			dpiEvasionDnsFlightMu.Lock()
+			delete(dpiEvasionDnsFlights, domain)
+			dpiEvasionDnsFlightMu.Unlock()
+			close(flight.done)
+		}()
+		addrs, err := executeDpiEvasionDnsLookup(context.Background(), domain, startEpoch, staleCopy)
+		flight.addrs = addrs
+		flight.err = err
+	}()
+}
+
+func executeDpiEvasionDnsLookup(ctx context.Context, domain string, startEpoch uint64, staleFallback []netip.Addr) ([]netip.Addr, error) {
 	servers := dpiEvasionDNSServers(runtime.GOOS, os.Getenv(dpiEvasionDnsServersEnvVar))
 	totalTimeout := dpiEvasionDnsTimeout
 	if n := len(servers); n > 1 {
@@ -1827,6 +1902,12 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 	defer cancel()
 
 	addrs, err := dpiEvasionLookupIP(lookupCtx, domain)
+	if dpiEvasionNetEpoch.Load() != startEpoch {
+		if len(staleFallback) > 0 {
+			return staleFallback, nil
+		}
+		return addrs, err
+	}
 	if err != nil || len(addrs) == 0 {
 		nowErr := time.Now()
 		dpiEvasionDnsCacheMu.Lock()
@@ -1838,8 +1919,15 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 				expiresAt: nowErr.Add(dpiEvasionDnsNegCacheTTL),
 			}, nowErr)
 			dpiEvasionDnsCacheMu.Unlock()
-			flight.addrs = stale
 			return stale, nil
+		}
+		if len(staleFallback) > 0 {
+			putDpiEvasionDnsCacheLocked(domain, dpiEvasionDnsCacheEntry{
+				addrs:     staleFallback,
+				expiresAt: nowErr.Add(dpiEvasionDnsNegCacheTTL),
+			}, nowErr)
+			dpiEvasionDnsCacheMu.Unlock()
+			return staleFallback, nil
 		}
 		if ctx.Err() == nil && err != nil {
 			putDpiEvasionDnsCacheLocked(domain, dpiEvasionDnsCacheEntry{
@@ -1848,7 +1936,6 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 			}, nowErr)
 		}
 		dpiEvasionDnsCacheMu.Unlock()
-		flight.err = err
 		return nil, err
 	}
 	normalized := make([]netip.Addr, 0, len(addrs))
@@ -1858,8 +1945,7 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 		}
 	}
 	if len(normalized) == 0 {
-		flight.err = errors.New("no valid IP addresses returned")
-		return nil, flight.err
+		return nil, errors.New("no valid IP addresses returned")
 	}
 
 	nowOk := time.Now()
@@ -1869,7 +1955,6 @@ func lookupDpiEvasionIPsCached(ctx context.Context, domain string) ([]netip.Addr
 		expiresAt: nowOk.Add(dpiEvasionDnsCacheTTL),
 	}, nowOk)
 	dpiEvasionDnsCacheMu.Unlock()
-	flight.addrs = normalized
 	return normalized, nil
 }
 
@@ -2638,6 +2723,12 @@ type ttlCache struct {
 	goodTTLs      map[goodTTLKey]*goodTTLEntry
 	profileLoaded bool
 	profilePath   string
+
+	profileSaveMu      sync.Mutex
+	profileSavePending []byte
+	profileSavePath    string
+	profileSaving      bool
+	profileSaveDone    chan struct{}
 }
 
 func newTTLCache(maxEntries int) *ttlCache {
@@ -2694,13 +2785,13 @@ func (dc *ttlCache) ensureProfileLoadedLocked() {
 	}
 }
 
-func (dc *ttlCache) saveProfileLocked() {
+func (dc *ttlCache) snapshotProfileLocked() ([]byte, string) {
 	path := dc.profilePath
 	if path == "" {
 		path = ttlProfilePath()
 	}
 	if path == "" {
-		return
+		return nil, ""
 	}
 	items := make([]persistedTTLProfileEntry, 0, len(dc.goodTTLs))
 	for k, v := range dc.goodTTLs {
@@ -2718,6 +2809,13 @@ func (dc *ttlCache) saveProfileLocked() {
 	}
 	data, err := json.Marshal(items)
 	if err != nil {
+		return nil, ""
+	}
+	return data, path
+}
+
+func writeTTLProfileFileAtomic(path string, data []byte) {
+	if path == "" || len(data) == 0 {
 		return
 	}
 	dir := filepath.Dir(path)
@@ -2745,6 +2843,65 @@ func (dc *ttlCache) saveProfileLocked() {
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		_ = os.Remove(tmpName)
+	}
+}
+
+// enqueueProfileSave schedules an atomic profile file write on a single bounded
+// background goroutine without holding dc.mu during disk IO. Rapid updates
+// coalesce to the latest snapshot, and the worker exits immediately once drained.
+func (dc *ttlCache) enqueueProfileSave(data []byte, path string) {
+	if path == "" || len(data) == 0 {
+		return
+	}
+	dc.profileSaveMu.Lock()
+	dc.profileSavePending = data
+	dc.profileSavePath = path
+	if dc.profileSaving {
+		dc.profileSaveMu.Unlock()
+		return
+	}
+	dc.profileSaving = true
+	done := make(chan struct{})
+	dc.profileSaveDone = done
+	dc.profileSaveMu.Unlock()
+
+	go func() {
+		for {
+			dc.profileSaveMu.Lock()
+			d := dc.profileSavePending
+			p := dc.profileSavePath
+			dc.profileSavePending = nil
+			dc.profileSavePath = ""
+			if len(d) == 0 || p == "" {
+				dc.profileSaving = false
+				close(done)
+				dc.profileSaveMu.Unlock()
+				return
+			}
+			dc.profileSaveMu.Unlock()
+			writeTTLProfileFileAtomic(p, d)
+		}
+	}()
+}
+
+// flushProfileSave blocks until any in-flight async profile save finishes.
+func (dc *ttlCache) flushProfileSave() {
+	for {
+		dc.profileSaveMu.Lock()
+		saving := dc.profileSaving
+		done := dc.profileSaveDone
+		dc.profileSaveMu.Unlock()
+		if !saving || done == nil {
+			return
+		}
+		<-done
+	}
+}
+
+func (dc *ttlCache) saveProfileLocked() {
+	data, path := dc.snapshotProfileLocked()
+	if len(data) > 0 && path != "" {
+		writeTTLProfileFileAtomic(path, data)
 	}
 }
 
@@ -2790,13 +2947,13 @@ func (dc *ttlCache) lookupLastGoodProfileLocked(iface, netType string) (hops int
 	return hops, ttl, drop, ok
 }
 
-func (dc *ttlCache) recordGoodTTLLocked(iface, netType string, hops, ttl int) {
-	dc.recordGoodProfileLocked(iface, netType, hops, ttl, "ttl")
+func (dc *ttlCache) recordGoodTTLLocked(iface, netType string, hops, ttl int) ([]byte, string) {
+	return dc.recordGoodProfileLocked(iface, netType, hops, ttl, "ttl")
 }
 
-func (dc *ttlCache) recordGoodProfileLocked(iface, netType string, hops, ttl int, drop string) {
+func (dc *ttlCache) recordGoodProfileLocked(iface, netType string, hops, ttl int, drop string) ([]byte, string) {
 	if hops <= 0 || hops >= hopLast || ttl < 1 || ttl > 255 {
-		return
+		return nil, ""
 	}
 	dc.ensureProfileLoadedLocked()
 	if dc.goodTTLs == nil {
@@ -2807,41 +2964,40 @@ func (dc *ttlCache) recordGoodProfileLocked(iface, netType string, hops, ttl int
 	if ok && cur != nil {
 		cur.Fails = 0
 		if cur.TTL == ttl && (drop == "" || cur.Drop == drop) {
-			return
+			return nil, ""
 		}
 		cur.TTL = ttl
 		if drop != "" {
 			cur.Drop = drop
 		}
 		cur.UpdatedAt = time.Now()
-		dc.saveProfileLocked()
-		return
+		return dc.snapshotProfileLocked()
 	}
 	dc.goodTTLs[k] = &goodTTLEntry{
 		TTL:       ttl,
 		Drop:      drop,
 		UpdatedAt: time.Now(),
 	}
-	dc.saveProfileLocked()
+	return dc.snapshotProfileLocked()
 }
 
-func (dc *ttlCache) recordGoodTTLFailureLocked(iface, netType string, hops int) (evicted bool) {
+func (dc *ttlCache) recordGoodTTLFailureLocked(iface, netType string, hops int) (evicted bool, pendingData []byte, pendingPath string) {
 	if hops <= 0 {
-		return false
+		return false, nil, ""
 	}
 	dc.ensureProfileLoadedLocked()
 	k := goodTTLKey{iface: iface, netType: netType, hops: hops}
 	g, ok := dc.goodTTLs[k]
 	if !ok || g == nil {
-		return false
+		return false, nil, ""
 	}
 	g.Fails++
 	if g.Fails >= goodTTLEvictFails {
 		delete(dc.goodTTLs, k)
-		dc.saveProfileLocked()
-		return true
+		d, p := dc.snapshotProfileLocked()
+		return true, d, p
 	}
-	return false
+	return false, nil, ""
 }
 
 func (dc *ttlCache) entryLocked(host string) (*dropCacheEntry, bool) {
@@ -3495,8 +3651,11 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 	if host == "" {
 		return
 	}
+	var saveData []byte
+	var savePath string
+	var workedNetKey string
+	var triggerPrewarm bool
 	dc.mu.Lock()
-	defer dc.mu.Unlock()
 	e := dc.getOrCreateLocked(host)
 	e.bad = 0
 	e.settleCapFails = 0
@@ -3518,7 +3677,7 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 		}
 		if e.hops > 0 && verified >= 1 && verified <= 255 {
 			_, iface, netType := currentNetContext()
-			dc.recordGoodTTLLocked(iface, netType, e.hops, verified)
+			saveData, savePath = dc.recordGoodTTLLocked(iface, netType, e.hops, verified)
 		}
 		recordSettleSuccess()
 		if e.eofFails > 0 && (e.ttl == 0 || usedTtl == 0 || usedTtl == e.ttl) {
@@ -3531,23 +3690,37 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 		if e.ttl == 0 && usedTtl >= 1 && usedTtl <= 255 {
 			e.ttl = usedTtl
 		}
+		workedNetKey = currentCacheNetKey()
+		triggerPrewarm = true
 	case "ipopt":
 		e.ipoptFails = 0
 		e.ipoptCooldownUntil = time.Time{}
 		e.ipoptCooldownCount = 0
 		if e.hops > 0 && e.hops < hopLast && e.ttl >= 1 && e.ttl <= 255 {
 			_, iface, netType := currentNetContext()
-			dc.recordGoodProfileLocked(iface, netType, e.hops, e.ttl, "ipopt")
+			saveData, savePath = dc.recordGoodProfileLocked(iface, netType, e.hops, e.ttl, "ipopt")
 		}
+		workedNetKey = currentCacheNetKey()
+		triggerPrewarm = true
 	case "md5":
 		e.md5Fails = 0
 		if e.hops > 0 && e.hops < hopLast && e.ttl >= 1 && e.ttl <= 255 {
 			_, iface, netType := currentNetContext()
-			dc.recordGoodProfileLocked(iface, netType, e.hops, e.ttl, "md5")
+			saveData, savePath = dc.recordGoodProfileLocked(iface, netType, e.hops, e.ttl, "md5")
 		}
+		workedNetKey = currentCacheNetKey()
+		triggerPrewarm = true
 	}
 	e.drop = drop
 	dc.recordNeighborLocked(host, e)
+	dc.mu.Unlock()
+
+	if len(saveData) > 0 && savePath != "" {
+		dc.enqueueProfileSave(saveData, savePath)
+	}
+	if triggerPrewarm && dc == dpiEvasionDropCache {
+		dpiEvasionPrewarmPool.markWorkedAndSchedule(workedNetKey, host, drop, usedTtl)
+	}
 }
 
 func (dc *ttlCache) shouldSuppressTransientNoAnswer(host string) (suppress bool, count int) {
@@ -3789,8 +3962,15 @@ func (dc *ttlCache) recordEOFForSNI(host, sni string, usedTtl int) (nextTtl int,
 	if host == "" {
 		return usedTtl, false, 0
 	}
+	var saveData []byte
+	var savePath string
 	dc.mu.Lock()
-	defer dc.mu.Unlock()
+	defer func() {
+		dc.mu.Unlock()
+		if len(saveData) > 0 && savePath != "" {
+			dc.enqueueProfileSave(saveData, savePath)
+		}
+	}()
 	if sni != "" && usedTtl >= 1 && usedTtl <= 255 {
 		sk := sniCacheKey(sni)
 		if dc.sniFailedTTLs == nil {
@@ -3824,7 +4004,7 @@ func (dc *ttlCache) recordEOFForSNI(host, sni string, usedTtl int) (nextTtl int,
 	resetAdaptiveSettleForKey(currentSettleKey("ttl"))
 	if e.hops > 0 && e.hops < hopLast {
 		_, iface, netType := currentNetContext()
-		dc.recordGoodTTLFailureLocked(iface, netType, e.hops)
+		_, saveData, savePath = dc.recordGoodTTLFailureLocked(iface, netType, e.hops)
 		ceiling := safeAutoEffTTLCeiling(e.hops)
 		if base < ceiling {
 			// Step upward to at most measured_hops - 2 so decoy never reaches the server.
@@ -3901,9 +4081,10 @@ func (dc *ttlCache) reset() {
 	dc.mu.Unlock()
 }
 
-// resetDpiEvasionCaches clears ttl, DNS-redirect, pinned-IP latency, and foreign-address caches.
+// resetDpiEvasionCaches clears ttl, DNS-redirect, prewarm pool, pinned-IP latency, and foreign-address caches.
 func resetDpiEvasionCaches() {
 	dpiEvasionDropCache.reset()
+	dpiEvasionPrewarmPool.clearAll("net_change")
 	dpiEvasionDnsCacheMu.Lock()
 	clear(dpiEvasionDnsCache)
 	dpiEvasionDnsCacheMu.Unlock()
@@ -4421,6 +4602,351 @@ func isBenignRestoreErr(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "use of closed network connection") ||
 		strings.Contains(msg, "connection reset by peer")
+}
+
+type prewarmKey struct {
+	netKey string
+	host   string
+}
+
+type prewarmConn struct {
+	conn     net.Conn
+	dialAddr string
+	spec     string
+	epoch    uint64
+	openedAt time.Time
+}
+
+type prewarmStrategy struct {
+	dialAddr string
+	spec     string
+	drop     string
+	ttl      int
+	worked   bool
+	epoch    uint64
+	dialFn   func(context.Context, string) (net.Conn, error)
+}
+
+type prewarmConnPool struct {
+	mu         sync.Mutex
+	maxPerKey  int
+	maxKeys    int
+	idleTTL    time.Duration
+	conns      map[prewarmKey][]*prewarmConn
+	strategies map[prewarmKey]*prewarmStrategy
+	inFlight   map[prewarmKey]int
+	sem        chan struct{}
+	wrapFn     func(net.Conn, string) net.Conn
+
+	hits       atomic.Int64
+	misses     atomic.Int64
+	warmed     atomic.Int64
+	droppedTTL atomic.Int64
+	droppedNet atomic.Int64
+}
+
+func newPrewarmConnPool() *prewarmConnPool {
+	return &prewarmConnPool{
+		maxPerKey:  dpiEvasionPrewarmMaxPerKey,
+		maxKeys:    dpiEvasionPrewarmMaxKeys,
+		idleTTL:    dpiEvasionPrewarmIdleTTL,
+		conns:      make(map[prewarmKey][]*prewarmConn),
+		strategies: make(map[prewarmKey]*prewarmStrategy),
+		inFlight:   make(map[prewarmKey]int),
+		sem:        make(chan struct{}, dpiEvasionPrewarmMaxInFlight),
+		wrapFn:     wrapDpiEvasion,
+	}
+}
+
+func (p *prewarmConnPool) closeConns(conns []net.Conn) {
+	for _, c := range conns {
+		if c != nil {
+			_ = c.Close()
+		}
+	}
+}
+
+func (p *prewarmConnPool) evictExpiredLocked(now time.Time) []net.Conn {
+	var toClose []net.Conn
+	for k, list := range p.conns {
+		kept := list[:0]
+		for _, pc := range list {
+			if pc == nil {
+				continue
+			}
+			if now.Sub(pc.openedAt) >= p.idleTTL {
+				toClose = append(toClose, pc.conn)
+				p.droppedTTL.Add(1)
+				continue
+			}
+			kept = append(kept, pc)
+		}
+		if len(kept) == 0 {
+			delete(p.conns, k)
+		} else {
+			p.conns[k] = kept
+		}
+	}
+	return toClose
+}
+
+func (p *prewarmConnPool) registerDialer(netKey, host, dialAddr, spec string, epoch uint64, dialFn func(context.Context, string) (net.Conn, error)) {
+	if host == "" || dialAddr == "" || spec == "" || dialFn == nil {
+		return
+	}
+	k := prewarmKey{netKey: netKey, host: host}
+	p.mu.Lock()
+	st, ok := p.strategies[k]
+	if !ok {
+		if len(p.strategies) >= p.maxKeys {
+			for oldK := range p.strategies {
+				if len(p.conns[oldK]) == 0 && p.inFlight[oldK] == 0 {
+					delete(p.strategies, oldK)
+					break
+				}
+			}
+			if len(p.strategies) >= p.maxKeys {
+				p.mu.Unlock()
+				return
+			}
+		}
+		st = &prewarmStrategy{}
+		p.strategies[k] = st
+	}
+	st.dialAddr = dialAddr
+	st.spec = spec
+	st.epoch = epoch
+	st.dialFn = dialFn
+	p.mu.Unlock()
+}
+
+func (p *prewarmConnPool) markWorkedAndSchedule(netKey, host, drop string, usedTtl int) {
+	if host == "" || drop == "" || drop == "frag" || drop == "frag_tcp" || drop == "plain" {
+		return
+	}
+	k := prewarmKey{netKey: netKey, host: host}
+	epoch := dpiEvasionNetEpoch.Load()
+	p.mu.Lock()
+	st, ok := p.strategies[k]
+	if !ok {
+		p.mu.Unlock()
+		return
+	}
+	st.worked = true
+	st.drop = drop
+	st.ttl = usedTtl
+	st.epoch = epoch
+	dialAddr := st.dialAddr
+	spec := st.spec
+	dialFn := st.dialFn
+	p.mu.Unlock()
+	if dialFn != nil && dialAddr != "" && spec != "" {
+		p.schedulePrewarm(netKey, host, dialAddr, spec, epoch, dialFn)
+	}
+}
+
+func (p *prewarmConnPool) take(netKey, host, dialAddr, spec string, epoch uint64, now time.Time) (net.Conn, bool) {
+	if host == "" || dialAddr == "" || spec == "" {
+		return nil, false
+	}
+	k := prewarmKey{netKey: netKey, host: host}
+	p.mu.Lock()
+	toClose := p.evictExpiredLocked(now)
+	var picked net.Conn
+	list := p.conns[k]
+	for len(list) > 0 {
+		pc := list[0]
+		list = list[1:]
+		if pc == nil || pc.conn == nil {
+			continue
+		}
+		if pc.epoch != epoch {
+			toClose = append(toClose, pc.conn)
+			p.droppedNet.Add(1)
+			continue
+		}
+		if now.Sub(pc.openedAt) >= p.idleTTL {
+			toClose = append(toClose, pc.conn)
+			p.droppedTTL.Add(1)
+			continue
+		}
+		if pc.dialAddr != dialAddr || pc.spec != spec {
+			toClose = append(toClose, pc.conn)
+			continue
+		}
+		picked = pc.conn
+		break
+	}
+	if len(list) == 0 {
+		delete(p.conns, k)
+	} else {
+		p.conns[k] = list
+	}
+	poolLen := len(p.conns[k])
+	p.mu.Unlock()
+
+	p.closeConns(toClose)
+
+	if picked != nil {
+		h := p.hits.Add(1)
+		m := p.misses.Load()
+		rate := 0.0
+		if h+m > 0 {
+			rate = float64(h) / float64(h+m)
+		}
+		logDpiEvasionDiag("prewarm-pool", "event=hit host=%s net=%s hits=%d misses=%d hit_rate=%.2f pool=%d",
+			host, netKey, h, m, rate, poolLen)
+		return picked, true
+	}
+	p.misses.Add(1)
+	return nil, false
+}
+
+func (p *prewarmConnPool) schedulePrewarm(netKey, host, dialAddr, spec string, epoch uint64, dialFn func(context.Context, string) (net.Conn, error)) {
+	if host == "" || dialAddr == "" || spec == "" || dialFn == nil {
+		return
+	}
+	k := prewarmKey{netKey: netKey, host: host}
+	now := time.Now()
+	p.mu.Lock()
+	toClose := p.evictExpiredLocked(now)
+	st := p.strategies[k]
+	if st == nil || !st.worked || st.epoch != epoch {
+		p.mu.Unlock()
+		p.closeConns(toClose)
+		return
+	}
+	curCount := len(p.conns[k]) + p.inFlight[k]
+	if curCount >= p.maxPerKey {
+		p.mu.Unlock()
+		p.closeConns(toClose)
+		return
+	}
+	if _, exists := p.conns[k]; !exists && len(p.conns) >= p.maxKeys {
+		p.mu.Unlock()
+		p.closeConns(toClose)
+		return
+	}
+	select {
+	case p.sem <- struct{}{}:
+	default:
+		p.mu.Unlock()
+		p.closeConns(toClose)
+		return
+	}
+	p.inFlight[k]++
+	p.mu.Unlock()
+	p.closeConns(toClose)
+
+	go func() {
+		defer func() {
+			<-p.sem
+			p.mu.Lock()
+			if p.inFlight[k] > 1 {
+				p.inFlight[k]--
+			} else {
+				delete(p.inFlight, k)
+			}
+			p.mu.Unlock()
+		}()
+		if dpiEvasionNetEpoch.Load() != epoch {
+			return
+		}
+		pctx, cancel := context.WithTimeout(context.Background(), dpiEvasionPrewarmDialTimeout)
+		conn, err := dialFn(pctx, dialAddr)
+		cancel()
+		if err != nil || conn == nil {
+			if conn != nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		if dpiEvasionNetEpoch.Load() != epoch {
+			_ = conn.Close()
+			p.droppedNet.Add(1)
+			return
+		}
+		wrapped := conn
+		if p.wrapFn != nil {
+			wrapped = p.wrapFn(conn, spec)
+		}
+		p.mu.Lock()
+		if dpiEvasionNetEpoch.Load() != epoch || len(p.conns[k]) >= p.maxPerKey {
+			p.mu.Unlock()
+			_ = wrapped.Close()
+			return
+		}
+		p.conns[k] = append(p.conns[k], &prewarmConn{
+			conn:     wrapped,
+			dialAddr: dialAddr,
+			spec:     spec,
+			epoch:    epoch,
+			openedAt: time.Now(),
+		})
+		poolLen := len(p.conns[k])
+		p.mu.Unlock()
+		w := p.warmed.Add(1)
+		logDpiEvasionDiag("prewarm-pool", "event=warm host=%s net=%s warmed=%d pool=%d",
+			host, netKey, w, poolLen)
+	}()
+}
+
+func (p *prewarmConnPool) clearAll(reason string) {
+	p.mu.Lock()
+	var toClose []net.Conn
+	for _, list := range p.conns {
+		for _, pc := range list {
+			if pc != nil && pc.conn != nil {
+				toClose = append(toClose, pc.conn)
+			}
+		}
+	}
+	clear(p.conns)
+	clear(p.strategies)
+	p.mu.Unlock()
+	if len(toClose) > 0 {
+		p.droppedNet.Add(int64(len(toClose)))
+		logDpiEvasionDiag("prewarm-pool", "event=clear reason=%s closed=%d", reason, len(toClose))
+		p.closeConns(toClose)
+	}
+}
+
+func (p *prewarmConnPool) stats() (hits, misses, warmed, droppedTTL, droppedNet int64, poolConns int) {
+	p.mu.Lock()
+	for _, list := range p.conns {
+		poolConns += len(list)
+	}
+	p.mu.Unlock()
+	return p.hits.Load(), p.misses.Load(), p.warmed.Load(), p.droppedTTL.Load(), p.droppedNet.Load(), poolConns
+}
+
+func dialDpiEvasionTCP(ctx context.Context, dialAddr, dpiSpec string, dialFn func(context.Context, string) (net.Conn, error)) (net.Conn, error) {
+	cfg := loadDpiEvasionConfig(dpiSpec)
+	if cfg == nil || cfg.mode != dpiEvasionDecoySni || shouldSkipDpiEvasionAddr(dialAddr, true) {
+		conn, err := dialFn(ctx, dialAddr)
+		if err != nil {
+			return nil, err
+		}
+		return wrapDpiEvasion(conn, dpiSpec), nil
+	}
+	observeDpiEvasionNetHint()
+	epoch, _, _ := currentNetContext()
+	netKey := currentCacheNetKey()
+	host, _, splitErr := net.SplitHostPort(dialAddr)
+	if splitErr != nil {
+		host = dialAddr
+	}
+	if pooled, ok := dpiEvasionPrewarmPool.take(netKey, host, dialAddr, dpiSpec, epoch, time.Now()); ok {
+		dpiEvasionPrewarmPool.registerDialer(netKey, host, dialAddr, dpiSpec, epoch, dialFn)
+		dpiEvasionPrewarmPool.schedulePrewarm(netKey, host, dialAddr, dpiSpec, epoch, dialFn)
+		return pooled, nil
+	}
+	conn, err := dialFn(ctx, dialAddr)
+	if err != nil {
+		return nil, err
+	}
+	dpiEvasionPrewarmPool.registerDialer(netKey, host, dialAddr, dpiSpec, epoch, dialFn)
+	return wrapDpiEvasion(conn, dpiSpec), nil
 }
 
 // wrapDpiEvasion wraps newly dialed TCP connections when DISCOVERED_DPI_EVASION is active.
@@ -5751,42 +6277,50 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 		c.stateMu.Unlock()
 	}
 
-	// Trigger async hop measurement in auto mode when cache needs a fresh sample.
+	// Trigger async bounded hop measurement in auto mode when cache needs a fresh sample.
 	if c.allowFallback && dpiEvasionDropCache.shouldMeasure(c.host) {
 		if peer, ok := sockPeerAddrPort(raw); ok {
 			if done, leader := dpiEvasionDropCache.tryAcquireBusy(c.host); leader {
-				mark, iface := readConnMarkAndIface(raw)
-				host := c.host
-				sni := c.sni
-				cfgTtl := c.cfgTtl
-				if cfgTtl <= 0 {
-					cfgTtl = dpiEvasionDefaultTtl
-				}
-				startEpoch := dpiEvasionNetEpoch.Load()
-				go func() {
-					defer done()
-					hopCtx, hopCancel := context.WithCancel(context.Background())
-					defer hopCancel()
-					hops, ok := searchHopCtxParallel(hopCtx, func(pctx context.Context, ttl int) (bool, bool) {
+				select {
+				case dpiEvasionHopSem <- struct{}{}:
+					mark, iface := readConnMarkAndIface(raw)
+					host := c.host
+					sni := c.sni
+					cfgTtl := c.cfgTtl
+					if cfgTtl <= 0 {
+						cfgTtl = dpiEvasionDefaultTtl
+					}
+					startEpoch := dpiEvasionNetEpoch.Load()
+					go func() {
+						defer func() {
+							<-dpiEvasionHopSem
+							done()
+						}()
+						hopCtx, hopCancel := context.WithCancel(context.Background())
+						defer hopCancel()
+						hops, ok := searchHopCtxParallel(hopCtx, func(pctx context.Context, ttl int) (bool, bool) {
+							if dpiEvasionNetEpoch.Load() != startEpoch {
+								hopCancel()
+								return false, false
+							}
+							return measureHopCtx(pctx, peer, ttl, mark, iface, nil)
+						})
 						if dpiEvasionNetEpoch.Load() != startEpoch {
-							hopCancel()
-							return false, false
+							return
 						}
-						return measureHopCtx(pctx, peer, ttl, mark, iface, nil)
-					})
-					if dpiEvasionNetEpoch.Load() != startEpoch {
-						return
-					}
-					if ok {
-						statHopsMeasured.Add(1)
-						if eff := dpiEvasionDropCache.recordMeasuredForSNICapped(host, sni, hops, cfgTtl); eff > 0 {
-							logDpiEvasionThrottled("hops-measured", "hops host=%s measured=%d eff_ttl=%d mark=%d", host, hops, eff, mark)
+						if ok {
+							statHopsMeasured.Add(1)
+							if eff := dpiEvasionDropCache.recordMeasuredForSNICapped(host, sni, hops, cfgTtl); eff > 0 {
+								logDpiEvasionThrottled("hops-measured", "hops host=%s measured=%d eff_ttl=%d mark=%d", host, hops, eff, mark)
+							}
+						} else {
+							statHopsFailed.Add(1)
+							dpiEvasionDropCache.recordMeasureFailed(host)
 						}
-					} else {
-						statHopsFailed.Add(1)
-						dpiEvasionDropCache.recordMeasureFailed(host)
-					}
-				}()
+					}()
+				default:
+					done()
+				}
 			}
 		}
 	}
