@@ -96,9 +96,9 @@ const (
 	dpiEvasionDnsCacheMax       = 256
 	dpiEvasionDnsRefreshMax     = 4
 	dpiEvasionMaxHopProbes      = 2
-	dpiEvasionPrewarmMaxPerKey  = 2
+	dpiEvasionPrewarmMaxPerKey  = 1
 	dpiEvasionPrewarmMaxKeys    = 32
-	dpiEvasionPrewarmIdleTTL    = 20 * time.Second
+	dpiEvasionPrewarmIdleTTL    = 5 * time.Second
 	dpiEvasionPrewarmDialTimeout = 4 * time.Second
 	dpiEvasionPrewarmMaxInFlight = 2
 	dpiEvasionSNIHintsMax       = 128
@@ -3648,6 +3648,10 @@ func (dc *ttlCache) diagFields(host string, rttMs int64, reason string) string {
 }
 
 func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason string) {
+	dc.workedWithReasonSource(host, drop, usedTtl, reason, false)
+}
+
+func (dc *ttlCache) workedWithReasonSource(host, drop string, usedTtl int, reason string, fromPrewarm bool) {
 	if host == "" {
 		return
 	}
@@ -3690,8 +3694,11 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 		if e.ttl == 0 && usedTtl >= 1 && usedTtl <= 255 {
 			e.ttl = usedTtl
 		}
-		workedNetKey = currentCacheNetKey()
-		triggerPrewarm = true
+		// Prewarm ONLY for proven winning drop=ttl on a fresh (non-pooled) conn.
+		if !fromPrewarm {
+			workedNetKey = currentCacheNetKey()
+			triggerPrewarm = true
+		}
 	case "ipopt":
 		e.ipoptFails = 0
 		e.ipoptCooldownUntil = time.Time{}
@@ -3700,16 +3707,12 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 			_, iface, netType := currentNetContext()
 			saveData, savePath = dc.recordGoodProfileLocked(iface, netType, e.hops, e.ttl, "ipopt")
 		}
-		workedNetKey = currentCacheNetKey()
-		triggerPrewarm = true
 	case "md5":
 		e.md5Fails = 0
 		if e.hops > 0 && e.hops < hopLast && e.ttl >= 1 && e.ttl <= 255 {
 			_, iface, netType := currentNetContext()
 			saveData, savePath = dc.recordGoodProfileLocked(iface, netType, e.hops, e.ttl, "md5")
 		}
-		workedNetKey = currentCacheNetKey()
-		triggerPrewarm = true
 	}
 	e.drop = drop
 	dc.recordNeighborLocked(host, e)
@@ -4637,12 +4640,35 @@ type prewarmConnPool struct {
 	inFlight   map[prewarmKey]int
 	sem        chan struct{}
 	wrapFn     func(net.Conn, string) net.Conn
+	validateFn func(net.Conn) bool
 
-	hits       atomic.Int64
-	misses     atomic.Int64
-	warmed     atomic.Int64
-	droppedTTL atomic.Int64
-	droppedNet atomic.Int64
+	hits            atomic.Int64
+	misses          atomic.Int64
+	warmed          atomic.Int64
+	droppedTTL      atomic.Int64
+	droppedNet      atomic.Int64
+	droppedState    atomic.Int64
+	droppedSSLFail  atomic.Int64
+	droppedMismatch atomic.Int64
+}
+
+func isPrewarmConnAlive(conn net.Conn) bool {
+	if conn == nil {
+		return false
+	}
+	sc := unwrapSyscallConn(conn)
+	if sc == nil {
+		return true
+	}
+	raw, err := sc.SyscallConn()
+	if err != nil {
+		return false
+	}
+	info := readTcpInfo(raw)
+	if info == nil {
+		return true
+	}
+	return info.State == bpfTcpEstablished
 }
 
 func newPrewarmConnPool() *prewarmConnPool {
@@ -4720,7 +4746,8 @@ func (p *prewarmConnPool) registerDialer(netKey, host, dialAddr, spec string, ep
 }
 
 func (p *prewarmConnPool) markWorkedAndSchedule(netKey, host, drop string, usedTtl int) {
-	if host == "" || drop == "" || drop == "frag" || drop == "frag_tcp" || drop == "plain" {
+	// Prewarm strictly for proven winning drop=ttl (never ipopt/md5/frag/frag_tcp/plain).
+	if host == "" || drop != "ttl" {
 		return
 	}
 	k := prewarmKey{netKey: netKey, host: host}
@@ -4744,6 +4771,37 @@ func (p *prewarmConnPool) markWorkedAndSchedule(netKey, host, drop string, usedT
 	}
 }
 
+func (p *prewarmConnPool) discardSummary() string {
+	return fmt.Sprintf("discard_ttl=%d discard_net=%d discard_state=%d discard_ssl_fail=%d discard_mismatch=%d",
+		p.droppedTTL.Load(), p.droppedNet.Load(), p.droppedState.Load(), p.droppedSSLFail.Load(), p.droppedMismatch.Load())
+}
+
+// onSSLFail immediately disables prewarming for (netKey, host) and drains any pooled idle conns.
+func (p *prewarmConnPool) onSSLFail(netKey, host string) {
+	if host == "" {
+		return
+	}
+	k := prewarmKey{netKey: netKey, host: host}
+	p.mu.Lock()
+	if st, ok := p.strategies[k]; ok {
+		st.worked = false
+	}
+	var toClose []net.Conn
+	for _, pc := range p.conns[k] {
+		if pc != nil && pc.conn != nil {
+			toClose = append(toClose, pc.conn)
+		}
+	}
+	delete(p.conns, k)
+	p.mu.Unlock()
+	if len(toClose) > 0 {
+		p.droppedSSLFail.Add(int64(len(toClose)))
+		logDpiEvasionDiag("prewarm-pool", "event=drain reason=ssl_fail host=%s net=%s closed=%d %s",
+			host, netKey, len(toClose), p.discardSummary())
+		p.closeConns(toClose)
+	}
+}
+
 func (p *prewarmConnPool) take(netKey, host, dialAddr, spec string, epoch uint64, now time.Time) (net.Conn, bool) {
 	if host == "" || dialAddr == "" || spec == "" {
 		return nil, false
@@ -4752,6 +4810,8 @@ func (p *prewarmConnPool) take(netKey, host, dialAddr, spec string, epoch uint64
 	p.mu.Lock()
 	toClose := p.evictExpiredLocked(now)
 	var picked net.Conn
+	var discarded bool
+	validateFn := p.validateFn
 	list := p.conns[k]
 	for len(list) > 0 {
 		pc := list[0]
@@ -4762,15 +4822,31 @@ func (p *prewarmConnPool) take(netKey, host, dialAddr, spec string, epoch uint64
 		if pc.epoch != epoch {
 			toClose = append(toClose, pc.conn)
 			p.droppedNet.Add(1)
+			discarded = true
 			continue
 		}
 		if now.Sub(pc.openedAt) >= p.idleTTL {
 			toClose = append(toClose, pc.conn)
 			p.droppedTTL.Add(1)
+			discarded = true
 			continue
 		}
 		if pc.dialAddr != dialAddr || pc.spec != spec {
 			toClose = append(toClose, pc.conn)
+			p.droppedMismatch.Add(1)
+			discarded = true
+			continue
+		}
+		alive := false
+		if validateFn != nil {
+			alive = validateFn(pc.conn)
+		} else {
+			alive = isPrewarmConnAlive(pc.conn)
+		}
+		if !alive {
+			toClose = append(toClose, pc.conn)
+			p.droppedState.Add(1)
+			discarded = true
 			continue
 		}
 		picked = pc.conn
@@ -4786,6 +4862,11 @@ func (p *prewarmConnPool) take(netKey, host, dialAddr, spec string, epoch uint64
 
 	p.closeConns(toClose)
 
+	if discarded || len(toClose) > 0 {
+		logDpiEvasionDiag("prewarm-pool", "event=discard host=%s net=%s closed=%d %s",
+			host, netKey, len(toClose), p.discardSummary())
+	}
+
 	if picked != nil {
 		h := p.hits.Add(1)
 		m := p.misses.Load()
@@ -4793,8 +4874,8 @@ func (p *prewarmConnPool) take(netKey, host, dialAddr, spec string, epoch uint64
 		if h+m > 0 {
 			rate = float64(h) / float64(h+m)
 		}
-		logDpiEvasionDiag("prewarm-pool", "event=hit host=%s net=%s hits=%d misses=%d hit_rate=%.2f pool=%d",
-			host, netKey, h, m, rate, poolLen)
+		logDpiEvasionDiag("prewarm-pool", "event=hit host=%s net=%s hits=%d misses=%d hit_rate=%.2f pool=%d %s",
+			host, netKey, h, m, rate, poolLen, p.discardSummary())
 		return picked, true
 	}
 	p.misses.Add(1)
@@ -4939,7 +5020,10 @@ func dialDpiEvasionTCP(ctx context.Context, dialAddr, dpiSpec string, dialFn fun
 	}
 	if pooled, ok := dpiEvasionPrewarmPool.take(netKey, host, dialAddr, dpiSpec, epoch, time.Now()); ok {
 		dpiEvasionPrewarmPool.registerDialer(netKey, host, dialAddr, dpiSpec, epoch, dialFn)
-		dpiEvasionPrewarmPool.schedulePrewarm(netKey, host, dialAddr, dpiSpec, epoch, dialFn)
+		if dc, ok := pooled.(*decoySniConn); ok {
+			dc.fromPrewarm.Store(true)
+		}
+		// Do NOT auto-refill on pool hit; refill only after worked() on a fresh conn.
 		return pooled, nil
 	}
 	conn, err := dialFn(ctx, dialAddr)
@@ -5282,6 +5366,7 @@ type decoySniConn struct {
 	lastProgressTx  atomic.Int64
 	progressExtends atomic.Int32
 	sslFailLogged   atomic.Bool
+	fromPrewarm     atomic.Bool
 	connTraceLogged atomic.Bool
 	failureRecorded atomic.Bool
 	sawAlert      atomic.Bool
@@ -5393,7 +5478,7 @@ func (c *decoySniConn) maybeRecordWorked(att *decoyAttempt, reason string) bool 
 		return false
 	}
 	c.stopVerdictTimer()
-	dpiEvasionDropCache.workedWithReason(att.host, att.drop, att.ttl, reason)
+	dpiEvasionDropCache.workedWithReasonSource(att.host, att.drop, att.ttl, reason, c.fromPrewarm.Load())
 	return true
 }
 
@@ -5447,6 +5532,7 @@ func (c *decoySniConn) recordShortConfirmedClose(att *decoyAttempt, durMs, rx, t
 	}
 	if c.sslFailLogged.CompareAndSwap(false, true) {
 		resetAdaptiveSettleForKey(currentSettleKey(att.drop))
+		dpiEvasionPrewarmPool.onSSLFail(currentCacheNetKey(), att.host)
 		logDpiEvasionThrottled("ssl-fail",
 			"tcp=%v sni=%s drop=%s ttl=%d rx=%d tx=%d dur_ms=%d %s",
 			c.RemoteAddr(), att.sni, att.drop, att.ttl, rx, tx, durMs,
@@ -5570,6 +5656,7 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 		}
 	}
 	resetAdaptiveSettleForKey(currentSettleKey(att.drop))
+	dpiEvasionPrewarmPool.onSSLFail(currentCacheNetKey(), att.host)
 	diag := dpiEvasionDropCache.diagFields(att.host, rttMs, errClass)
 	logDpiEvasionThrottled("ssl-fail",
 		"net_type=%s conn_id=%d dst_ip=%s real_sni=%s decoy_sni=%s path=%s eff_ttl=%d hops=%d swap_ms=%d settle_ms=%d rx_bytes=%d rst=%t match=%s err_class=%s %s",

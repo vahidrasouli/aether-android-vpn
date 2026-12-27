@@ -4568,10 +4568,20 @@ func TestDpiEvasionDNSStaleWhileRevalidateNonBlocking(t *testing.T) {
 }
 
 func TestDpiEvasionPrewarmPoolCapTTLNetChangeAndNoLeak(t *testing.T) {
+	if dpiEvasionPrewarmMaxPerKey != 1 {
+		t.Fatalf("expected dpiEvasionPrewarmMaxPerKey=1, got %d", dpiEvasionPrewarmMaxPerKey)
+	}
+	if dpiEvasionPrewarmIdleTTL != 5*time.Second {
+		t.Fatalf("expected dpiEvasionPrewarmIdleTTL=5s, got %v", dpiEvasionPrewarmIdleTTL)
+	}
+
 	baseGoroutines := runtime.NumGoroutine()
 	pool := newPrewarmConnPool()
 	pool.idleTTL = 60 * time.Millisecond
 	pool.wrapFn = func(c net.Conn, spec string) net.Conn { return c }
+	var aliveFlag atomic.Bool
+	aliveFlag.Store(true)
+	pool.validateFn = func(c net.Conn) bool { return aliveFlag.Load() }
 
 	var dialCount atomic.Int32
 	var closedCount atomic.Int32
@@ -4596,68 +4606,130 @@ func TestDpiEvasionPrewarmPoolCapTTLNetChangeAndNoLeak(t *testing.T) {
 		t.Fatalf("expected no prewarm before worked(), got %d dials", dialCount.Load())
 	}
 
-	// Escalation-only frag/frag_tcp must never prewarm.
-	pool.markWorkedAndSchedule(netKey, host, "frag", 0)
-	pool.markWorkedAndSchedule(netKey, host, "frag_tcp", 0)
+	// Non-ttl strategies (ipopt/md5/frag/frag_tcp/plain) must never prewarm.
+	for _, nonTTL := range []string{"ipopt", "md5", "frag", "frag_tcp", "plain"} {
+		pool.markWorkedAndSchedule(netKey, host, nonTTL, 10)
+	}
 	time.Sleep(20 * time.Millisecond)
 	if dialCount.Load() != 0 {
-		t.Fatalf("expected no prewarm for frag/frag_tcp, got %d dials", dialCount.Load())
+		t.Fatalf("expected no prewarm for non-ttl drops (ipopt/md5/frag/frag_tcp/plain), got %d dials", dialCount.Load())
 	}
 
-	// First worked() on ttl enables prewarm; cap must hold at maxPerKey=2.
+	// First worked() on ttl enables prewarm; cap must hold at maxPerKey=1.
 	pool.markWorkedAndSchedule(netKey, host, "ttl", 10)
-	pool.schedulePrewarm(netKey, host, addr, spec, epoch, makeConn)
 	pool.schedulePrewarm(netKey, host, addr, spec, epoch, makeConn)
 	pool.schedulePrewarm(netKey, host, addr, spec, epoch, makeConn)
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		_, _, _, _, _, poolConns := pool.stats()
-		if poolConns == dpiEvasionPrewarmMaxPerKey {
+		if poolConns == 1 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	_, _, warmed, _, _, poolConns := pool.stats()
-	if poolConns != dpiEvasionPrewarmMaxPerKey {
-		t.Fatalf("expected capped pool size %d, got %d (warmed=%d)", dpiEvasionPrewarmMaxPerKey, poolConns, warmed)
+	if poolConns != 1 || dialCount.Load() != 1 {
+		t.Fatalf("expected capped pool size 1 and 1 dial, got poolConns=%d dials=%d (warmed=%d)", poolConns, dialCount.Load(), warmed)
 	}
 
-	// Fresh take hits pool and leaves 1 conn.
+	// Fresh take hits pool and leaves 0 conns (no auto-refill on hit).
 	got, ok := pool.take(netKey, host, addr, spec, epoch, time.Now())
 	if !ok || got == nil {
 		t.Fatal("expected prewarm pool hit on fresh conn")
 	}
 	_ = got.Close()
-
-	// Expired idle conn must be discarded and closed.
-	time.Sleep(80 * time.Millisecond)
-	if expired, ok := pool.take(netKey, host, addr, spec, epoch, time.Now()); ok || expired != nil {
-		t.Fatal("expected expired prewarm conn to be discarded")
-	}
-	_, _, _, droppedTTL, _, poolConns := pool.stats()
-	if droppedTTL < 1 || poolConns != 0 {
-		t.Fatalf("expected droppedTTL>=1 and poolConns=0, got droppedTTL=%d poolConns=%d", droppedTTL, poolConns)
+	if _, _, _, _, _, rem := pool.stats(); rem != 0 {
+		t.Fatalf("expected empty pool after taking cap=1 conn, got %d", rem)
 	}
 
-	// Refill and verify net-change clearAll closes idle conns immediately.
+	// Stale (idle TTL expired) pooled conn must be discarded.
 	pool.schedulePrewarm(netKey, host, addr, spec, epoch, makeConn)
 	deadline = time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		_, _, _, _, _, poolConns = pool.stats()
-		if poolConns >= 1 {
+		if poolConns == 1 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if poolConns < 1 {
-		t.Fatal("expected pool to refill before clearAll")
+	time.Sleep(80 * time.Millisecond)
+	if expired, ok := pool.take(netKey, host, addr, spec, epoch, time.Now()); ok || expired != nil {
+		t.Fatal("expected expired prewarm conn to be discarded")
+	}
+	if _, _, _, droppedTTL, _, poolConns := pool.stats(); droppedTTL < 1 || poolConns != 0 {
+		t.Fatalf("expected droppedTTL>=1 and poolConns=0, got droppedTTL=%d poolConns=%d", droppedTTL, poolConns)
+	}
+
+	// Dead TCP state pooled conn must be discarded via validateFn.
+	aliveFlag.Store(false)
+	pool.schedulePrewarm(netKey, host, addr, spec, epoch, makeConn)
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		_, _, _, _, _, poolConns = pool.stats()
+		if poolConns == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if dead, ok := pool.take(netKey, host, addr, spec, epoch, time.Now()); ok || dead != nil {
+		t.Fatal("expected dead-state prewarm conn to be discarded")
+	}
+	if pool.droppedState.Load() < 1 {
+		t.Fatalf("expected droppedState>=1, got %d", pool.droppedState.Load())
+	}
+	aliveFlag.Store(true)
+
+	// ssl-fail drains pool and stops further prewarming for that key.
+	pool.schedulePrewarm(netKey, host, addr, spec, epoch, makeConn)
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		_, _, _, _, _, poolConns = pool.stats()
+		if poolConns == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	beforeDrainClosed := closedCount.Load()
+	pool.onSSLFail(netKey, host)
+	if _, _, _, _, _, poolConns = pool.stats(); poolConns != 0 || pool.droppedSSLFail.Load() < 1 || closedCount.Load() <= beforeDrainClosed {
+		t.Fatalf("expected onSSLFail to drain pool, got poolConns=%d droppedSSLFail=%d closed=%d->%d",
+			poolConns, pool.droppedSSLFail.Load(), beforeDrainClosed, closedCount.Load())
+	}
+	dialsAfterFail := dialCount.Load()
+	pool.schedulePrewarm(netKey, host, addr, spec, epoch, makeConn)
+	time.Sleep(20 * time.Millisecond)
+	if dialCount.Load() != dialsAfterFail {
+		t.Fatalf("expected prewarming disabled after ssl-fail, got dials %d->%d", dialsAfterFail, dialCount.Load())
+	}
+
+	// Re-enable via fresh ttl worked(), then verify net-change clearAll closes idle conns.
+	pool.markWorkedAndSchedule(netKey, host, "ttl", 10)
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		_, _, _, _, _, poolConns = pool.stats()
+		if poolConns == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	beforeClearClosed := closedCount.Load()
 	pool.clearAll("net_change")
-	_, _, _, _, droppedNet, poolConns := pool.stats()
-	if poolConns != 0 || droppedNet < 1 || closedCount.Load() <= beforeClearClosed {
+	if _, _, _, _, droppedNet, poolConns := pool.stats(); poolConns != 0 || droppedNet < 1 || closedCount.Load() <= beforeClearClosed {
 		t.Fatalf("expected clearAll to close idle conns, got poolConns=%d droppedNet=%d closed=%d->%d",
 			poolConns, droppedNet, beforeClearClosed, closedCount.Load())
+	}
+
+	// Refill must NOT happen when workedWithReasonSource is called with fromPrewarm=true.
+	origPool := dpiEvasionPrewarmPool
+	dpiEvasionPrewarmPool = pool
+	defer func() { dpiEvasionPrewarmPool = origPool }()
+	nk := currentCacheNetKey()
+	pool.registerDialer(nk, host, addr, spec, dpiEvasionNetEpoch.Load(), makeConn)
+	dialsBeforePooled := dialCount.Load()
+	dpiEvasionDropCache.workedWithReasonSource(host, "ttl", 10, "verified_reply", true)
+	time.Sleep(20 * time.Millisecond)
+	if dialCount.Load() != dialsBeforePooled {
+		t.Fatalf("expected no prewarm refill from pooled conn worked(), got dials %d->%d", dialsBeforePooled, dialCount.Load())
 	}
 
 	time.Sleep(20 * time.Millisecond)
