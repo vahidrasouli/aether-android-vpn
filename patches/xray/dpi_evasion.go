@@ -3391,8 +3391,6 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 		chosenDrop = "ttl"
 	} else if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
 		chosenDrop = "ipopt"
-	} else if !dc.isStruckLocked(e, "frag") {
-		chosenDrop = "frag"
 	} else if md5OK && !dc.isStruckLocked(e, "md5") {
 		chosenDrop = "md5"
 	} else {
