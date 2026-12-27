@@ -4389,13 +4389,19 @@ func TestDpiEvasionTcpSegmentedClientHelloByteExact(t *testing.T) {
 }
 
 func TestDpiEvasionIdleWsWorkedAndProgressExtendsVerdict(t *testing.T) {
-	origCache := dpiEvasionDropCache
-	dpiEvasionDropCache = newTTLCache(16)
-	defer func() { dpiEvasionDropCache = origCache }()
+	wsHost := "104.18.32.60"
+	cellHost := "104.18.32.61"
+	extHost := "104.18.32.62"
+	defer func() {
+		dpiEvasionDropCache.mu.Lock()
+		delete(dpiEvasionDropCache.entries, wsHost)
+		delete(dpiEvasionDropCache.entries, cellHost)
+		delete(dpiEvasionDropCache.entries, extHost)
+		dpiEvasionDropCache.mu.Unlock()
+	}()
 
 	// 1. Working idle/low-traffic WS opener (b245 Wi-Fi pattern: rx=10KB, tx=3KB with post-confirmation progress)
 	// must be marked worked() with zero ssl-fail and no escalation.
-	wsHost := "104.18.32.60"
 	cWs := &decoySniConn{
 		Conn:          &fakeReadConn{},
 		host:          wsHost,
@@ -4425,7 +4431,6 @@ func TestDpiEvasionIdleWsWorkedAndProgressExtendsVerdict(t *testing.T) {
 	}
 
 	// 2. Stalled cellular handshake (rx=3.3KB, tx=2.0KB, no further progress) must fail and escalate.
-	cellHost := "104.18.32.61"
 	cCell := &decoySniConn{
 		Conn:          &fakeReadConn{},
 		host:          cellHost,
@@ -4451,7 +4456,6 @@ func TestDpiEvasionIdleWsWorkedAndProgressExtendsVerdict(t *testing.T) {
 	}
 
 	// 3. Flowing traffic below worked() threshold extends the verdict timer instead of failing.
-	extHost := "104.18.32.62"
 	cExt := &decoySniConn{
 		Conn:          &fakeReadConn{},
 		host:          extHost,
