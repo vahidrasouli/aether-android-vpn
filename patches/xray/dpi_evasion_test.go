@@ -3758,13 +3758,13 @@ func TestDpiEvasionSustainedProgressWorked(t *testing.T) {
 		t.Fatalf("expected single short close to record failWinCount=1 (no poison), got %d", winCountAfterShort)
 	}
 
-	// Case B: Connection alive >= dpiEvasionConfirmedMinAlive WITHOUT rx/tx progress must NOT call worked().
+	// Case B: Connection alive >= 2s WITHOUT rx/tx progress must NOT call worked().
 	cAlive := &decoySniConn{
 		Conn:          &fakeReadConn{data: append(append([]byte{}, serverHello...), bytes.Repeat([]byte{0xbb}, 64)...)},
 		host:          host,
 		sni:           "chatgpt.com",
 		allowFallback: true,
-		openedAt:      time.Now().Add(-(dpiEvasionConfirmedMinAlive + 50*time.Millisecond)),
+		openedAt:      time.Now().Add(-(2*time.Second + 50*time.Millisecond)),
 	}
 	cAlive.attempt.Store(&decoyAttempt{
 		host: host, sni: "chatgpt.com", drop: "ttl", ttl: 10, hops: 14,
