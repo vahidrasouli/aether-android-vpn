@@ -435,27 +435,27 @@ class VpnConfigTest {
 
     @Test
     fun selectBestUnderlyingNetworkPrefersActiveCellularOverUnvalidatedWifi() {
-        val unvalidatedWifi = AetherVpnService.UnderlyingNetworkCandidate(
+        val unvalidatedWifi = AetherVpnService.Companion.UnderlyingNetworkCandidate(
             hasInternet = true, notVpn = true, isValidated = false,
             isWifiOrEthernet = true, isCellular = false, isActive = false
         )
-        val activeUnvalidatedCellular = AetherVpnService.UnderlyingNetworkCandidate(
+        val activeUnvalidatedCellular = AetherVpnService.Companion.UnderlyingNetworkCandidate(
             hasInternet = true, notVpn = true, isValidated = false,
             isWifiOrEthernet = false, isCellular = true, isActive = true
         )
-        val activeValidatedCellular = AetherVpnService.UnderlyingNetworkCandidate(
+        val activeValidatedCellular = AetherVpnService.Companion.UnderlyingNetworkCandidate(
             hasInternet = true, notVpn = true, isValidated = true,
             isWifiOrEthernet = false, isCellular = true, isActive = true
         )
-        val validatedWifi = AetherVpnService.UnderlyingNetworkCandidate(
+        val validatedWifi = AetherVpnService.Companion.UnderlyingNetworkCandidate(
             hasInternet = true, notVpn = true, isValidated = true,
             isWifiOrEthernet = true, isCellular = false, isActive = false
         )
-        val validatedCellular = AetherVpnService.UnderlyingNetworkCandidate(
+        val validatedCellular = AetherVpnService.Companion.UnderlyingNetworkCandidate(
             hasInternet = true, notVpn = true, isValidated = true,
             isWifiOrEthernet = false, isCellular = true, isActive = false
         )
-        val vpnSelf = AetherVpnService.UnderlyingNetworkCandidate(
+        val vpnSelf = AetherVpnService.Companion.UnderlyingNetworkCandidate(
             hasInternet = true, notVpn = false, isValidated = true,
             isWifiOrEthernet = true, isCellular = false, isActive = true
         )
