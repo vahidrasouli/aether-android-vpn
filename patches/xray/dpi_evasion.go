@@ -69,16 +69,23 @@ const (
 	dpiEvasionChurnMaxFailRxBytes = 65536
 	dpiEvasionFailWindow              = 12 * time.Second
 	dpiEvasionFailWindowThreshold     = 2
-	// Real post-handshake progress thresholds: PQ TLS 1.3 handshake flights
-	// (X25519MLKEM768 ClientHello + Finished + cert chain + NewSessionTicket)
-	// typically consume ~3-10 KiB RX and ~2-5 KiB TX. Requiring BOTH directions
-	// beyond those bounds prevents handshake bytes alone from calling worked().
-	dpiEvasionConfirmedMinRxBytes     = 32768
-	dpiEvasionConfirmedMinTxBytes     = 8192
+	// Two-tier post-handshake progress thresholds calibrated from device logs:
+	//   - High-water burst (immediate worked()): rx >= 16 KiB AND tx >= 4 KiB.
+	//   - Sustained low-traffic/idle WebSocket (b245 Wi-Fi opener evidence:
+	//     rx 8.6-11.7 KB, tx 2.8-4.6 KB, dur 1.7-5.3s, zero bad-MAC):
+	//     rx >= 6 KiB AND tx >= 2.5 KiB with observed post-confirmation delta
+	//     over >= 1s (or after a timer extension).
+	// Stalled cellular handshake flights (b237/b243 evidence: rx ~3.3 KB,
+	// tx ~2.0 KB then stall) stay strictly below both tiers and still escalate.
+	dpiEvasionConfirmedMinRxBytes     = 16384
+	dpiEvasionConfirmedMinTxBytes     = 4096
+	dpiEvasionConfirmedLowRxBytes     = 6144
+	dpiEvasionConfirmedLowTxBytes     = 2560
+	dpiEvasionConfirmedLowMinAge      = 1 * time.Second
+	dpiEvasionConfirmedMaxExtends     = 3
 	// Bounded post-confirmation progress window before proactively recording
-	// short_confirmed_close on stalled/half-closed connections. 5s accommodates
-	// cellular RTT (150-400ms) + initial request/response round-trips while
-	// fitting 2 failures comfortably inside dpiEvasionFailWindow (12s).
+	// short_confirmed_close on stalled/half-closed connections (extended while
+	// traffic is actively flowing, up to dpiEvasionConfirmedMaxExtends times).
 	dpiEvasionConfirmedProgressWindow = 5 * time.Second
 	dpiEvasionShortCloseMaxSteps      = 2
 	dpiEvasionRequestBytes   = 1200
@@ -3319,7 +3326,8 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 			e.hops = pHops
 			e.ttl = pTTL
 			e.guessed = true
-			if pDrop == "ttl" || pDrop == "frag" || pDrop == "frag_tcp" || (pDrop == "ipopt" && !ipv6) || (pDrop == "md5" && md5OK) {
+			// Decoy is the opener: never seed escalation-only frag/frag_tcp as the first strategy on startup.
+			if pDrop == "ttl" || (pDrop == "ipopt" && !ipv6) || (pDrop == "md5" && md5OK) {
 				e.drop = pDrop
 			}
 		}
@@ -3492,6 +3500,10 @@ func (dc *ttlCache) workedWithReason(host, drop string, usedTtl int, reason stri
 	e := dc.getOrCreateLocked(host)
 	e.bad = 0
 	e.settleCapFails = 0
+	e.failWinCount = 0
+	e.failWinStart = time.Time{}
+	e.shortCloseSteps = 0
+	delete(e.struck, drop)
 	switch drop {
 	case "ttl":
 		e.ttlFails = 0
@@ -4736,6 +4748,12 @@ type decoySniConn struct {
 	closed        atomic.Bool
 	rxBytes         atomic.Int64
 	txBytes         atomic.Int64
+	confirmAtNano   atomic.Int64
+	confirmBaseRx   atomic.Int64
+	confirmBaseTx   atomic.Int64
+	lastProgressRx  atomic.Int64
+	lastProgressTx  atomic.Int64
+	progressExtends atomic.Int32
 	sslFailLogged   atomic.Bool
 	connTraceLogged atomic.Bool
 	failureRecorded atomic.Bool
@@ -4810,8 +4828,34 @@ func (c *decoySniConn) stopVerdictTimer() {
 	}
 }
 
+func (c *decoySniConn) recordConfirmationBaseline() {
+	now := time.Now().UnixNano()
+	rx := c.rxBytes.Load()
+	tx := c.txBytes.Load()
+	c.confirmAtNano.Store(now)
+	c.confirmBaseRx.Store(rx)
+	c.confirmBaseTx.Store(tx)
+	c.lastProgressRx.Store(rx)
+	c.lastProgressTx.Store(tx)
+}
+
 func (c *decoySniConn) hasSustainedProgress() bool {
-	return c.rxBytes.Load() >= dpiEvasionConfirmedMinRxBytes && c.txBytes.Load() >= dpiEvasionConfirmedMinTxBytes
+	rx := c.rxBytes.Load()
+	tx := c.txBytes.Load()
+	if rx >= dpiEvasionConfirmedMinRxBytes && tx >= dpiEvasionConfirmedMinTxBytes {
+		return true
+	}
+	if rx >= dpiEvasionConfirmedLowRxBytes && tx >= dpiEvasionConfirmedLowTxBytes {
+		confirmNs := c.confirmAtNano.Load()
+		if confirmNs > 0 {
+			progressed := rx > c.confirmBaseRx.Load() || tx > c.confirmBaseTx.Load()
+			aged := time.Since(time.Unix(0, confirmNs)) >= dpiEvasionConfirmedLowMinAge || c.progressExtends.Load() > 0
+			if progressed && aged {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *decoySniConn) maybeRecordWorked(att *decoyAttempt, reason string) bool {
@@ -4827,10 +4871,10 @@ func (c *decoySniConn) maybeRecordWorked(att *decoyAttempt, reason string) bool 
 }
 
 // startConfirmedProgressTimer arms a single reusable time.AfterFunc on verdictTimer
-// after handshakeConfirmed. If real post-handshake progress has not reached worked()
-// within window (e.g. upper TLS aborted on bad record MAC while socket lingers or
-// is half-closed), it proactively records short_confirmed_close and emits one Debug
-// conn-trace without leaking a goroutine per connection.
+// after handshakeConfirmed. If traffic is actively advancing when the window expires,
+// the timer extends (up to dpiEvasionConfirmedMaxExtends) instead of killing a working
+// connection. If no progress occurred, it proactively records short_confirmed_close
+// and emits one Debug conn-trace without leaking a goroutine per connection.
 func (c *decoySniConn) startConfirmedProgressTimer(att *decoyAttempt, window time.Duration) {
 	if att == nil || c.closed.Load() || c.workedRecorded.Load() || c.reached.Load() {
 		return
@@ -4848,11 +4892,20 @@ func (c *decoySniConn) startConfirmedProgressTimer(att *decoyAttempt, window tim
 			c.maybeRecordWorked(att, "confirmed_timer_progress")
 			return
 		}
+		curRx := c.rxBytes.Load()
+		curTx := c.txBytes.Load()
+		if (curRx > c.lastProgressRx.Load() || curTx > c.lastProgressTx.Load()) &&
+			c.progressExtends.Add(1) <= dpiEvasionConfirmedMaxExtends {
+			c.lastProgressRx.Store(curRx)
+			c.lastProgressTx.Store(curTx)
+			c.startConfirmedProgressTimer(att, window)
+			return
+		}
 		durMs := int64(0)
 		if !c.openedAt.IsZero() {
 			durMs = time.Since(c.openedAt).Milliseconds()
 		}
-		c.recordShortConfirmedClose(att, durMs, c.rxBytes.Load(), c.txBytes.Load())
+		c.recordShortConfirmedClose(att, durMs, curRx, curTx)
 		c.emitConnTrace("confirmed_timeout", "short_confirmed_close")
 	})
 	c.verdictTimer.Store(t)
@@ -5270,6 +5323,7 @@ func (c *decoySniConn) Read(p []byte) (int, error) {
 						newlyConfirmed := c.handshakeConfirmed.CompareAndSwap(false, true)
 						c.verdictDone.Store(true)
 						if newlyConfirmed {
+							c.recordConfirmationBaseline()
 							c.stopVerdictTimer()
 						}
 						if !c.maybeRecordWorked(att, "tls_handshake_progress") && newlyConfirmed {

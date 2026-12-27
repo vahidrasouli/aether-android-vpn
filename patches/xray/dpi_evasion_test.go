@@ -3807,27 +3807,27 @@ func TestDpiEvasionSustainedProgressWorked(t *testing.T) {
 		t.Fatalf("alive duration alone must not set ttlVerified=true")
 	}
 
-	// Case C: Handshake-flight-sized RX/TX (16 KiB RX, 4 KiB TX — above old 8 KiB/4 KiB limits)
-	// must NOT call worked() because PQ TLS 1.3 handshake flights alone can hit those sizes.
+	// Case C: Stalled handshake-flight-sized RX/TX (rx=3340, tx=2000 — cellular stall pattern)
+	// must NOT call worked().
 	cFlight := &decoySniConn{
-		Conn:          &fakeReadConn{data: append(append([]byte{}, serverHello...), bytes.Repeat([]byte{0xcc}, 16384)...)},
+		Conn:          &fakeReadConn{data: append(append([]byte{}, serverHello...), bytes.Repeat([]byte{0xcc}, 3340-len(serverHello))...)},
 		host:          host,
 		sni:           "chatgpt.com",
 		allowFallback: true,
 		openedAt:      time.Now(),
 	}
-	cFlight.txBytes.Store(4096)
+	cFlight.txBytes.Store(2000)
 	cFlight.attempt.Store(&decoyAttempt{
 		host: host, sni: "chatgpt.com", drop: "ttl", ttl: 10, hops: 14,
 		decoySid: decoySid, realSid: realSid, sentAt: time.Now(),
 	})
 	defer cFlight.stopVerdictTimer()
-	flightBuf := make([]byte, 20000)
+	flightBuf := make([]byte, 8192)
 	if _, err := cFlight.Read(flightBuf); err != nil {
 		t.Fatalf("unexpected flight Read error: %v", err)
 	}
 	if cFlight.workedRecorded.Load() {
-		t.Fatalf("handshake-flight-only bytes (16 KiB rx / 4 KiB tx) must NOT call worked()")
+		t.Fatalf("stalled handshake-flight bytes (3340 rx / 2000 tx) must NOT call worked()")
 	}
 
 	// Case D: Real post-handshake progress (BOTH rx >= 32 KiB AND tx >= 8 KiB) confirms worked().
@@ -4118,6 +4118,7 @@ func TestDpiEvasionConfirmedStalledTimerEscalatesWithoutClose(t *testing.T) {
 		c.handshakeConfirmed.Store(true)
 		c.rxBytes.Store(4096)
 		c.txBytes.Store(1024)
+		c.recordConfirmationBaseline()
 		// Lingering/half-closed connection: neither Read(err) nor Close() is called.
 		c.startConfirmedProgressTimer(att, 20*time.Millisecond)
 		waitForFlag(&c.sslFailLogged, "proactive ssl-fail")
@@ -4384,6 +4385,94 @@ func TestDpiEvasionTcpSegmentedClientHelloByteExact(t *testing.T) {
 	}
 	if att := c.attempt.Load(); att == nil || att.drop != "frag_tcp" {
 		t.Fatalf("expected attempt.drop=frag_tcp, got %+v", att)
+	}
+}
+
+func TestDpiEvasionIdleWsWorkedAndProgressExtendsVerdict(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() { dpiEvasionDropCache = origCache }()
+
+	// 1. Working idle/low-traffic WS opener (b245 Wi-Fi pattern: rx=10KB, tx=3KB with post-confirmation progress)
+	// must be marked worked() with zero ssl-fail and no escalation.
+	wsHost := "104.18.32.60"
+	cWs := &decoySniConn{
+		Conn:          &fakeReadConn{},
+		host:          wsHost,
+		sni:           "chatgpt.com",
+		allowFallback: true,
+		openedAt:      time.Now().Add(-2 * time.Second),
+	}
+	attWs := &decoyAttempt{host: wsHost, sni: "chatgpt.com", drop: "ttl", ttl: 10, hops: 14, sentAt: time.Now()}
+	cWs.attempt.Store(attWs)
+	cWs.handshakeConfirmed.Store(true)
+	cWs.rxBytes.Store(4096)
+	cWs.txBytes.Store(1800)
+	cWs.recordConfirmationBaseline()
+	cWs.confirmAtNano.Store(time.Now().Add(-1500 * time.Millisecond).UnixNano())
+	// Advance to 10KB RX / 3KB TX during the window.
+	cWs.rxBytes.Store(10240)
+	cWs.txBytes.Store(3072)
+	cWs.startConfirmedProgressTimer(attWs, 20*time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	cWs.stopVerdictTimer()
+	if !cWs.workedRecorded.Load() {
+		t.Fatalf("expected idle WS conn (rx=10KB, tx=3KB with post-confirm progress) to record worked()")
+	}
+	if cWs.sslFailLogged.Load() {
+		t.Fatalf("working idle WS conn must not log ssl-fail")
+	}
+
+	// 2. Stalled cellular handshake (rx=3.3KB, tx=2.0KB, no further progress) must fail and escalate.
+	cellHost := "104.18.32.61"
+	cCell := &decoySniConn{
+		Conn:          &fakeReadConn{},
+		host:          cellHost,
+		sni:           "chatgpt.com",
+		allowFallback: true,
+		openedAt:      time.Now(),
+	}
+	attCell := &decoyAttempt{host: cellHost, sni: "chatgpt.com", drop: "ipopt", ttl: 10, hops: 14, sentAt: time.Now()}
+	cCell.attempt.Store(attCell)
+	cCell.handshakeConfirmed.Store(true)
+	cCell.rxBytes.Store(3340)
+	cCell.txBytes.Store(2000)
+	cCell.recordConfirmationBaseline()
+	cCell.startConfirmedProgressTimer(attCell, 20*time.Millisecond)
+	time.Sleep(55 * time.Millisecond)
+	cCell.stopVerdictTimer()
+	if cCell.workedRecorded.Load() {
+		t.Fatalf("stalled cellular handshake (3.3KB/2KB) must not record worked()")
+	}
+	if !cCell.sslFailLogged.Load() {
+		t.Fatalf("stalled cellular handshake must emit ssl-fail short_confirmed_close")
+	}
+
+	// 3. Flowing traffic below worked() threshold extends the verdict timer instead of failing.
+	extHost := "104.18.32.62"
+	cExt := &decoySniConn{
+		Conn:          &fakeReadConn{},
+		host:          extHost,
+		sni:           "chatgpt.com",
+		allowFallback: true,
+		openedAt:      time.Now(),
+	}
+	attExt := &decoyAttempt{host: extHost, sni: "chatgpt.com", drop: "ttl", ttl: 10, hops: 14, sentAt: time.Now()}
+	cExt.attempt.Store(attExt)
+	cExt.handshakeConfirmed.Store(true)
+	cExt.rxBytes.Store(3000)
+	cExt.txBytes.Store(1500)
+	cExt.recordConfirmationBaseline()
+	cExt.startConfirmedProgressTimer(attExt, 30*time.Millisecond)
+	// Advance bytes slightly before first expiry.
+	cExt.rxBytes.Store(4500)
+	time.Sleep(45 * time.Millisecond)
+	cExt.stopVerdictTimer()
+	if cExt.progressExtends.Load() < 1 {
+		t.Fatalf("expected active traffic to extend verdict timer (progressExtends >= 1), got %d", cExt.progressExtends.Load())
+	}
+	if cExt.sslFailLogged.Load() {
+		t.Fatalf("extending verdict timer must not log ssl-fail while traffic is flowing")
 	}
 }
 
