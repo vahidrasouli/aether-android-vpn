@@ -3134,6 +3134,7 @@ func TestDpiEvasionPersistsGoodDropModeForFastStartup(t *testing.T) {
 	sni := "chatgpt.com"
 	dc.recordMeasuredForSNI(host, sni, 13)
 	dc.workedWithReason(host, "ipopt", 12, "verdict_handshake_progress")
+	dc.flushProfileSave()
 
 	// Cold cache loading the persisted profile should immediately seed (ipopt, 10) before hop probing.
 	dcCold := newTTLCache(16)
