@@ -1,0 +1,183 @@
+22:11:59.634 [HYBRID][TUNNEL] [Chain] TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (httpupgrade+tls)
+22:11:59.664 [XRAY][DPI_EVASION] [Xray] Starting xray-core on 127.0.0.1:1825 [dpiEvasion=Decoy SNI (chatgpt.com, swap, TTL 10)] [iface=wlan0 netType=wifi epoch=1]
+22:11:59.726 [XRAY][XRAY] [Xray] Xray 26.12.22 (Xray, Penetrates Everything.) 26.12.22 (go1.27.5 android/arm64)
+22:11:59.727 [XRAY][XRAY] [Xray] A unified platform for anti-censorship.
+22:11:59.728 [XRAY][XRAY] [Xray] 2026/12/27 21:11:59.726323 [Info] infra/conf/serial: Reading config: &{Name:/data/user/0/io.aethervpn.android/files/xray/xray-config.json Format:json}
+22:11:59.736 [XRAY][ERROR] [Xray] 2026/12/27 21:11:59.735900 [Warning] common/errors: The feature HTTPUpgrade transport (with ALPN http/1.1, etc.) is deprecated, not recommended for using and might be removed. Please migrate to XHTTP H2 & H3 as soon as possible.
+22:11:59.740 [XRAY][XRAY] [Xray] 2026/12/27 21:11:59.738866 [Debug] app/log: Logger started
+22:11:59.759 [XRAY][XRAY] [Xray] 2026/12/27 21:11:59.758267 [Info] transport/internet/raw: listening tcp on 127.0.0.1:1825
+22:11:59.760 [XRAY][XRAY] [Xray] 2026/12/27 21:11:59.758476 [Warning] core: Xray 26.12.22 started
+22:11:59.779 [XRAY][XRAY] [Xray] Ready on 127.0.0.1:1825
+22:11:59.780 [XRAY][ERROR] [Xray] 2026/12/27 21:11:59.779481 from tcp:127.0.0.1:48808 rejected  proxy/socks: failed to read request > EOF
+22:11:59.780 [XRAY][ERROR] [Xray] 2026/12/27 21:11:59.779488 [Info] [2943105612] app/proxyman/inbound: connection ends > proxy/socks: failed to read request > proxy/socks: failed to read request > EOF
+22:11:59.791 [APP][TUNNEL] [Tunnel] HEV mapdns active (198.18.0.2:53)
+22:11:59.794 [APP][TUNNEL] [Tunnel] Per-app routing before establish(): mode=ALL_APPS, selfExcluded=true
+22:11:59.795 [APP][TUNNEL] [Tunnel] Split tunnel: All apps (self io.aethervpn.android excluded)
+22:12:00.035 [APP][TUNNEL] [Tunnel] HEV config (Xray Only): mtu=1500 (cellular=false), tcpBuf=131072, socks=127.0.0.1:1825, mapdns=true
+22:12:00.074 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.074138 [Info] [1344755292] proxy/socks: TCP Connect request to tcp:1.1.1.1:443
+22:12:00.078 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=loaded-spec epoch=0 iface=wlan0 loaded mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=auto strict=false dns_redirect=false
+22:12:00.088 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.078816 from tcp:127.0.0.1:48810 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+22:12:00.091 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.078892 [Info] [1344755292] app/dispatcher: sniffed domain: cloudflare.com
+22:12:00.093 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.078908 [Info] [1344755292] app/dispatcher: default route for tcp:cloudflare.com:443
+22:12:00.096 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.078921 [Info] [1344755292] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:00.100 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.078931 [Debug] [1344755292] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:00.182 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:00.191 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=wlan0 cid=1 ip=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt cfg_drop=auto
+22:12:00.328 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=unrelated-target epoch=0 iface=wlan0 warning target=188.114.99.0 looks unrelated to decoy sni=chatgpt.com (dns_redirect=off)
+22:12:00.348 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=wlan0 swap_ms=68 settle_ms=67 settle_capped=false rtt_ms=135 pre_ms=0 post_ms=68 wmem_ms=0
+22:12:00.350 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=wlan0 fired cid=1 tcp=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt path=memfd+ipopt real_bytes=1605 swap_ms=68 settle_ms=67
+22:12:00.376 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.375119 [Info] [2024971247] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+22:12:00.385 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.383795 [Info] [2024971247] app/dispatcher: sniffed domain: mtalk.google.com
+22:12:00.388 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.384065 [Info] [2024971247] app/dispatcher: default route for tcp:mtalk.google.com:5228
+22:12:00.408 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.384161 [Info] [2024971247] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:00.412 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.384203 [Debug] [2024971247] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:00.418 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.384467 from tcp:127.0.0.1:48830 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+22:12:00.506 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=unrelated-target epoch=0 iface=wlan0 warning target=188.114.99.0 looks unrelated to decoy sni=chatgpt.com (dns_redirect=off)
+22:12:00.508 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:00.511 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=wlan0 cid=2 ip=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt cfg_drop=auto
+22:12:00.591 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=wlan0 first_rx_ms=313 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+22:12:00.596 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.593858 [Info] [5920976] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+22:12:00.604 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=wlan0 swap_ms=91 settle_ms=88 settle_capped=false rtt_ms=176 pre_ms=0 post_ms=91 wmem_ms=0
+22:12:00.607 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=wlan0 fired cid=2 tcp=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt path=memfd+ipopt real_bytes=1605 swap_ms=91 settle_ms=88
+22:12:00.629 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.628270 [Info] [5920976] app/dispatcher: sniffed domain: mtalk.google.com
+22:12:00.631 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.628383 [Info] [5920976] app/dispatcher: default route for tcp:mtalk.google.com:5228
+22:12:00.633 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.628434 [Info] [5920976] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:00.635 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.628483 from tcp:127.0.0.1:48836 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+22:12:00.637 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.628532 [Debug] [5920976] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:00.720 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=unrelated-target epoch=0 iface=wlan0 warning target=188.114.99.0 looks unrelated to decoy sni=chatgpt.com (dns_redirect=off)
+22:12:00.725 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:00.727 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=wlan0 cid=3 ip=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt cfg_drop=auto
+22:12:00.793 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=wlan0 swap_ms=68 settle_ms=67 settle_capped=false rtt_ms=135 pre_ms=0 post_ms=68 wmem_ms=0
+22:12:00.796 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=wlan0 fired cid=3 tcp=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt path=memfd+ipopt real_bytes=1605 swap_ms=68 settle_ms=67
+22:12:00.830 [XRAY][XRAY] [Xray] 2026/12/27 21:12:00.830355 [Info] [1344755292] proxy/vless/outbound: tunneling request to tcp:1.1.1.1:443 via 188.114.99.0:443
+22:12:00.839 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=wlan0 first_rx_ms=329 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+22:12:01.022 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=wlan0 first_rx_ms=297 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+22:12:01.170 [XRAY][XRAY] [Xray] 2026/12/27 21:12:01.169605 [Info] [2024971247] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+22:12:01.266 [XRAY][XRAY] [Xray] 2026/12/27 21:12:01.261577 [Info] [5920976] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+22:12:03.288 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=hops-measured epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com cfg_ttl=10 measured=13 ceiling=10 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached prev_ttl=10
+22:12:03.293 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=hops-measured epoch=0 iface=wlan0 hops host=188.114.99.0 measured=13 eff_ttl=10 mark=0
+22:12:04.029 [XRAY][XRAY] [Xray] 2026/12/27 21:12:04.028411 [Info] [1443392668] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+22:12:04.032 [XRAY][XRAY] [Xray] 2026/12/27 21:12:04.029000 [Info] [1443392668] app/dispatcher: default route for tcp:149.154.167.92:443
+22:12:04.036 [XRAY][XRAY] [Xray] 2026/12/27 21:12:04.029105 [Info] [1443392668] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:04.039 [XRAY][XRAY] [Xray] 2026/12/27 21:12:04.029245 [Debug] [1443392668] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:04.042 [XRAY][XRAY] [Xray] 2026/12/27 21:12:04.029474 from tcp:127.0.0.1:48852 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+22:12:04.122 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=unrelated-target epoch=0 iface=wlan0 warning target=188.114.99.0 looks unrelated to decoy sni=chatgpt.com (dns_redirect=off)
+22:12:04.125 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:04.128 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=wlan0 cid=4 ip=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt cfg_drop=auto
+22:12:04.196 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=wlan0 swap_ms=69 settle_ms=67 settle_capped=false rtt_ms=135 pre_ms=0 post_ms=69 wmem_ms=0
+22:12:04.198 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=wlan0 fired cid=4 tcp=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt path=memfd+ipopt real_bytes=1605 swap_ms=69 settle_ms=67
+22:12:04.435 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=wlan0 first_rx_ms=308 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+22:12:04.891 [XRAY][XRAY] [Xray] 2026/12/27 21:12:04.890037 [Info] [1443392668] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+22:12:12.095 [APP][ERROR] [TunnelValidator] probe_fail target=cloudflare.com:443 (1.1.1.1) attempt=1/3 duration_ms=12031 localProxy=127.0.0.1:1825 err=java.net.SocketTimeoutException: SSL handshake timed out cause=none
+22:12:12.715 [XRAY][XRAY] [Xray] 2026/12/27 21:12:12.714276 [Info] [2949087023] proxy/socks: TCP Connect request to tcp:1.1.1.1:443
+22:12:12.721 [XRAY][XRAY] [Xray] 2026/12/27 21:12:12.719802 [Info] [2949087023] app/dispatcher: sniffed domain: cloudflare.com
+22:12:12.728 [XRAY][XRAY] [Xray] 2026/12/27 21:12:12.720014 [Info] [2949087023] app/dispatcher: default route for tcp:cloudflare.com:443
+22:12:12.733 [XRAY][XRAY] [Xray] 2026/12/27 21:12:12.720229 [Info] [2949087023] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:12.736 [XRAY][XRAY] [Xray] 2026/12/27 21:12:12.720325 [Debug] [2949087023] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:12.739 [XRAY][XRAY] [Xray] 2026/12/27 21:12:12.720014 from tcp:127.0.0.1:48856 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+22:12:12.830 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=unrelated-target epoch=0 iface=wlan0 warning target=188.114.99.0 looks unrelated to decoy sni=chatgpt.com (dns_redirect=off)
+22:12:12.832 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:12.835 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=wlan0 cid=5 ip=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt cfg_drop=auto
+22:12:12.913 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=wlan0 swap_ms=74 settle_ms=73 settle_capped=false rtt_ms=147 pre_ms=0 post_ms=74 wmem_ms=0
+22:12:12.916 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=wlan0 fired cid=5 tcp=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ipopt path=memfd+ipopt real_bytes=1605 swap_ms=74 settle_ms=73
+22:12:13.096 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=wlan0 conn_id=1 dst_ip=188.114.99.0 real_sni=bugfreenet.outlineishere.cv drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=13 tx_bytes=4524 rx_bytes=7814 duration_ms=12914 stage=confirmed_close err=clean_close
+22:12:13.145 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=wlan0 first_rx_ms=307 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+22:12:13.494 [XRAY][XRAY] [Xray] 2026/12/27 21:12:13.492548 [Info] [2949087023] proxy/vless/outbound: tunneling request to tcp:1.1.1.1:443 via 188.114.99.0:443
+22:12:14.438 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=ssl-fail epoch=0 iface=wlan0 tcp=188.114.99.0:443 sni=chatgpt.com drop=ipopt ttl=10 rx=6023 tx=2969 dur_ms=10315 rtt_ms=0 plain_rem_s=0 ipopt_cd_s=0 ttl_fails=0 ipopt_fails=0 eof_fails=0 redirects_10s=0 reason=short_confirmed_close
+22:12:14.442 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=wlan0 conn_id=4 dst_ip=188.114.99.0 real_sni=bugfreenet.outlineishere.cv drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=13 tx_bytes=2969 rx_bytes=6023 duration_ms=10316 stage=confirmed_timeout err=short_confirmed_close
+22:12:14.572 [XRAY][XRAY] [Xray] Connected (Xray Only • F&F DE 🇩🇪 | @Raydikalx | 6653b2) | IP=91.107.190.29 | WARP=off | Colo=FRA | 1839ms
+22:12:15.548 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=wlan0 conn_id=5 dst_ip=188.114.99.0 real_sni=bugfreenet.outlineishere.cv drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=13 tx_bytes=3059 rx_bytes=9714 duration_ms=2717 stage=confirmed_close err=clean_close
+22:12:19.684 [XRAY][XRAY] [Xray] 2026/12/27 21:12:19.683712 [Info] [2927419448] proxy/socks: TCP Connect request to tcp:cp.cloudflare.com:443
+22:12:19.688 [XRAY][XRAY] [Xray] 2026/12/27 21:12:19.687244 [Info] [2927419448] app/dispatcher: sniffed domain: cp.cloudflare.com
+22:12:19.690 [XRAY][XRAY] [Xray] 2026/12/27 21:12:19.687364 from tcp:127.0.0.1:48860 accepted tcp:cp.cloudflare.com:443 [socks-in >> proxy]
+22:12:19.696 [XRAY][XRAY] [Xray] 2026/12/27 21:12:19.687377 [Info] [2927419448] app/dispatcher: default route for tcp:cp.cloudflare.com:443
+22:12:19.697 [XRAY][XRAY] [Xray] 2026/12/27 21:12:19.687465 [Info] [2927419448] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:19.699 [XRAY][XRAY] [Xray] 2026/12/27 21:12:19.687484 [Debug] [2927419448] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:19.790 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=ipopt cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:20.344 [XRAY][XRAY] [Xray] 2026/12/27 21:12:20.343018 [Info] [2927419448] proxy/vless/outbound: tunneling request to tcp:cp.cloudflare.com:443 via 188.114.99.0:443
+22:12:20.879 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=ssl-fail epoch=0 iface=wlan0 tcp=188.114.99.0:443 sni=chatgpt.com drop=ipopt ttl=10 rx=9701 tx=3078 dur_ms=1087 rtt_ms=0 plain_rem_s=0 ipopt_cd_s=0 ttl_fails=0 ipopt_fails=0 eof_fails=0 redirects_10s=0 reason=short_confirmed_close
+22:12:20.888 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=fallback-drop epoch=0 iface=wlan0 tcp=188.114.99.0:443 sni=chatgpt.com from=ipopt to=frag reason=short_confirmed_close
+22:12:20.893 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=wlan0 conn_id=6 dst_ip=188.114.99.0 real_sni=bugfreenet.outlineishere.cv drop_mode=ipopt cfg_ttl=10 eff_ttl=10 measured_hops=13 tx_bytes=3078 rx_bytes=9701 duration_ms=1088 stage=short_confirmed_close err=short_confirmed_close
+22:12:20.898 [XRAY][ERROR] [Xray] 2026/12/27 21:12:20.881978 [Info] [2927419448] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer request payload > read tcp 127.0.0.1:1825->127.0.0.1:48860: read: connection reset by peer
+22:12:23.720 [XRAY][XRAY] [Xray] 2026/12/27 21:12:23.719064 [Info] [1337243748] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+22:12:23.721 [XRAY][XRAY] [Xray] 2026/12/27 21:12:23.719442 [Info] [1337243748] app/dispatcher: default route for tcp:149.154.167.92:443
+22:12:23.723 [XRAY][XRAY] [Xray] 2026/12/27 21:12:23.719598 from tcp:127.0.0.1:48866 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+22:12:23.724 [XRAY][XRAY] [Xray] 2026/12/27 21:12:23.719843 [Info] [1337243748] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:23.726 [XRAY][XRAY] [Xray] 2026/12/27 21:12:23.719938 [Debug] [1337243748] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:23.813 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=unrelated-target epoch=0 warning target=188.114.99.0 looks unrelated to decoy sni=chatgpt.com (dns_redirect=off) count=2 suppressed=1 iface=wlan0
+22:12:23.818 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=frag cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:23.820 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 cid=7 ip=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=frag cfg_drop=auto count=2 suppressed=1 iface=wlan0
+22:12:23.828 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-frag epoch=0 iface=wlan0 cid=7 variant=tls_rec host=188.114.99.0 sni=chatgpt.com sni_found=true sni_start=117 sni_end=144 cuts=[123 130 137] segs=4 delay_ms=6 tx=1605 bytes=1605
+22:12:23.960 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 first_rx_ms=131 srv_sid_len=32 decoy_sid_len=0 real_sid_len=32 match=real count=2 suppressed=1 iface=wlan0
+22:12:24.351 [XRAY][XRAY] [Xray] 2026/12/27 21:12:24.349783 [Info] [1337243748] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+22:12:25.778 [XRAY][XRAY] [Xray] 2026/12/27 21:12:25.777477 [Info] [295552342] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+22:12:25.783 [XRAY][XRAY] [Xray] 2026/12/27 21:12:25.781983 [Info] [295552342] app/dispatcher: default route for tcp:149.154.165.136:443
+22:12:25.786 [XRAY][XRAY] [Xray] 2026/12/27 21:12:25.782286 from tcp:127.0.0.1:48872 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+22:12:25.788 [XRAY][XRAY] [Xray] 2026/12/27 21:12:25.782493 [Info] [295552342] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:25.789 [XRAY][XRAY] [Xray] 2026/12/27 21:12:25.782536 [Info] [3698248092] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+22:12:25.790 [XRAY][XRAY] [Xray] 2026/12/27 21:12:25.782556 [Debug] [295552342] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:25.792 [XRAY][XRAY] [Xray] 2026/12/27 21:12:25.788769 [Info] [3698248092] app/dispatcher: default route for tcp:149.154.165.136:443
+22:12:25.794 [XRAY][XRAY] [Xray] 2026/12/27 21:12:25.788889 [Info] [3698248092] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:25.796 [XRAY][XRAY] [Xray] 2026/12/27 21:12:25.788794 from tcp:127.0.0.1:48876 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+22:12:25.798 [XRAY][XRAY] [Xray] 2026/12/27 21:12:25.788969 [Debug] [3698248092] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:25.875 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=frag cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:25.881 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=frag cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:25.888 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-frag epoch=0 iface=wlan0 cid=8 variant=tls_rec host=188.114.99.0 sni=chatgpt.com sni_found=true sni_start=117 sni_end=144 cuts=[123 130 137] segs=4 delay_ms=6 tx=1605 bytes=1605
+22:12:25.894 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-frag epoch=0 iface=wlan0 cid=9 variant=tls_rec host=188.114.99.0 sni=chatgpt.com sni_found=true sni_start=117 sni_end=144 cuts=[123 130 137] segs=4 delay_ms=6 tx=1605 bytes=1605
+22:12:26.253 [XRAY][XRAY] [Xray] 2026/12/27 21:12:26.249912 [Info] [295552342] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+22:12:26.286 [XRAY][XRAY] [Xray] 2026/12/27 21:12:26.285830 [Info] [3698248092] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+22:12:31.297 [XRAY][XRAY] [Xray] 2026/12/27 21:12:31.297243 [Info] [4023204831] proxy/socks: TCP Connect request to tcp:www.google.com:443
+22:12:31.300 [XRAY][XRAY] [Xray] 2026/12/27 21:12:31.297693 [Info] [4023204831] app/dispatcher: sniffed domain: www.google.com
+22:12:31.301 [XRAY][XRAY] [Xray] 2026/12/27 21:12:31.297802 [Info] [4023204831] app/dispatcher: default route for tcp:www.google.com:443
+22:12:31.302 [XRAY][XRAY] [Xray] 2026/12/27 21:12:31.297880 [Info] [4023204831] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:31.303 [XRAY][XRAY] [Xray] 2026/12/27 21:12:31.297929 [Debug] [4023204831] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:31.305 [XRAY][XRAY] [Xray] 2026/12/27 21:12:31.297802 from tcp:127.0.0.1:48884 accepted tcp:www.google.com:443 [socks-in >> proxy]
+22:12:31.398 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=frag cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:31.410 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-frag epoch=0 iface=wlan0 cid=10 variant=tls_rec host=188.114.99.0 sni=chatgpt.com sni_found=true sni_start=117 sni_end=144 cuts=[123 130 137] segs=4 delay_ms=6 tx=1605 bytes=1605
+22:12:32.236 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.234438 [Info] [4023204831] proxy/vless/outbound: tunneling request to tcp:www.google.com:443 via 188.114.99.0:443
+22:12:32.422 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.421228 [Info] [1369661112] proxy/socks: TCP Connect request to tcp:hcaptcha.com:443
+22:12:32.425 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.422135 [Info] [1369661112] app/dispatcher: sniffed domain: hcaptcha.com
+22:12:32.428 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.422249 [Info] [1369661112] app/dispatcher: default route for tcp:hcaptcha.com:443
+22:12:32.431 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.422334 from tcp:127.0.0.1:48890 accepted tcp:hcaptcha.com:443 [socks-in >> proxy]
+22:12:32.439 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.422807 [Info] [1369661112] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:32.442 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.422921 [Debug] [1369661112] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:32.478 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.477967 [Info] [537781401] proxy/socks: TCP Connect request to tcp:safebrowsing.google.com:443
+22:12:32.488 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.485794 [Info] [537781401] app/dispatcher: sniffed domain: safebrowsing.google.com
+22:12:32.493 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.485901 [Info] [537781401] app/dispatcher: default route for tcp:safebrowsing.google.com:443
+22:12:32.496 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.485945 [Info] [537781401] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:32.500 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.485966 [Debug] [537781401] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:32.504 [XRAY][XRAY] [Xray] 2026/12/27 21:12:32.485986 from tcp:127.0.0.1:48896 accepted tcp:safebrowsing.google.com:443 [socks-in >> proxy]
+22:12:32.515 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=frag cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:32.528 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-frag epoch=0 iface=wlan0 cid=11 variant=tls_rec host=188.114.99.0 sni=chatgpt.com sni_found=true sni_start=117 sni_end=144 cuts=[123 130 137] segs=4 delay_ms=6 tx=1605 bytes=1605
+22:12:32.578 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=frag cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:32.591 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-frag epoch=0 iface=wlan0 cid=12 variant=tls_rec host=188.114.99.0 sni=chatgpt.com sni_found=true sni_start=117 sni_end=144 cuts=[123 130 137] segs=4 delay_ms=6 tx=1605 bytes=1605
+22:12:33.145 [XRAY][XRAY] [Xray] 2026/12/27 21:12:33.143623 [Info] [1369661112] proxy/vless/outbound: tunneling request to tcp:hcaptcha.com:443 via 188.114.99.0:443
+22:12:33.305 [XRAY][XRAY] [Xray] 2026/12/27 21:12:33.303689 [Info] [537781401] proxy/vless/outbound: tunneling request to tcp:safebrowsing.google.com:443 via 188.114.99.0:443
+22:12:40.073 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=wlan0 conn_id=7 dst_ip=188.114.99.0 real_sni=chatgpt.com drop_mode=frag cfg_ttl=10 eff_ttl=0 measured_hops=13 tx_bytes=5532 rx_bytes=28411 duration_ms=16257 stage=confirmed_close err=clean_close
+22:12:40.081 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=wlan0 conn_id=8 dst_ip=188.114.99.0 real_sni=chatgpt.com drop_mode=frag cfg_ttl=10 eff_ttl=0 measured_hops=13 tx_bytes=4213 rx_bytes=64136 duration_ms=14196 stage=confirmed_close err=clean_close
+22:12:40.089 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=wlan0 conn_id=9 dst_ip=188.114.99.0 real_sni=chatgpt.com drop_mode=frag cfg_ttl=10 eff_ttl=0 measured_hops=13 tx_bytes=3185 rx_bytes=38893 duration_ms=14189 stage=confirmed_close err=clean_close
+22:12:50.697 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=wlan0 conn_id=11 dst_ip=188.114.99.0 real_sni=chatgpt.com drop_mode=frag cfg_ttl=10 eff_ttl=0 measured_hops=13 tx_bytes=5264 rx_bytes=9139 duration_ms=18181 stage=confirmed_close err=clean_close
+22:12:51.860 [XRAY][XRAY] [Xray] 2026/12/27 21:12:51.859531 [Info] [1900727902] proxy/socks: TCP Connect request to tcp:hcaptcha.com:443
+22:12:51.863 [XRAY][XRAY] [Xray] 2026/12/27 21:12:51.861471 from tcp:127.0.0.1:48902 accepted tcp:hcaptcha.com:443 [socks-in >> proxy]
+22:12:51.866 [XRAY][XRAY] [Xray] 2026/12/27 21:12:51.861647 [Info] [1900727902] app/dispatcher: sniffed domain: hcaptcha.com
+22:12:51.868 [XRAY][XRAY] [Xray] 2026/12/27 21:12:51.861741 [Info] [1900727902] app/dispatcher: default route for tcp:hcaptcha.com:443
+22:12:51.871 [XRAY][XRAY] [Xray] 2026/12/27 21:12:51.861867 [Info] [1900727902] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:51.874 [XRAY][XRAY] [Xray] 2026/12/27 21:12:51.861938 [Debug] [1900727902] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:52.972 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=unrelated-target epoch=0 warning target=188.114.99.0 looks unrelated to decoy sni=chatgpt.com (dns_redirect=off) count=6 suppressed=5 iface=wlan0
+22:12:52.975 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=frag cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:52.978 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 cid=13 ip=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=frag cfg_drop=auto count=6 suppressed=5 iface=wlan0
+22:12:52.988 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-frag epoch=0 iface=wlan0 cid=13 variant=tls_rec host=188.114.99.0 sni=chatgpt.com sni_found=true sni_start=117 sni_end=144 cuts=[123 130 137] segs=4 delay_ms=6 tx=1605 bytes=1605
+22:12:53.106 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 first_rx_ms=115 srv_sid_len=32 decoy_sid_len=0 real_sid_len=32 match=real count=6 suppressed=5 iface=wlan0
+22:12:53.432 [XRAY][XRAY] [Xray] 2026/12/27 21:12:53.430628 [Info] [1900727902] proxy/vless/outbound: tunneling request to tcp:hcaptcha.com:443 via 188.114.99.0:443
+22:12:59.025 [XRAY][XRAY] [Xray] 2026/12/27 21:12:59.023026 [Info] [4111710985] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+22:12:59.030 [XRAY][XRAY] [Xray] 2026/12/27 21:12:59.026065 from tcp:127.0.0.1:48908 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+22:12:59.036 [XRAY][XRAY] [Xray] 2026/12/27 21:12:59.026492 [Info] [4111710985] app/dispatcher: default route for tcp:149.154.167.92:443
+22:12:59.043 [XRAY][XRAY] [Xray] 2026/12/27 21:12:59.026668 [Info] [4111710985] transport/internet/httpupgrade: creating connection to tcp:188.114.99.0:443
+22:12:59.057 [XRAY][XRAY] [Xray] 2026/12/27 21:12:59.026760 [Debug] [4111710985] transport/internet: dialing to tcp:188.114.99.0:443
+22:12:59.120 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=frag cfg_ttl=10 measured=13 ceiling=11 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:12:59.133 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-frag epoch=0 iface=wlan0 cid=14 variant=tls_rec host=188.114.99.0 sni=chatgpt.com sni_found=true sni_start=117 sni_end=144 cuts=[123 130 137] segs=4 delay_ms=6 tx=1605 bytes=1605
+22:12:59.511 [XRAY][XRAY] [Xray] 2026/12/27 21:12:59.510368 [Info] [4111710985] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+22:13:02.904 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=wlan0 conn_id=12 dst_ip=188.114.99.0 real_sni=chatgpt.com drop_mode=frag cfg_ttl=10 eff_ttl=0 measured_hops=13 tx_bytes=5890 rx_bytes=12275 duration_ms=30326 stage=confirmed_close err=clean_close
+22:13:03.105 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=ssl-fail epoch=0 iface=wlan0 tcp=188.114.99.0:443 sni=chatgpt.com drop=frag ttl=0 rx=5781 tx=4186 dur_ms=10132 rtt_ms=0 plain_rem_s=0 ipopt_cd_s=17 ttl_fails=0 ipopt_fails=0 eof_fails=0 redirects_10s=0 reason=short_confirmed_close
+22:13:03.111 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=wlan0 conn_id=13 dst_ip=188.114.99.0 real_sni=chatgpt.com drop_mode=frag cfg_ttl=10 eff_ttl=0 measured_hops=13 tx_bytes=4186 rx_bytes=5781 duration_ms=10133 stage=confirmed_timeout err=short_confirmed_close
+22:13:04.040 [APP][SYSTEM] [System] User requested disconnect
