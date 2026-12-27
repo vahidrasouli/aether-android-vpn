@@ -5568,7 +5568,14 @@ func (c *decoySniConn) SyscallConn() (syscall.RawConn, error) {
 
 func (c *decoySniConn) Write(p []byte) (int, error) {
 	if c.fastPath.Load() {
-		return c.Conn.Write(p)
+		n, err := c.Conn.Write(p)
+		if n > 0 {
+			c.txBytes.Add(int64(n))
+			if !c.workedRecorded.Load() && c.handshakeConfirmed.Load() && err == nil {
+				c.maybeRecordWorked(c.attempt.Load(), "tls_sustained_progress")
+			}
+		}
+		return n, err
 	}
 	if c.phase.CompareAndSwap(0, 1) {
 		return c.spoof(p, 0)
@@ -5583,7 +5590,14 @@ func (c *decoySniConn) Write(p []byte) (int, error) {
 	} else {
 		c.maybeEnableFastPath()
 	}
-	return c.Conn.Write(p)
+	n, err := c.Conn.Write(p)
+	if n > 0 {
+		c.txBytes.Add(int64(n))
+		if !c.workedRecorded.Load() && c.handshakeConfirmed.Load() && err == nil {
+			c.maybeRecordWorked(c.attempt.Load(), "tls_sustained_progress")
+		}
+	}
+	return n, err
 }
 
 func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
@@ -6683,34 +6697,40 @@ func buildFakeSniDecoyHead(hello []byte, start, end int, decoySni string) (decoy
 	return out, nil
 }
 
-// clientHelloSNIMidpoint returns a TLS-record byte offset strictly inside the
-// ClientHello SNI hostname (extension 0x0000), or (0, false) if not found.
-func clientHelloSNIMidpoint(data []byte) (int, bool) {
+const (
+	fragMaxSNISegments = 4
+	fragSegmentDelay   = 2 * time.Millisecond
+	fragMaxTotalDelay  = 10 * time.Millisecond
+)
+
+// clientHelloSNISpan returns the [start, end) byte offsets of the ClientHello
+// SNI hostname (extension 0x0000), or (0, 0, false) if not found.
+func clientHelloSNISpan(data []byte) (start, end int, ok bool) {
 	if len(data) <= tlsRecordHeaderSize+4 || data[0] != tlsRecordHandshake || data[tlsRecordHeaderSize] != 0x01 {
-		return 0, false
+		return 0, 0, false
 	}
 	recEnd := tlsRecordHeaderSize + int(binary.BigEndian.Uint16(data[3:5]))
 	if recEnd > len(data) {
-		return 0, false
+		return 0, 0, false
 	}
 	pos := tlsRecordHeaderSize + 4 + 2 + 32 // hs hdr (4) + legacy_version (2) + random (32)
 	if pos >= recEnd {
-		return 0, false
+		return 0, 0, false
 	}
 	sidLen := int(data[pos])
 	pos += 1 + sidLen
 	if pos+2 > recEnd {
-		return 0, false
+		return 0, 0, false
 	}
 	csLen := int(binary.BigEndian.Uint16(data[pos : pos+2]))
 	pos += 2 + csLen
 	if pos+1 > recEnd {
-		return 0, false
+		return 0, 0, false
 	}
 	cmLen := int(data[pos])
 	pos += 1 + cmLen
 	if pos+2 > recEnd {
-		return 0, false
+		return 0, 0, false
 	}
 	extLen := int(binary.BigEndian.Uint16(data[pos : pos+2]))
 	pos += 2
@@ -6723,19 +6743,120 @@ func clientHelloSNIMidpoint(data []byte) (int, bool) {
 		eLen := int(binary.BigEndian.Uint16(data[pos+2 : pos+4]))
 		pos += 4
 		if pos+eLen > extEnd {
-			return 0, false
+			return 0, 0, false
 		}
 		if extType == 0 && eLen >= 5 {
 			nameType := data[pos+2]
 			nameLen := int(binary.BigEndian.Uint16(data[pos+3 : pos+5]))
 			nameStart := pos + 5
 			if nameType == 0 && nameLen >= 2 && nameStart+nameLen <= pos+eLen {
-				return nameStart + nameLen/2, true
+				return nameStart, nameStart + nameLen, true
 			}
 		}
 		pos += eLen
 	}
-	return 0, false
+	return 0, 0, false
+}
+
+// clientHelloSNIMidpoint returns a TLS-record byte offset strictly inside the
+// ClientHello SNI hostname (extension 0x0000), or (0, false) if not found.
+func clientHelloSNIMidpoint(data []byte) (int, bool) {
+	s, e, ok := clientHelloSNISpan(data)
+	if !ok {
+		return 0, false
+	}
+	return (s + e) / 2, true
+}
+
+// clientHelloSNICuts computes strictly ascending cut offsets inside (sniStart, sniEnd)
+// so the SNI hostname is split into up to fragMaxSNISegments small segments.
+func clientHelloSNICuts(data []byte, maxSNISegments int) (cuts []int, sniStart, sniEnd int, ok bool) {
+	sniStart, sniEnd, ok = clientHelloSNISpan(data)
+	if !ok {
+		return nil, 0, 0, false
+	}
+	sniLen := sniEnd - sniStart
+	if maxSNISegments < 2 {
+		maxSNISegments = 2
+	}
+	parts := maxSNISegments
+	if sniLen < parts*2 {
+		parts = sniLen / 2
+	}
+	if parts < 2 {
+		return []int{(sniStart + sniEnd) / 2}, sniStart, sniEnd, true
+	}
+	for i := 1; i < parts; i++ {
+		cut := sniStart + (sniLen*i)/parts
+		if cut <= sniStart || cut >= sniEnd {
+			continue
+		}
+		if len(cuts) > 0 && cut <= cuts[len(cuts)-1] {
+			continue
+		}
+		cuts = append(cuts, cut)
+	}
+	if len(cuts) == 0 {
+		cuts = []int{(sniStart + sniEnd) / 2}
+	}
+	return cuts, sniStart, sniEnd, true
+}
+
+// splitTlsRecords returns separate valid TLS Handshake records for each cut,
+// preserving the exact inner handshake byte stream with zero decoy bytes.
+func splitTlsRecords(data []byte, cuts ...int) [][]byte {
+	if len(data) <= tlsRecordHeaderSize || data[0] != tlsRecordHandshake {
+		return nil
+	}
+	end := tlsRecordHeaderSize + int(binary.BigEndian.Uint16(data[3:5]))
+	if end > len(data) {
+		return nil
+	}
+	body := data[tlsRecordHeaderSize:end]
+	bounds := []int{0}
+	for _, c := range cuts {
+		c -= tlsRecordHeaderSize
+		if c <= bounds[len(bounds)-1] || c >= len(body) {
+			return nil
+		}
+		bounds = append(bounds, c)
+	}
+	bounds = append(bounds, len(body))
+	records := make([][]byte, 0, len(bounds))
+	for i := 0; i+1 < len(bounds); i++ {
+		part := body[bounds[i]:bounds[i+1]]
+		rec := make([]byte, tlsRecordHeaderSize+len(part))
+		rec[0], rec[1], rec[2] = data[0], data[1], data[2]
+		rec[3], rec[4] = byte(len(part)>>8), byte(len(part))
+		copy(rec[tlsRecordHeaderSize:], part)
+		records = append(records, rec)
+	}
+	if end < len(data) {
+		records[len(records)-1] = append(records[len(records)-1], data[end:]...)
+	}
+	return records
+}
+
+// fragmentClientHelloRecords splits a TLS ClientHello into multiple small TLS
+// Handshake records across the SNI hostname (or body midpoint fallback) with
+// zero decoy bytes, preserving the exact inner handshake byte stream.
+func fragmentClientHelloRecords(data []byte) (records [][]byte, cuts []int, sniStart, sniEnd int, sniOK bool) {
+	if len(data) <= tlsRecordHeaderSize+16 || data[0] != tlsRecordHandshake {
+		return nil, nil, 0, 0, false
+	}
+	cuts, sniStart, sniEnd, sniOK = clientHelloSNICuts(data, fragMaxSNISegments)
+	if !sniOK {
+		recLen := int(binary.BigEndian.Uint16(data[3:5]))
+		if recLen < 16 || tlsRecordHeaderSize+recLen > len(data) {
+			return nil, nil, 0, 0, false
+		}
+		cuts = []int{tlsRecordHeaderSize + recLen/2}
+	}
+	records = splitTlsRecords(data, cuts...)
+	if len(records) < 2 {
+		return nil, nil, sniStart, sniEnd, sniOK
+	}
+	return records, cuts, sniStart, sniEnd, sniOK
 }
 
 // fragmentClientHello splits a TLS ClientHello record at the SNI midpoint (or
@@ -6762,15 +6883,24 @@ func fragmentClientHello(data []byte) ([]byte, int, bool) {
 
 func (c *decoySniConn) sendFragmentedClientHello(p []byte, skip, cachedHops int) (int, error) {
 	if skip > 0 {
-		if _, err := c.Conn.Write(p[:skip]); err != nil {
+		n, err := c.Conn.Write(p[:skip])
+		if n > 0 {
+			c.txBytes.Add(int64(n))
+		}
+		if err != nil {
 			return 0, err
 		}
 	}
 	hello := p[skip:]
 	realSid, _ := tlsSessionID(hello, 0x01)
-	split, cut, ok := fragmentClientHello(hello)
-	if !ok {
-		if _, err := c.Conn.Write(hello); err != nil {
+	records, cuts, sniStart, sniEnd, sniOK := fragmentClientHelloRecords(hello)
+	var delayTotal time.Duration
+	if len(records) < 2 {
+		n, err := c.Conn.Write(hello)
+		if n > 0 {
+			c.txBytes.Add(int64(n))
+		}
+		if err != nil {
 			return 0, err
 		}
 	} else {
@@ -6779,12 +6909,17 @@ func (c *decoySniConn) sendFragmentedClientHello(p []byte, skip, cachedHops int)
 				_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NODELAY, 1)
 			})
 		}
-		if _, err := c.Conn.Write(split[:cut]); err != nil {
-			return 0, err
+		for i, rec := range records {
+			if _, err := c.Conn.Write(rec); err != nil {
+				return 0, err
+			}
+			// Tiny bounded inter-segment delay between SNI records to discourage carrier reassembly.
+			if i+1 < len(records) && delayTotal+fragSegmentDelay <= fragMaxTotalDelay {
+				time.Sleep(fragSegmentDelay)
+				delayTotal += fragSegmentDelay
+			}
 		}
-		if _, err := c.Conn.Write(split[cut:]); err != nil {
-			return 0, err
-		}
+		c.txBytes.Add(int64(len(hello)))
 	}
 	c.phase.Store(1)
 	att := &decoyAttempt{
@@ -6799,8 +6934,8 @@ func (c *decoySniConn) sendFragmentedClientHello(p []byte, skip, cachedHops int)
 		sentAt:  time.Now(),
 	}
 	c.attempt.Store(att)
-	logDpiEvasionDiag("fire-frag", "cid=%d host=%s sni=%s split=%t cut=%d bytes=%d",
-		c.connID, c.host, c.sni, ok, cut, len(hello))
+	logDpiEvasionDiag("fire-frag", "cid=%d host=%s sni=%s sni_found=%t sni_start=%d sni_end=%d cuts=%v segs=%d delay_ms=%d bytes=%d",
+		c.connID, c.host, c.sni, sniOK, sniStart, sniEnd, cuts, len(records), delayTotal.Milliseconds(), len(hello))
 	return len(p), nil
 }
 

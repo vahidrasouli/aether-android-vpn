@@ -4172,52 +4172,139 @@ func (c *captureWriteConn) Write(p []byte) (int, error) {
 
 func (c *captureWriteConn) Close() error { return nil }
 
-func TestDpiEvasionFragmentClientHelloSNISplitByteExact(t *testing.T) {
-	sni := "chatgpt.com"
-	hello := buildTestClientHello(sni, 32)
-	sniIdx := bytes.Index(hello, []byte(sni))
-	if sniIdx < 0 {
-		t.Fatalf("test ClientHello missing SNI %q", sni)
-	}
-	cut, ok := clientHelloSNIMidpoint(hello)
-	if !ok {
-		t.Fatalf("expected clientHelloSNIMidpoint to locate SNI %q", sni)
-	}
-	if cut <= sniIdx || cut >= sniIdx+len(sni) {
-		t.Fatalf("expected cut=%d strictly inside SNI span [%d, %d)", cut, sniIdx, sniIdx+len(sni))
-	}
+func buildTestClientHelloWithPQKeyShareBeforeSNI(sni string, sidLen, pqLen int) []byte {
+	sniBytes := []byte(sni)
+	sniExt := make([]byte, 9+len(sniBytes))
+	binary.BigEndian.PutUint16(sniExt[0:2], 0)
+	binary.BigEndian.PutUint16(sniExt[2:4], uint16(5+len(sniBytes)))
+	binary.BigEndian.PutUint16(sniExt[4:6], uint16(3+len(sniBytes)))
+	sniExt[6] = 0
+	binary.BigEndian.PutUint16(sniExt[7:9], uint16(len(sniBytes)))
+	copy(sniExt[9:], sniBytes)
 
-	capConn := &captureWriteConn{}
-	c := &decoySniConn{
-		Conn:     capConn,
-		host:     "104.18.32.55",
-		sni:      sni,
-		openedAt: time.Now(),
+	pqExt := make([]byte, 4+pqLen)
+	binary.BigEndian.PutUint16(pqExt[0:2], 51) // key_share
+	binary.BigEndian.PutUint16(pqExt[2:4], uint16(pqLen))
+
+	exts := append(pqExt, sniExt...)
+
+	body := make([]byte, 0, 160+len(exts))
+	body = append(body, 0x03, 0x03) // version
+	body = append(body, make([]byte, 32)...)
+	body = append(body, byte(sidLen))
+	body = append(body, make([]byte, sidLen)...)
+	body = append(body, 0x00, 0x02, 0x13, 0x01) // cipher suites
+	body = append(body, 0x01, 0x00)             // compression
+	body = append(body, byte(len(exts)>>8), byte(len(exts)))
+	body = append(body, exts...)
+
+	hs := make([]byte, 4+len(body))
+	hs[0] = 0x01 // ClientHello
+	hs[1] = byte(len(body) >> 16)
+	hs[2] = byte(len(body) >> 8)
+	hs[3] = byte(len(body))
+
+	rec := make([]byte, 5+len(hs))
+	rec[0] = 0x16
+	rec[1], rec[2] = 0x03, 0x01
+	rec[3] = byte(len(hs) >> 8)
+	rec[4] = byte(len(hs))
+	copy(rec[5:], hs)
+	return rec
+}
+
+func TestDpiEvasionFragmentClientHelloSNISplitByteExact(t *testing.T) {
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() { dpiEvasionDropCache = origCache }()
+
+	cases := []struct {
+		name  string
+		sni   string
+		hello []byte
+	}{
+		{name: "standard", sni: "chatgpt.com", hello: buildTestClientHello("chatgpt.com", 32)},
+		{name: "pq_keyshare_before_sni", sni: "chatgpt.com", hello: buildTestClientHelloWithPQKeyShareBeforeSNI("chatgpt.com", 32, 1600)},
+		{name: "short_sni", sni: "a.co", hello: buildTestClientHello("a.co", 32)},
 	}
-	written, err := c.sendFragmentedClientHello(hello, 0, 14)
-	if err != nil {
-		t.Fatalf("sendFragmentedClientHello error: %v", err)
-	}
-	if written != len(hello) {
-		t.Fatalf("expected Write len=%d, got %d", len(hello), written)
-	}
-	if len(capConn.writes) != 2 {
-		t.Fatalf("expected 2 separate TLS record writes, got %d", len(capConn.writes))
-	}
-	var reassembled []byte
-	for i, rec := range capConn.writes {
-		if len(rec) <= tlsRecordHeaderSize || rec[0] != tlsRecordHandshake {
-			t.Fatalf("record %d invalid TLS handshake header: len=%d type=%#x", i, len(rec), rec[0])
-		}
-		rLen := int(binary.BigEndian.Uint16(rec[3:5]))
-		if tlsRecordHeaderSize+rLen != len(rec) {
-			t.Fatalf("record %d length mismatch: header=%d actual=%d", i, rLen, len(rec)-tlsRecordHeaderSize)
-		}
-		reassembled = append(reassembled, rec[tlsRecordHeaderSize:]...)
-	}
-	origBody := hello[tlsRecordHeaderSize:]
-	if !bytes.Equal(reassembled, origBody) {
-		t.Fatalf("reassembled fragmented ClientHello body mismatch: got %d bytes, want %d", len(reassembled), len(origBody))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sniIdx := bytes.Index(tc.hello, []byte(tc.sni))
+			if sniIdx < 0 {
+				t.Fatalf("test ClientHello missing SNI %q", tc.sni)
+			}
+			sniStart, sniEnd, ok := clientHelloSNISpan(tc.hello)
+			if !ok || sniStart != sniIdx || sniEnd != sniIdx+len(tc.sni) {
+				t.Fatalf("unexpected SNI span: ok=%t got=[%d,%d) want=[%d,%d)", ok, sniStart, sniEnd, sniIdx, sniIdx+len(tc.sni))
+			}
+			cuts, _, _, ok := clientHelloSNICuts(tc.hello, fragMaxSNISegments)
+			if !ok || len(cuts) == 0 {
+				t.Fatalf("expected >=1 SNI cut for %q", tc.sni)
+			}
+			prev := sniStart
+			for _, cut := range cuts {
+				if cut <= prev || cut >= sniEnd {
+					t.Fatalf("cut=%d not strictly inside (%d, %d)", cut, prev, sniEnd)
+				}
+				prev = cut
+			}
+
+			capConn := &captureWriteConn{}
+			c := &decoySniConn{
+				Conn:     capConn,
+				host:     "104.18.32.55",
+				sni:      tc.sni,
+				openedAt: time.Now(),
+			}
+			written, err := c.sendFragmentedClientHello(tc.hello, 0, 14)
+			if err != nil {
+				t.Fatalf("sendFragmentedClientHello error: %v", err)
+			}
+			if written != len(tc.hello) {
+				t.Fatalf("expected Write len=%d, got %d", len(tc.hello), written)
+			}
+			if c.txBytes.Load() != int64(len(tc.hello)) {
+				t.Fatalf("expected txBytes=%d after frag send, got %d", len(tc.hello), c.txBytes.Load())
+			}
+			wantSegs := len(cuts) + 1
+			if len(capConn.writes) != wantSegs {
+				t.Fatalf("expected %d separate TLS record writes, got %d", wantSegs, len(capConn.writes))
+			}
+			var reassembled []byte
+			for i, rec := range capConn.writes {
+				if len(rec) <= tlsRecordHeaderSize || rec[0] != tlsRecordHandshake {
+					t.Fatalf("record %d invalid TLS handshake header: len=%d type=%#x", i, len(rec), rec[0])
+				}
+				rLen := int(binary.BigEndian.Uint16(rec[3:5]))
+				if tlsRecordHeaderSize+rLen != len(rec) {
+					t.Fatalf("record %d length mismatch: header=%d actual=%d", i, rLen, len(rec)-tlsRecordHeaderSize)
+				}
+				reassembled = append(reassembled, rec[tlsRecordHeaderSize:]...)
+			}
+			origBody := tc.hello[tlsRecordHeaderSize:]
+			if !bytes.Equal(reassembled, origBody) {
+				t.Fatalf("reassembled fragmented ClientHello body mismatch: got %d bytes, want %d", len(reassembled), len(origBody))
+			}
+
+			// Subsequent Write() calls (both slow path and fastPath) accumulate txBytes so worked() can pass on frag.
+			c.handshakeConfirmed.Store(true)
+			extra := bytes.Repeat([]byte{0x42}, dpiEvasionConfirmedMinTxBytes)
+			if _, err := c.Write(extra); err != nil {
+				t.Fatalf("unexpected post-frag Write error: %v", err)
+			}
+			c.fastPath.Store(true)
+			if _, err := c.Write([]byte("more")); err != nil {
+				t.Fatalf("unexpected fastPath Write error: %v", err)
+			}
+			wantTx := int64(len(tc.hello) + len(extra) + 4)
+			if c.txBytes.Load() != wantTx {
+				t.Fatalf("expected accumulated txBytes=%d, got %d", wantTx, c.txBytes.Load())
+			}
+			c.rxBytes.Store(dpiEvasionConfirmedMinRxBytes)
+			if !c.maybeRecordWorked(c.attempt.Load(), "tls_sustained_progress") {
+				t.Fatalf("expected frag conn with real tx+rx progress to record worked()")
+			}
+		})
 	}
 
 	// Verify wrap_bypass host-window throttling suppresses duplicate spam in same window.
