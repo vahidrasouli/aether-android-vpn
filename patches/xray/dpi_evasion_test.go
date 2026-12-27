@@ -3937,7 +3937,7 @@ func TestDpiEvasionReadErrorShortConfirmedCloseEscalatesToPlain(t *testing.T) {
 	copy(serverHello[tlsSessionIdOffset+1:], realSid)
 	payload := append(append([]byte{}, serverHello...), bytes.Repeat([]byte{0xaa}, 128)...)
 
-	runReadFail := func() *decoySniConn {
+	runReadFail := func(drop string) *decoySniConn {
 		c := &decoySniConn{
 			Conn:          &fakeReadConn{data: payload},
 			host:          host,
@@ -3947,7 +3947,7 @@ func TestDpiEvasionReadErrorShortConfirmedCloseEscalatesToPlain(t *testing.T) {
 		}
 		c.phase.Store(2)
 		c.attempt.Store(&decoyAttempt{
-			host: host, sni: "chatgpt.com", drop: "ipopt", ttl: 10, hops: 14,
+			host: host, sni: "chatgpt.com", drop: drop, ttl: 10, hops: 14,
 			decoySid: decoySid, realSid: realSid, sentAt: time.Now(),
 		})
 		buf := make([]byte, 2048)
@@ -3976,15 +3976,29 @@ func TestDpiEvasionReadErrorShortConfirmedCloseEscalatesToPlain(t *testing.T) {
 		return c
 	}
 
-	c1 := runReadFail()
+	c1 := runReadFail("ipopt")
 	_ = c1.Close()
 	if bypass, _ := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); bypass {
 		t.Fatalf("single short confirmed close must not trigger plain fallback")
 	}
-	c2 := runReadFail()
+	c2 := runReadFail("ipopt")
 	_ = c2.Close()
+	if dpiEvasionMD5Supported() {
+		dpiEvasionDropCache.mu.RLock()
+		e, _ := dpiEvasionDropCache.entryLocked(host)
+		dropAfter := ""
+		if e != nil {
+			dropAfter = e.drop
+		}
+		dpiEvasionDropCache.mu.RUnlock()
+		if dropAfter != "md5" {
+			t.Fatalf("expected second short confirmed close on ipopt with md5 supported to escalate to md5, got %q", dropAfter)
+		}
+		_ = runReadFail("md5").Close()
+		_ = runReadFail("md5").Close()
+	}
 	if bypass, reason := dpiEvasionDropCache.shouldBypassPlain(host, "auto"); !bypass || reason != "short_confirmed_close" {
-		t.Fatalf("expected second short confirmed close to escalate ipopt to plain (short_confirmed_close), got bypass=%t reason=%q", bypass, reason)
+		t.Fatalf("expected short confirmed close exhaustion to escalate to plain (short_confirmed_close), got bypass=%t reason=%q", bypass, reason)
 	}
 }
 
