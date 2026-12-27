@@ -2,6 +2,7 @@
 
 | Date/Time (UTC) | Build | Core | Net | Outcome | Path |
 |---|---|---|---|---|---|
+| `2026-12-27_11-57-15` | `v1.1.0-debug-b237` | `xray` | `cellular` | 41 err / fallback-plain=12, ssl-fail=5, errors=41 | [`logs/2026-12-27/v1.1.0-debug-b237_xray_cellular_2026-12-27_11-57-15`](logs/2026-12-27/v1.1.0-debug-b237_xray_cellular_2026-12-27_11-57-15/summary.md) |
 | `2026-12-27_11-00-06` | `v1.1.0-debug-b233` | `xray` | `wifi` | 124 err / errors=124 | [`logs/2026-12-27/v1.1.0-debug-b233_xray_wifi_2026-12-27_11-00-06`](logs/2026-12-27/v1.1.0-debug-b233_xray_wifi_2026-12-27_11-00-06/summary.md) |
 | `2026-12-27_10-20-17` | `v1.1.0-debug-b229` | `xray` | `cellular` | 88 err / errors=88 | [`logs/2026-12-27/v1.1.0-debug-b229_xray_cellular_2026-12-27_10-20-17`](logs/2026-12-27/v1.1.0-debug-b229_xray_cellular_2026-12-27_10-20-17/summary.md) |
 | `2026-12-26_23-18-18` | `v1.1.0-debug-b227` | `xray` | `cellular` | 52 err / ssl-fail=1, errors=52 | [`logs/2026-12-26/v1.1.0-debug-b227_xray_cellular_2026-12-26_23-18-18`](logs/2026-12-26/v1.1.0-debug-b227_xray_cellular_2026-12-26_23-18-18/summary.md) |
