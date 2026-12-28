@@ -1,0 +1,172 @@
+13:51:15.145 [HYBRID][TUNNEL] [Chain] TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (tcp+tls)
+13:51:15.181 [XRAY][DPI_EVASION] [Xray] Starting xray-core on 127.0.0.1:1825 [dpiEvasion=Off] [iface=wlan0 netType=wifi epoch=1]
+13:51:15.248 [XRAY][XRAY] [Xray] Xray 26.12.22 (Xray, Penetrates Everything.) 26.12.22 (go1.27.5 android/arm64)
+13:51:15.252 [XRAY][XRAY] [Xray] A unified platform for anti-censorship.
+13:51:15.255 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.248596 [Info] infra/conf/serial: Reading config: &{Name:/data/user/0/io.aethervpn.android/files/xray/xray-config.json Format:json}
+13:51:15.261 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.259167 [Debug] app/log: Logger started
+13:51:15.295 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.294349 [Info] transport/internet/raw: listening tcp on 127.0.0.1:1825
+13:51:15.298 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.294951 [Warning] core: Xray 26.12.22 started
+13:51:15.307 [XRAY][XRAY] [Xray] Ready on 127.0.0.1:1825
+13:51:15.321 [XRAY][ERROR] [Xray] 2026/12/28 12:51:15.314898 from tcp:127.0.0.1:46468 rejected  proxy/socks: failed to read request > EOF
+13:51:15.324 [APP][TUNNEL] [Tunnel] HEV mapdns active (198.18.0.2:53)
+13:51:15.326 [XRAY][ERROR] [Xray] 2026/12/28 12:51:15.315131 [Info] [1603825863] app/proxyman/inbound: connection ends > proxy/socks: failed to read request > proxy/socks: failed to read request > EOF
+13:51:15.330 [APP][TUNNEL] [Tunnel] Per-app routing before establish(): mode=ALL_APPS, selfExcluded=true
+13:51:15.344 [APP][TUNNEL] [Tunnel] Split tunnel: All apps (self io.aethervpn.android excluded)
+13:51:15.593 [APP][TUNNEL] [Tunnel] HEV config (Xray Only): mtu=1500 (cellular=false), tcpBuf=131072, socks=127.0.0.1:1825, mapdns=true
+13:51:15.657 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.656899 [Info] [3225585058] proxy/socks: TCP Connect request to tcp:1.1.1.1:443
+13:51:15.665 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.661969 [Info] [3225585058] app/dispatcher: sniffed domain: cloudflare.com
+13:51:15.671 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.662123 [Info] [3225585058] app/dispatcher: default route for tcp:cloudflare.com:443
+13:51:15.678 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.662151 from tcp:127.0.0.1:46476 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+13:51:15.702 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.662201 [Debug] [3225585058] transport/internet/splithttp: XMUX: creating xmuxClient because xmuxClients is empty
+13:51:15.707 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.694987 [Info] [3225585058] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:15.712 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.697229 [Debug] [3225585058] transport/internet: dialing to tcp:188.114.99.0:443
+13:51:15.866 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.865566 [Info] [2962847679] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+13:51:15.872 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.867656 [Info] [2962847679] app/dispatcher: sniffed domain: mtalk.google.com
+13:51:15.876 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.867758 [Info] [2962847679] app/dispatcher: default route for tcp:mtalk.google.com:5228
+13:51:15.883 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.867837 from tcp:127.0.0.1:46482 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+13:51:15.885 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.867854 [Debug] [2962847679] transport/internet/splithttp: XMUX: creating xmuxClient because maxConnections was not hit, xmuxClients = 1
+13:51:15.893 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.868246 [Info] [2962847679] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:15.895 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.870143 [Debug] [2962847679] transport/internet: dialing to tcp:188.114.99.0:443
+13:51:15.999 [XRAY][XRAY] [Xray] 2026/12/28 12:51:15.998050 [Info] [3225585058] proxy/vless/outbound: tunneling request to tcp:1.1.1.1:443 via 188.114.99.0:443
+13:51:16.147 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.146043 [Info] [2962847679] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+13:51:16.242 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.241759 [Info] [986056644] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+13:51:16.264 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.263783 [Info] [986056644] app/dispatcher: sniffed domain: mtalk.google.com
+13:51:16.268 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.263891 [Info] [986056644] app/dispatcher: default route for tcp:mtalk.google.com:5228
+13:51:16.272 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.263932 [Debug] [986056644] transport/internet/splithttp: XMUX: creating xmuxClient because maxConnections was not hit, xmuxClients = 2
+13:51:16.276 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.264126 from tcp:127.0.0.1:46490 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+13:51:16.279 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.264218 [Info] [986056644] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:16.283 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.264772 [Debug] [986056644] transport/internet: dialing to tcp:188.114.99.0:443
+13:51:16.583 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.582930 [Info] [1720931287] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+13:51:16.595 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.586593 [Info] [1720931287] app/dispatcher: default route for tcp:149.154.165.136:443
+13:51:16.599 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.586739 from tcp:127.0.0.1:46494 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+13:51:16.602 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.586962 [Info] [1112323792] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+13:51:16.607 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.586994 [Info] [1720931287] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:16.611 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.588925 from tcp:127.0.0.1:46496 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+13:51:16.615 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.588974 [Info] [1112323792] app/dispatcher: default route for tcp:149.154.167.92:443
+13:51:16.618 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.589010 [Info] [1112323792] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:16.620 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.589295 [Info] [1112323792] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+13:51:16.622 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.598310 [Info] [2223165107] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+13:51:16.624 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.599105 [Info] [2223165107] app/dispatcher: default route for tcp:149.154.165.136:443
+13:51:16.625 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.599199 [Info] [2223165107] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:16.628 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.599297 from tcp:127.0.0.1:46498 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+13:51:16.740 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.738775 [Info] [1720931287] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+13:51:16.744 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.738938 [Info] [2223165107] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+13:51:16.748 [XRAY][XRAY] [Xray] 2026/12/28 12:51:16.739305 [Info] [986056644] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+13:51:18.620 [XRAY][XRAY] [Xray] 2026/12/28 12:51:18.617209 [Info] [1391474525] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+13:51:18.624 [XRAY][XRAY] [Xray] 2026/12/28 12:51:18.617443 [Info] [1391474525] app/dispatcher: default route for tcp:149.154.167.92:443
+13:51:18.629 [XRAY][XRAY] [Xray] 2026/12/28 12:51:18.617786 from tcp:127.0.0.1:46506 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+13:51:18.633 [XRAY][XRAY] [Xray] 2026/12/28 12:51:18.618656 [Info] [1391474525] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:18.636 [XRAY][XRAY] [Xray] 2026/12/28 12:51:18.619621 [Info] [1391474525] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+13:51:18.854 [XRAY][XRAY] [Xray] 2026/12/28 12:51:18.853899 [Info] [1364702776] proxy/socks: TCP Connect request to tcp:dns.google.com:443
+13:51:18.857 [XRAY][XRAY] [Xray] 2026/12/28 12:51:18.854395 [Info] [1364702776] app/dispatcher: sniffed domain: dns.google.com
+13:51:18.858 [XRAY][XRAY] [Xray] 2026/12/28 12:51:18.854590 [Info] [1364702776] app/dispatcher: default route for tcp:dns.google.com:443
+13:51:18.860 [XRAY][XRAY] [Xray] 2026/12/28 12:51:18.854793 [Info] [1364702776] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:18.861 [XRAY][XRAY] [Xray] 2026/12/28 12:51:18.854590 from tcp:127.0.0.1:46510 accepted tcp:dns.google.com:443 [socks-in >> proxy]
+13:51:18.863 [XRAY][XRAY] [Xray] 2026/12/28 12:51:18.855637 [Info] [1364702776] proxy/vless/outbound: tunneling request to tcp:dns.google.com:443 via 188.114.99.0:443
+13:51:21.168 [XRAY][XRAY] [Xray] Connected (Xray Only • F&F US 🇺🇸 | @Raydikalx | 92B1A9 | 5dbcc3) | IP=107.148.225.155 | WARP=off | Colo=SJC | 5522ms
+13:51:23.920 [XRAY][XRAY] [Xray] 2026/12/28 12:51:23.916732 [Info] [1155736872] proxy/socks: TCP Connect request to tcp:mozilla.cloudflare-dns.com:443
+13:51:23.928 [XRAY][XRAY] [Xray] 2026/12/28 12:51:23.920008 [Info] [1155736872] app/dispatcher: sniffed domain: mozilla.cloudflare-dns.com
+13:51:23.935 [XRAY][XRAY] [Xray] 2026/12/28 12:51:23.920202 [Info] [1155736872] app/dispatcher: default route for tcp:mozilla.cloudflare-dns.com:443
+13:51:23.944 [XRAY][XRAY] [Xray] 2026/12/28 12:51:23.920273 [Info] [1155736872] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:23.951 [XRAY][XRAY] [Xray] 2026/12/28 12:51:23.920357 from tcp:127.0.0.1:46514 accepted tcp:mozilla.cloudflare-dns.com:443 [socks-in >> proxy]
+13:51:23.956 [XRAY][XRAY] [Xray] 2026/12/28 12:51:23.920871 [Info] [1155736872] proxy/vless/outbound: tunneling request to tcp:mozilla.cloudflare-dns.com:443 via 188.114.99.0:443
+13:51:24.882 [XRAY][ERROR] [Xray] 2026/12/28 12:51:24.880993 [Info] [1364702776] transport/internet/splithttp: failed to GET https://proxy.csctvawtfagent.com/vless-sv/ > Get "https://proxy.csctvawtfagent.com/vless-sv/539f718e-4174-49a2-a669-7cf2d46e699c": context canceled
+13:51:26.004 [XRAY][XRAY] [Xray] 2026/12/28 12:51:26.003389 [Info] [307668001] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+13:51:26.015 [XRAY][XRAY] [Xray] 2026/12/28 12:51:26.004126 [Info] [307668001] app/dispatcher: default route for tcp:149.154.167.92:443
+13:51:26.019 [XRAY][XRAY] [Xray] 2026/12/28 12:51:26.004244 from tcp:127.0.0.1:46518 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+13:51:26.021 [XRAY][XRAY] [Xray] 2026/12/28 12:51:26.004467 [Debug] [307668001] transport/internet/splithttp: XMUX: removing xmuxClient, IsClosed() = true, Running = 2, leftUsage = -1, LeftRequests = 713, UnreusableAt = 2026-12-28 13:37:17.263930746 +0000 UTC m=+2762.060965846
+13:51:26.023 [XRAY][XRAY] [Xray] 2026/12/28 12:51:26.004530 [Debug] [307668001] transport/internet/splithttp: XMUX: creating xmuxClient because maxConnections was not hit, xmuxClients = 2
+13:51:26.024 [XRAY][XRAY] [Xray] 2026/12/28 12:51:26.004731 [Info] [307668001] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:26.027 [XRAY][XRAY] [Xray] 2026/12/28 12:51:26.005303 [Debug] [307668001] transport/internet: dialing to tcp:188.114.99.0:443
+13:51:26.273 [XRAY][XRAY] [Xray] 2026/12/28 12:51:26.272686 [Info] [307668001] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+13:51:29.928 [XRAY][ERROR] [Xray] 2026/12/28 12:51:29.926195 [Info] [1155736872] transport/internet/splithttp: failed to GET https://proxy.csctvawtfagent.com/vless-sv/ > Get "https://proxy.csctvawtfagent.com/vless-sv/680d8584-8282-4e6f-ac4b-2c35a365339b": context canceled
+13:51:32.680 [XRAY][XRAY] [Xray] 2026/12/28 12:51:32.679761 [Info] [3629132369] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+13:51:32.690 [XRAY][XRAY] [Xray] 2026/12/28 12:51:32.688421 [Info] [3629132369] app/dispatcher: default route for tcp:149.154.165.136:443
+13:51:32.699 [XRAY][XRAY] [Xray] 2026/12/28 12:51:32.688546 [Info] [3274546412] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+13:51:32.704 [XRAY][XRAY] [Xray] 2026/12/28 12:51:32.688561 from tcp:127.0.0.1:46524 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+13:51:32.707 [XRAY][XRAY] [Xray] 2026/12/28 12:51:32.688838 [Info] [3629132369] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:32.709 [XRAY][XRAY] [Xray] 2026/12/28 12:51:32.689383 [Info] [3629132369] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+13:51:32.711 [XRAY][XRAY] [Xray] 2026/12/28 12:51:32.691745 from tcp:127.0.0.1:46528 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+13:51:32.714 [XRAY][XRAY] [Xray] 2026/12/28 12:51:32.691838 [Info] [3274546412] app/dispatcher: default route for tcp:149.154.165.136:443
+13:51:32.716 [XRAY][XRAY] [Xray] 2026/12/28 12:51:32.691894 [Info] [3274546412] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:32.719 [XRAY][XRAY] [Xray] 2026/12/28 12:51:32.692724 [Info] [3274546412] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+13:51:41.715 [XRAY][XRAY] [Xray] 2026/12/28 12:51:41.714817 [Info] [3197979429] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+13:51:41.719 [XRAY][XRAY] [Xray] 2026/12/28 12:51:41.715884 [Info] [3197979429] app/dispatcher: default route for tcp:149.154.167.92:443
+13:51:41.721 [XRAY][XRAY] [Xray] 2026/12/28 12:51:41.716013 from tcp:127.0.0.1:46532 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+13:51:41.723 [XRAY][XRAY] [Xray] 2026/12/28 12:51:41.716334 [Info] [3197979429] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:41.725 [XRAY][XRAY] [Xray] 2026/12/28 12:51:41.717022 [Info] [3197979429] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+13:51:44.723 [XRAY][XRAY] [Xray] 2026/12/28 12:51:44.722735 [Info] [631436123] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+13:51:44.728 [XRAY][XRAY] [Xray] 2026/12/28 12:51:44.723846 [Info] [631436123] app/dispatcher: default route for tcp:149.154.165.136:443
+13:51:44.737 [XRAY][XRAY] [Xray] 2026/12/28 12:51:44.723981 from tcp:127.0.0.1:46538 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+13:51:44.741 [XRAY][XRAY] [Xray] 2026/12/28 12:51:44.724357 [Info] [478770827] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+13:51:44.745 [XRAY][XRAY] [Xray] 2026/12/28 12:51:44.725092 from tcp:127.0.0.1:46540 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+13:51:44.749 [XRAY][XRAY] [Xray] 2026/12/28 12:51:44.725204 [Info] [478770827] app/dispatcher: default route for tcp:149.154.165.136:443
+13:51:44.754 [XRAY][XRAY] [Xray] 2026/12/28 12:51:44.725798 [Info] [631436123] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:44.757 [XRAY][XRAY] [Xray] 2026/12/28 12:51:44.725878 [Info] [478770827] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:44.762 [XRAY][XRAY] [Xray] 2026/12/28 12:51:44.726335 [Info] [631436123] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+13:51:44.766 [XRAY][XRAY] [Xray] 2026/12/28 12:51:44.727314 [Info] [478770827] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+13:51:45.708 [XRAY][ERROR] [Xray] 2026/12/28 12:51:45.706021 [Info] [3629132369] transport/internet/splithttp: failed to GET https://proxy.csctvawtfagent.com/vless-sv/ > Get "https://proxy.csctvawtfagent.com/vless-sv/968407d1-e21c-4666-a62c-4b029f0093a7": context canceled
+13:51:45.713 [XRAY][ERROR] [Xray] 2026/12/28 12:51:45.706266 [Info] [3274546412] transport/internet/splithttp: failed to GET https://proxy.csctvawtfagent.com/vless-sv/ > Get "https://proxy.csctvawtfagent.com/vless-sv/bb93d9d9-98fa-43b1-8ded-ca0e1e159584": context canceled
+13:51:49.741 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.736137 [Info] [1578392993] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+13:51:49.746 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.740033 [Info] [1578392993] app/dispatcher: default route for tcp:149.154.167.92:443
+13:51:49.752 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.740196 [Debug] [1578392993] transport/internet/splithttp: XMUX: removing xmuxClient, IsClosed() = true, Running = 2, leftUsage = -1, LeftRequests = 813, UnreusableAt = 2026-12-28 13:30:21.867899938 +0000 UTC m=+2346.664934923
+13:51:49.764 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.740321 [Debug] [1578392993] transport/internet/splithttp: XMUX: removing xmuxClient, IsClosed() = true, Running = 1, leftUsage = -1, LeftRequests = 621, UnreusableAt = 2026-12-28 13:25:10.004427546 +0000 UTC m=+2034.801462724
+13:51:49.768 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.740396 [Debug] [1578392993] transport/internet/splithttp: XMUX: creating xmuxClient because maxConnections was not hit, xmuxClients = 1
+13:51:49.773 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.740433 [Info] [1578392993] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:49.779 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.740458 [Debug] [1578392993] transport/internet: dialing to tcp:188.114.99.0:443
+13:51:49.784 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.740527 from tcp:127.0.0.1:46544 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+13:51:49.789 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.758686 [Info] [3812727641] proxy/socks: TCP Connect request to tcp:dns.google.com:443
+13:51:49.794 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.759171 [Info] [3812727641] app/dispatcher: sniffed domain: dns.google.com
+13:51:49.797 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.759267 [Info] [3812727641] app/dispatcher: default route for tcp:dns.google.com:443
+13:51:49.799 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.759329 [Debug] [3812727641] transport/internet/splithttp: XMUX: creating xmuxClient because maxConnections was not hit, xmuxClients = 2
+13:51:49.806 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.759276 from tcp:127.0.0.1:46550 accepted tcp:dns.google.com:443 [socks-in >> proxy]
+13:51:49.809 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.759754 [Info] [3812727641] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:49.813 [XRAY][XRAY] [Xray] 2026/12/28 12:51:49.760357 [Debug] [3812727641] transport/internet: dialing to tcp:188.114.99.0:443
+13:51:50.014 [XRAY][XRAY] [Xray] 2026/12/28 12:51:50.013576 [Info] [1578392993] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+13:51:50.042 [XRAY][XRAY] [Xray] 2026/12/28 12:51:50.041397 [Info] [3812727641] proxy/vless/outbound: tunneling request to tcp:dns.google.com:443 via 188.114.99.0:443
+13:51:50.726 [XRAY][ERROR] [Xray] 2026/12/28 12:51:50.725645 [Info] [3197979429] transport/internet/splithttp: failed to GET https://proxy.csctvawtfagent.com/vless-sv/ > Get "https://proxy.csctvawtfagent.com/vless-sv/912835e8-284b-4d86-b910-293a2a8dfc48": context canceled
+13:51:52.748 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.747581 [Info] [1482275236] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+13:51:52.762 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.761355 [Info] [1482275236] app/dispatcher: default route for tcp:149.154.167.92:443
+13:51:52.769 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.761502 from tcp:127.0.0.1:46558 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+13:51:52.779 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.761872 [Info] [1482275236] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:52.785 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.762454 [Info] [1482275236] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+13:51:52.789 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.771064 [Info] [3499395053] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+13:51:52.792 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.771655 [Info] [1071838012] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+13:51:52.796 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.771755 [Info] [3499395053] app/dispatcher: default route for tcp:149.154.165.136:443
+13:51:52.800 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.772852 from tcp:127.0.0.1:46564 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+13:51:52.803 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.772940 from tcp:127.0.0.1:46562 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+13:51:52.806 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.773018 [Info] [3499395053] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:52.809 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.773086 [Info] [1071838012] app/dispatcher: default route for tcp:149.154.165.136:443
+13:51:52.813 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.773115 [Info] [1071838012] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:51:52.817 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.773140 [Info] [3499395053] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+13:51:52.820 [XRAY][XRAY] [Xray] 2026/12/28 12:51:52.773553 [Info] [1071838012] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+13:51:53.740 [XRAY][ERROR] [Xray] 2026/12/28 12:51:53.734397 [Info] [631436123] transport/internet/splithttp: failed to GET https://proxy.csctvawtfagent.com/vless-sv/ > Get "https://proxy.csctvawtfagent.com/vless-sv/67a13ff8-7aae-4ffd-b109-ab4492e19d14": context canceled
+13:51:53.750 [XRAY][ERROR] [Xray] 2026/12/28 12:51:53.736674 [Info] [478770827] transport/internet/splithttp: failed to GET https://proxy.csctvawtfagent.com/vless-sv/ > Get "https://proxy.csctvawtfagent.com/vless-sv/9a59f9a6-abc5-4951-a98b-3a0380d129de": context canceled
+13:51:53.755 [XRAY][ERROR] [Xray] 2026/12/28 12:51:53.737122 [Info] [478770827] transport/internet/splithttp: failed to send upload > Post "https://proxy.csctvawtfagent.com/vless-sv/9a59f9a6-abc5-4951-a98b-3a0380d129de/0": context canceled
+13:51:53.759 [XRAY][ERROR] [Xray] 2026/12/28 12:51:53.737711 [Info] [3629132369] transport/internet/splithttp: failed to send upload > Post "https://proxy.csctvawtfagent.com/vless-sv/968407d1-e21c-4666-a62c-4b029f0093a7/0": context canceled
+13:51:53.764 [XRAY][ERROR] [Xray] 2026/12/28 12:51:53.737879 [Info] [307668001] transport/internet/splithttp: failed to send upload > Post "https://proxy.csctvawtfagent.com/vless-sv/7c52cfc0-5e14-4e9b-9ed9-afbbb74d8241/3": context canceled
+13:51:53.770 [XRAY][ERROR] [Xray] 2026/12/28 12:51:53.737979 [Info] [307668001] transport/internet/splithttp: failed to send upload > Post "https://proxy.csctvawtfagent.com/vless-sv/7c52cfc0-5e14-4e9b-9ed9-afbbb74d8241/4": context canceled
+13:52:00.210 [XRAY][XRAY] [Xray] 2026/12/28 12:52:00.207890 [Info] [2058765306] proxy/socks: TCP Connect request to tcp:mozilla.cloudflare-dns.com:443
+13:52:00.215 [XRAY][XRAY] [Xray] 2026/12/28 12:52:00.208215 [Info] [2058765306] app/dispatcher: sniffed domain: mozilla.cloudflare-dns.com
+13:52:00.218 [XRAY][XRAY] [Xray] 2026/12/28 12:52:00.208263 [Info] [2058765306] app/dispatcher: default route for tcp:mozilla.cloudflare-dns.com:443
+13:52:00.221 [XRAY][XRAY] [Xray] 2026/12/28 12:52:00.208661 from tcp:127.0.0.1:46568 accepted tcp:mozilla.cloudflare-dns.com:443 [socks-in >> proxy]
+13:52:00.226 [XRAY][XRAY] [Xray] 2026/12/28 12:52:00.208998 [Debug] [2058765306] transport/internet/splithttp: XMUX: removing xmuxClient, IsClosed() = true, Running = 1, leftUsage = -1, LeftRequests = 797, UnreusableAt = 2026-12-28 13:35:28.694432977 +0000 UTC m=+2653.491467770
+13:52:00.233 [XRAY][XRAY] [Xray] 2026/12/28 12:52:00.209105 [Debug] [2058765306] transport/internet/splithttp: XMUX: creating xmuxClient because maxConnections was not hit, xmuxClients = 2
+13:52:00.238 [XRAY][XRAY] [Xray] 2026/12/28 12:52:00.209146 [Info] [2058765306] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:52:00.244 [XRAY][XRAY] [Xray] 2026/12/28 12:52:00.210623 [Debug] [2058765306] transport/internet: dialing to tcp:188.114.99.0:443
+13:52:00.508 [XRAY][XRAY] [Xray] 2026/12/28 12:52:00.507257 [Info] [2058765306] proxy/vless/outbound: tunneling request to tcp:mozilla.cloudflare-dns.com:443 via 188.114.99.0:443
+13:52:11.745 [XRAY][XRAY] [Xray] 2026/12/28 12:52:11.744837 [Info] [3365307245] proxy/socks: TCP Connect request to tcp:149.154.167.92:5222
+13:52:11.750 [XRAY][XRAY] [Xray] 2026/12/28 12:52:11.745676 [Info] [3365307245] app/dispatcher: default route for tcp:149.154.167.92:5222
+13:52:11.753 [XRAY][XRAY] [Xray] 2026/12/28 12:52:11.745806 from tcp:127.0.0.1:46576 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+13:52:11.757 [XRAY][XRAY] [Xray] 2026/12/28 12:52:11.746044 [Info] [3365307245] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+13:52:11.760 [XRAY][XRAY] [Xray] 2026/12/28 12:52:11.746928 [Info] [3365307245] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:5222 via 188.114.99.0:443
+13:52:19.371 [XRAY][ERROR] [Xray] 2026/12/28 12:52:19.367362 [Info] [1391474525] transport/internet/splithttp: failed to send upload > Post "https://proxy.csctvawtfagent.com/vless-sv/0c331be5-3bc3-4f7c-9241-2b6028a7bd9c/0": http2: client connection lost
+13:52:19.382 [XRAY][ERROR] [Xray] 2026/12/28 12:52:19.367649 [Info] [2962847679] transport/internet/splithttp: failed to send upload > Post "https://proxy.csctvawtfagent.com/vless-sv/2f0f226e-c184-4ddc-9bd9-6de03ab5ef2e/2": http2: client connection lost
+13:52:19.391 [XRAY][ERROR] [Xray] 2026/12/28 12:52:19.367795 [Info] [1112323792] transport/internet/splithttp: failed to send upload > Post "https://proxy.csctvawtfagent.com/vless-sv/ae89969b-6f6f-41a4-8d2b-a1c52efbf461/2": http2: client connection lost
+13:52:19.396 [XRAY][ERROR] [Xray] 2026/12/28 12:52:19.367906 [Info] [3274546412] transport/internet/splithttp: failed to send upload > Post "https://proxy.csctvawtfagent.com/vless-sv/bb93d9d9-98fa-43b1-8ded-ca0e1e159584/0": http2: client connection lost
+13:52:19.402 [XRAY][ERROR] [Xray] 2026/12/28 12:52:19.367997 [Info] [1112323792] transport/internet/splithttp: failed to send upload > Post "https://proxy.csctvawtfagent.com/vless-sv/ae89969b-6f6f-41a4-8d2b-a1c52efbf461/1": http2: client connection lost
+13:52:19.410 [XRAY][ERROR] [Xray] 2026/12/28 12:52:19.368082 [Info] [2962847679] transport/internet/splithttp: failed to send upload > Post "https://proxy.csctvawtfagent.com/vless-sv/2f0f226e-c184-4ddc-9bd9-6de03ab5ef2e/1": http2: client connection lost
+13:52:19.415 [XRAY][ERROR] [Xray] 2026/12/28 12:52:19.368164 [Info] [3197979429] transport/internet/splithttp: failed to send upload > Post "https://proxy.csctvawtfagent.com/vless-sv/912835e8-284b-4d86-b910-293a2a8dfc48/0": http2: client connection lost
+13:52:19.419 [XRAY][ERROR] [Xray] 2026/12/28 12:52:19.368249 [Info] [3197979429] transport/internet/splithttp: failed to send upload > Post "https://proxy.csctvawtfagent.com/vless-sv/912835e8-284b-4d86-b910-293a2a8dfc48/1": http2: client connection lost
+13:52:19.424 [XRAY][ERROR] [Xray] 2026/12/28 12:52:19.368885 [Info] [2962847679] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > http2: client connection lost
+13:52:20.723 [APP][SYSTEM] [System] User requested disconnect
