@@ -142,7 +142,9 @@ class HevTunnelManager(private val cacheDir: File) {
     }
 
     companion object {
-        const val TCP_BUFFER_SIZE_BYTES = 131072
+        // 256 KiB per-session TCP buffer gives ~1.8 MB/s BDP headroom at ~140ms RTT
+        // while staying bounded for low-RAM Android devices.
+        const val TCP_BUFFER_SIZE_BYTES = 262144
         const val CONNECT_TIMEOUT_MS = 15000
     }
 }

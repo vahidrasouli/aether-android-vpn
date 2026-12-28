@@ -150,7 +150,7 @@ class SingBoxTuningTest {
             )
         )
         assertTrue(yaml.contains("mtu: 1500"))
-        assertTrue(yaml.contains("tcp-buffer-size: 131072"))
+        assertTrue(yaml.contains("tcp-buffer-size: 262144"))
         assertTrue(yaml.contains("log-level: 'warn'"))
         assertTrue(yaml.contains("task-stack-size: 81920"))
         assertTrue(yaml.contains("connect-timeout: 15000"))
@@ -1522,14 +1522,20 @@ class SingBoxTuningTest {
 
         // splithttp / xhttp URI gets bounded xmux defaults.
         val xhttpUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=splithttp&security=tls&sni=example.com&path=/api&mode=packet-up"
-        val xhttpOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(xhttpUri).getOrThrow())
-            .getJSONArray("outbounds").getJSONObject(0)
+        val xhttpRoot = JSONObject(XrayConfigBuilder.buildRuntimeConfig(xhttpUri).getOrThrow())
+        val xhttpOut = xhttpRoot.getJSONArray("outbounds").getJSONObject(0)
+        val policyLevel0 = xhttpRoot.getJSONObject("policy").getJSONObject("levels").getJSONObject("0")
+        assertEquals(128, policyLevel0.getInt("bufferSize"))
+        assertEquals(6, policyLevel0.getInt("handshake"))
+        assertEquals(300, policyLevel0.getInt("connIdle"))
         val xmux = xhttpOut.getJSONObject("streamSettings").getJSONObject("xhttpSettings").getJSONObject("xmux")
+        assertEquals(8, xmux.getInt("maxConcurrency"))
         assertEquals(4, xmux.getInt("maxConnections"))
         assertEquals(32, xmux.getInt("cMaxReuseTimes"))
         assertEquals("600-900", xmux.getString("hMaxRequestTimes"))
         assertEquals("1800-3000", xmux.getString("hMaxReusableSecs"))
         assertEquals(30, xmux.getInt("hKeepAlivePeriod"))
+        assertEquals(30, xhttpOut.getJSONObject("streamSettings").getJSONObject("sockopt").getInt("tcpKeepAliveInterval"))
         assertFalse("xhttp should use xmux, not outbound mux", xhttpOut.has("mux"))
 
         // ws URI gets conservative outbound mux defaults.
@@ -1555,22 +1561,25 @@ class SingBoxTuningTest {
         assertFalse("must not inject xmux when extra.xmux is set", xhttpOverrideSettings.has("xmux"))
         assertEquals(1, xhttpOverrideSettings.getJSONObject("extra").getJSONObject("xmux").getInt("maxConnections"))
 
-        // Raw JSON explicit mux=false on ws wins over default.
+        // Raw JSON explicit mux=false on ws + explicit policy/tcpKeepAliveInterval win over defaults.
         val rawWsJson = """
             {
+              "policy": {"levels": {"0": {"bufferSize": 32}}},
               "outbounds": [
                 {
                   "tag": "proxy",
                   "protocol": "vless",
                   "settings": {"address": "example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555"},
-                  "streamSettings": {"network": "ws", "security": "tls"},
+                  "streamSettings": {"network": "ws", "security": "tls", "sockopt": {"tcpKeepAliveInterval": 15}},
                   "mux": {"enabled": false, "concurrency": -1}
                 }
               ]
             }
         """.trimIndent()
-        val rawWsOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(rawWsJson).getOrThrow())
-            .getJSONArray("outbounds").getJSONObject(0)
+        val rawWsRoot = JSONObject(XrayConfigBuilder.buildRuntimeConfig(rawWsJson).getOrThrow())
+        assertEquals(32, rawWsRoot.getJSONObject("policy").getJSONObject("levels").getJSONObject("0").getInt("bufferSize"))
+        val rawWsOut = rawWsRoot.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals(15, rawWsOut.getJSONObject("streamSettings").getJSONObject("sockopt").getInt("tcpKeepAliveInterval"))
         assertFalse("raw JSON explicit mux.enabled=false must win", rawWsOut.getJSONObject("mux").getBoolean("enabled"))
         assertEquals(-1, rawWsOut.getJSONObject("mux").getInt("concurrency"))
     }

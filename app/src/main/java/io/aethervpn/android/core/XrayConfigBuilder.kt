@@ -175,6 +175,7 @@ object XrayConfigBuilder {
                 )
             )
             put("outbounds", outbounds)
+            put("policy", defaultPolicy())
             put(
                 "routing",
                 JSONObject().apply {
@@ -533,7 +534,26 @@ object XrayConfigBuilder {
                 applyConservativeTransportDefaults(primary)
             }
         }
+        if (!root.has("policy")) {
+            root.put("policy", defaultPolicy())
+        }
         root.toString(2)
+    }
+
+    private fun defaultPolicy(): JSONObject = JSONObject().apply {
+        put(
+            "levels",
+            JSONObject().put(
+                "0",
+                JSONObject().apply {
+                    put("bufferSize", DEFAULT_POLICY_BUFFER_SIZE_KB)
+                    put("handshake", DEFAULT_POLICY_HANDSHAKE_SEC)
+                    put("connIdle", DEFAULT_POLICY_CONN_IDLE_SEC)
+                    put("uplinkOnly", DEFAULT_POLICY_UPLINK_ONLY_SEC)
+                    put("downlinkOnly", DEFAULT_POLICY_DOWNLINK_ONLY_SEC)
+                }
+            )
+        )
     }
 
     private fun applyConservativeTransportDefaults(outbound: JSONObject) {
@@ -555,9 +575,16 @@ object XrayConfigBuilder {
                 }
             }
         }
+        val sockopt = streamSettings.optJSONObject("sockopt") ?: JSONObject().also {
+            streamSettings.put("sockopt", it)
+        }
+        if (!sockopt.has("tcpKeepAliveInterval")) {
+            sockopt.put("tcpKeepAliveInterval", DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC)
+        }
     }
 
     private fun defaultXhttpXmux(): JSONObject = JSONObject().apply {
+        put("maxConcurrency", DEFAULT_XMUX_MAX_CONCURRENCY)
         put("maxConnections", DEFAULT_XMUX_MAX_CONNECTIONS)
         put("cMaxReuseTimes", DEFAULT_XMUX_C_MAX_REUSE_TIMES)
         put("hMaxRequestTimes", DEFAULT_XMUX_H_MAX_REQUEST_TIMES)
@@ -570,6 +597,13 @@ object XrayConfigBuilder {
         put("concurrency", DEFAULT_WS_MUX_CONCURRENCY)
     }
 
+    const val DEFAULT_POLICY_BUFFER_SIZE_KB = 128
+    const val DEFAULT_POLICY_HANDSHAKE_SEC = 6
+    const val DEFAULT_POLICY_CONN_IDLE_SEC = 300
+    const val DEFAULT_POLICY_UPLINK_ONLY_SEC = 2
+    const val DEFAULT_POLICY_DOWNLINK_ONLY_SEC = 5
+    const val DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC = 30
+    const val DEFAULT_XMUX_MAX_CONCURRENCY = 8
     const val DEFAULT_XMUX_MAX_CONNECTIONS = 4
     const val DEFAULT_XMUX_C_MAX_REUSE_TIMES = 32
     const val DEFAULT_XMUX_H_MAX_REQUEST_TIMES = "600-900"
