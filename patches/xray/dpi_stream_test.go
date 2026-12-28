@@ -902,8 +902,24 @@ func TestDpiEvasionStreamCoverageECHWithOuterSNI(t *testing.T) {
 		t.Fatalf("decoy mutated or dropped ECH extension bytes")
 	}
 	realFull := append(append([]byte(nil), plan.real...), plan.tail...)
-	// Verify every byte outside outer SNI (incl. full ECH extension) stays present untouched in real plan.
-	if !bytes.Contains(realFull, echOrig) {
+	// Reassemble framed TLS Handshake records in real+tail and verify exact byte-for-byte
+	// inner payload equality (which guarantees ECH and every byte outside outer SNI are untouched).
+	var realPayload []byte
+	for off := 0; off < len(realFull); {
+		if off+tlsRecordHeaderSize > len(realFull) || realFull[off] != tlsRecordHandshake {
+			t.Fatalf("invalid framed record header in real/tail at offset %d", off)
+		}
+		rLen := int(binary.BigEndian.Uint16(realFull[off+3 : off+5]))
+		if off+tlsRecordHeaderSize+rLen > len(realFull) {
+			t.Fatalf("truncated framed record in real/tail at offset %d (len=%d)", off, rLen)
+		}
+		realPayload = append(realPayload, realFull[off+tlsRecordHeaderSize:off+tlsRecordHeaderSize+rLen]...)
+		off += tlsRecordHeaderSize + rLen
+	}
+	if !bytes.Equal(realPayload, hello[tlsRecordHeaderSize:]) {
+		t.Fatalf("real/tail inner handshake payload mismatch: got %d want %d", len(realPayload), len(hello)-tlsRecordHeaderSize)
+	}
+	if !bytes.Contains(realPayload, echOrig) {
 		t.Fatalf("real/tail lost or mutated ECH extension bytes")
 	}
 
