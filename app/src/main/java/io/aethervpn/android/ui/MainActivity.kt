@@ -829,7 +829,7 @@ class MainActivity : AppCompatActivity() {
             dpiTtl = parsedDpi?.ttl?.ifBlank { "-" } ?: "-",
             dpiDrop = parsedDpi?.drop?.ifBlank { "-" } ?: "-",
             dpiDnsRedirect = parsedDpi?.dnsRedirect?.toString() ?: "-",
-            dpiForceStrategy = config.dpiEvasionTuningParams().forceStrategy
+            dpiForceStrategy = cfg.dpiEvasionTuningParams().forceStrategy
         )
     }
 
