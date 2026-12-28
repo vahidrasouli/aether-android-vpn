@@ -999,7 +999,9 @@ class SingBoxTuningTest {
         val inheritStream = JSONObject(inheritJsonStr)
             .getJSONArray("outbounds").getJSONObject(0)
             .getJSONObject("streamSettings")
-        assertFalse(inheritStream.has("sockopt"))
+        val inheritSockopt = inheritStream.getJSONObject("sockopt")
+        assertFalse(inheritSockopt.has("dpiEvasion"))
+        assertEquals(30, inheritSockopt.getInt("tcpKeepAliveInterval"))
 
         // 3. DPI Evasion ON (dns.auto.chatgpt.com) -> emit streamSettings.sockopt.dpiEvasion
         val onConfig = DialDesyncConfig(
