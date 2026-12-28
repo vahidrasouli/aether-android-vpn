@@ -154,6 +154,25 @@ data class DpiEvasionTuningParams(
             else -> DEFAULT_FORCE_STRATEGY
         }
 
+        /**
+         * Pure autosave decision helper for the Debug Tuning force_strategy ChipGroup:
+         * ignores the initial programmatic check() when opening the dialog and skips
+         * redundant writes when the selected value matches the current value.
+         */
+        fun applyForceStrategyAutosave(
+            current: DpiEvasionTuningParams,
+            selectedRaw: String?,
+            isInitializing: Boolean,
+            onPersist: (DpiEvasionTuningParams) -> Unit
+        ): DpiEvasionTuningParams {
+            if (isInitializing) return current
+            val normalized = normalizeForceStrategy(selectedRaw)
+            if (normalized == normalizeForceStrategy(current.forceStrategy)) return current
+            val updated = current.copy(forceStrategy = normalized).clamped()
+            onPersist(updated)
+            return updated
+        }
+
         val DEFAULT = DpiEvasionTuningParams()
     }
 }

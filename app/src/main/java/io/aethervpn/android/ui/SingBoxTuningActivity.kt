@@ -44,6 +44,9 @@ class SingBoxTuningActivity : AppCompatActivity() {
     @Volatile
     private var cachedConfig: VpnConfig? = null
 
+    @Volatile
+    private var configVersion = 0L
+
     private var activeSnackbar: Snackbar? = null
     private var bypassDomainsDebounceJob: Job? = null
     private var tlsFragmentDelayDebounceJob: Job? = null
@@ -367,10 +370,29 @@ class SingBoxTuningActivity : AppCompatActivity() {
     }
 
     private fun showDpiDebugTuningDialog() {
-        val current = (cachedConfig ?: VpnConfig()).dpiEvasionTuningParams()
+        val current = (cachedConfig ?: VpnConfig.load(applicationContext)).dpiEvasionTuningParams()
         val density = resources.displayMetrics.density
         val padH = (20 * density).toInt()
         val padV = (8 * density).toInt()
+
+        var isInitializingDialog = true
+        var isResetting = false
+        var activeParams = current
+
+        fun persistTuningNow(updated: DpiEvasionTuningParams) {
+            val clamped = updated.clamped()
+            val base = cachedConfig ?: VpnConfig.load(applicationContext)
+            val next = base.withDpiEvasionTuning(clamped)
+            activeParams = clamped
+            if (next == base) return
+            configVersion++
+            cachedConfig = next
+            VpnConfig.save(applicationContext, next)
+            binding.tvSbAutoSaveStatus.text = "Saved"
+            binding.tvSbDpiDebugTuningSummary.text = clamped.summaryLabel()
+            syncPresetHighlight(next)
+            notifyReconnectIfVpnActive()
+        }
 
         val scroll = android.widget.ScrollView(this)
         val container = android.widget.LinearLayout(this).apply {
@@ -379,7 +401,14 @@ class SingBoxTuningActivity : AppCompatActivity() {
         }
         scroll.addView(container)
 
-        fun addIntField(label: String, value: Int, range: IntRange): TextInputEditText {
+        val fieldWatchers = mutableListOf<() -> Unit>()
+
+        fun addIntField(
+            label: String,
+            value: Int,
+            range: IntRange,
+            applyValue: (DpiEvasionTuningParams, Int) -> DpiEvasionTuningParams
+        ): TextInputEditText {
             val til = TextInputLayout(this).apply {
                 hint = "$label (${range.first}..${range.last})"
                 setPadding(0, (4 * density).toInt(), 0, 0)
@@ -389,19 +418,34 @@ class SingBoxTuningActivity : AppCompatActivity() {
                 maxLines = 1
                 setText(value.toString())
             }
+            fun commitField(clampOutOfRange: Boolean) {
+                if (isInitializingDialog || isResetting) return
+                val parsed = et.text?.toString()?.trim()?.toIntOrNull() ?: return
+                if (!clampOutOfRange && parsed !in range) return
+                persistTuningNow(applyValue(activeParams, parsed.coerceIn(range)))
+            }
+            et.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) = commitField(clampOutOfRange = false)
+            })
+            et.setOnFocusChangeListener { _, hasFocus ->
+                if (!hasFocus) commitField(clampOutOfRange = true)
+            }
+            fieldWatchers += { commitField(clampOutOfRange = true) }
             til.addView(et)
             container.addView(til)
             return et
         }
 
-        val etSettleFloor = addIntField("Settle floor (ms)", current.settleFloorMs, DpiEvasionTuningParams.SETTLE_FLOOR_MS_RANGE)
-        val etSettleRttPct = addIntField("Settle RTT multiplier (%)", current.settleRttPct, DpiEvasionTuningParams.SETTLE_RTT_PCT_RANGE)
-        val etBurstRx = addIntField("worked() burst RX (bytes)", current.burstRxBytes, DpiEvasionTuningParams.BURST_RX_RANGE)
-        val etBurstTx = addIntField("worked() burst TX (bytes)", current.burstTxBytes, DpiEvasionTuningParams.BURST_TX_RANGE)
-        val etSustRx = addIntField("worked() sustained RX (bytes)", current.sustainedRxBytes, DpiEvasionTuningParams.SUSTAINED_RX_RANGE)
-        val etSustTx = addIntField("worked() sustained TX (bytes)", current.sustainedTxBytes, DpiEvasionTuningParams.SUSTAINED_TX_RANGE)
-        val etPrewarmMax = addIntField("Prewarm max per key", current.prewarmMaxPerKey, DpiEvasionTuningParams.PREWARM_MAX_RANGE)
-        val etPrewarmIdle = addIntField("Prewarm idle TTL (s)", current.prewarmIdleSecs, DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE)
+        addIntField("Settle floor (ms)", current.settleFloorMs, DpiEvasionTuningParams.SETTLE_FLOOR_MS_RANGE) { p, v -> p.copy(settleFloorMs = v) }
+        addIntField("Settle RTT multiplier (%)", current.settleRttPct, DpiEvasionTuningParams.SETTLE_RTT_PCT_RANGE) { p, v -> p.copy(settleRttPct = v) }
+        addIntField("worked() burst RX (bytes)", current.burstRxBytes, DpiEvasionTuningParams.BURST_RX_RANGE) { p, v -> p.copy(burstRxBytes = v) }
+        addIntField("worked() burst TX (bytes)", current.burstTxBytes, DpiEvasionTuningParams.BURST_TX_RANGE) { p, v -> p.copy(burstTxBytes = v) }
+        addIntField("worked() sustained RX (bytes)", current.sustainedRxBytes, DpiEvasionTuningParams.SUSTAINED_RX_RANGE) { p, v -> p.copy(sustainedRxBytes = v) }
+        addIntField("worked() sustained TX (bytes)", current.sustainedTxBytes, DpiEvasionTuningParams.SUSTAINED_TX_RANGE) { p, v -> p.copy(sustainedTxBytes = v) }
+        addIntField("Prewarm max per key", current.prewarmMaxPerKey, DpiEvasionTuningParams.PREWARM_MAX_RANGE) { p, v -> p.copy(prewarmMaxPerKey = v) }
+        addIntField("Prewarm idle TTL (s)", current.prewarmIdleSecs, DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE) { p, v -> p.copy(prewarmIdleSecs = v) }
 
         val strategyLabel = android.widget.TextView(this).apply {
             text = "Force strategy (debug)"
@@ -412,7 +456,7 @@ class SingBoxTuningActivity : AppCompatActivity() {
             isSingleSelection = true
             isSelectionRequired = true
         }
-        var chosenStrategy = DpiEvasionTuningParams.normalizeForceStrategy(current.forceStrategy)
+        val normalizedInitial = DpiEvasionTuningParams.normalizeForceStrategy(current.forceStrategy)
         val idToStrategy = mutableMapOf<Int, String>()
         var initialCheckedId = View.NO_ID
         val strategyChips = listOf("auto" to "Auto", "decoy" to "Decoy", "shard" to "Shard").map { (valKey, label) ->
@@ -422,115 +466,56 @@ class SingBoxTuningActivity : AppCompatActivity() {
                 tag = valKey
                 isCheckable = true
                 isClickable = true
-                setOnClickListener { chosenStrategy = valKey }
+                setOnClickListener {
+                    DpiEvasionTuningParams.applyForceStrategyAutosave(activeParams, valKey, isInitializingDialog || isResetting) { updated ->
+                        persistTuningNow(updated)
+                    }
+                }
             }
             idToStrategy[chip.id] = valKey
-            if (chosenStrategy == valKey) {
+            if (normalizedInitial == valKey) {
                 initialCheckedId = chip.id
             }
             strategyGroup.addView(chip)
             chip
         }
+        strategyGroup.setOnCheckedStateChangeListener { _, checkedIds ->
+            val cid = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
+            val valKey = idToStrategy[cid] ?: return@setOnCheckedStateChangeListener
+            DpiEvasionTuningParams.applyForceStrategyAutosave(activeParams, valKey, isInitializingDialog || isResetting) { updated ->
+                persistTuningNow(updated)
+            }
+        }
         if (initialCheckedId != View.NO_ID) {
             strategyGroup.check(initialCheckedId)
         } else {
             strategyGroup.check(strategyChips.first().id)
-            chosenStrategy = DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY
-        }
-        strategyGroup.setOnCheckedStateChangeListener { _, checkedIds ->
-            val cid = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
-            idToStrategy[cid]?.let { chosenStrategy = it }
         }
         container.addView(strategyGroup)
 
-        val etShardChunkMin = addIntField("Shard chunk min (B)", current.shardChunkMin, DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE)
-        val etShardChunkMax = addIntField("Shard chunk max (B)", current.shardChunkMax, DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE.first..DpiEvasionTuningParams.SHARD_CHUNK_MAX_HI)
-        val etShardDelayMin = addIntField("Shard delay min (ms)", current.shardDelayMinMs, DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE)
-        val etShardDelayMax = addIntField("Shard delay max (ms)", current.shardDelayMaxMs, DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE.first..DpiEvasionTuningParams.SHARD_DELAY_MAX_HI_MS)
-        val etShardBudget = addIntField("Shard pacing budget (ms)", current.shardBudgetMs, DpiEvasionTuningParams.SHARD_BUDGET_MS_RANGE)
-        val etShardMaxSegs = addIntField("Shard max segments", current.shardMaxSegments, DpiEvasionTuningParams.SHARD_MAX_SEGMENTS_RANGE)
+        addIntField("Shard chunk min (B)", current.shardChunkMin, DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE) { p, v -> p.copy(shardChunkMin = v) }
+        addIntField("Shard chunk max (B)", current.shardChunkMax, DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE.first..DpiEvasionTuningParams.SHARD_CHUNK_MAX_HI) { p, v -> p.copy(shardChunkMax = v) }
+        addIntField("Shard delay min (ms)", current.shardDelayMinMs, DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE) { p, v -> p.copy(shardDelayMinMs = v) }
+        addIntField("Shard delay max (ms)", current.shardDelayMaxMs, DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE.first..DpiEvasionTuningParams.SHARD_DELAY_MAX_HI_MS) { p, v -> p.copy(shardDelayMaxMs = v) }
+        addIntField("Shard pacing budget (ms)", current.shardBudgetMs, DpiEvasionTuningParams.SHARD_BUDGET_MS_RANGE) { p, v -> p.copy(shardBudgetMs = v) }
+        addIntField("Shard max segments", current.shardMaxSegments, DpiEvasionTuningParams.SHARD_MAX_SEGMENTS_RANGE) { p, v -> p.copy(shardMaxSegments = v) }
 
-        fun readOr(et: TextInputEditText, fallback: Int): Int =
-            et.text?.toString()?.trim()?.toIntOrNull() ?: fallback
+        // Enable autosave only after initial programmatic check() and field population complete.
+        isInitializingDialog = false
 
         MaterialAlertDialogBuilder(this)
             .setTitle("DPI Evasion Debug Tuning")
-            .setMessage("No-build numeric tuning sent via sockopt.dpiEvasion. Invalid or blank fields keep their current value; out-of-range values are clamped in Go. Debug logs print effective values once per connection.")
+            .setMessage("Changes autosave immediately and are sent via sockopt.dpiEvasion. Out-of-range values clamp on focus loss or close. Debug logs print effective values once per connection.")
             .setView(scroll)
-            .setNegativeButton(R.string.action_cancel, null)
             .setNeutralButton("Reset Defaults") { _, _ ->
-                val d = DpiEvasionTuningParams.DEFAULT
-                val base = cachedConfig ?: VpnConfig.load(applicationContext)
-                val next = base.copy(
-                    sbDpiSettleFloorMs = d.settleFloorMs,
-                    sbDpiSettleRttPct = d.settleRttPct,
-                    sbDpiBurstRxBytes = d.burstRxBytes,
-                    sbDpiBurstTxBytes = d.burstTxBytes,
-                    sbDpiSustainedRxBytes = d.sustainedRxBytes,
-                    sbDpiSustainedTxBytes = d.sustainedTxBytes,
-                    sbDpiPrewarmMaxPerKey = d.prewarmMaxPerKey,
-                    sbDpiPrewarmIdleSecs = d.prewarmIdleSecs,
-                    sbDpiForceStrategy = d.forceStrategy,
-                    sbDpiShardChunkMin = d.shardChunkMin,
-                    sbDpiShardChunkMax = d.shardChunkMax,
-                    sbDpiShardDelayMinMs = d.shardDelayMinMs,
-                    sbDpiShardDelayMaxMs = d.shardDelayMaxMs,
-                    sbDpiShardBudgetMs = d.shardBudgetMs,
-                    sbDpiShardMaxSegments = d.shardMaxSegments
-                )
-                cachedConfig = next
-                VpnConfig.save(applicationContext, next)
-                binding.tvSbAutoSaveStatus.text = "Saved"
-                binding.tvSbDpiDebugTuningSummary.text = d.summaryLabel()
-                syncPresetHighlight(next)
-                notifyReconnectIfVpnActive()
+                isResetting = true
+                persistTuningNow(DpiEvasionTuningParams.DEFAULT)
             }
-            .setPositiveButton(R.string.action_save) { _, _ ->
-                val checkedId = strategyGroup.checkedChipId
-                val finalStrategy = idToStrategy[checkedId]
-                    ?: strategyChips.firstOrNull { it.isChecked }?.tag as? String
-                    ?: chosenStrategy
-                val updated = DpiEvasionTuningParams(
-                    settleFloorMs = readOr(etSettleFloor, current.settleFloorMs),
-                    settleRttPct = readOr(etSettleRttPct, current.settleRttPct),
-                    burstRxBytes = readOr(etBurstRx, current.burstRxBytes),
-                    burstTxBytes = readOr(etBurstTx, current.burstTxBytes),
-                    sustainedRxBytes = readOr(etSustRx, current.sustainedRxBytes),
-                    sustainedTxBytes = readOr(etSustTx, current.sustainedTxBytes),
-                    prewarmMaxPerKey = readOr(etPrewarmMax, current.prewarmMaxPerKey),
-                    prewarmIdleSecs = readOr(etPrewarmIdle, current.prewarmIdleSecs),
-                    forceStrategy = finalStrategy,
-                    shardChunkMin = readOr(etShardChunkMin, current.shardChunkMin),
-                    shardChunkMax = readOr(etShardChunkMax, current.shardChunkMax),
-                    shardDelayMinMs = readOr(etShardDelayMin, current.shardDelayMinMs),
-                    shardDelayMaxMs = readOr(etShardDelayMax, current.shardDelayMaxMs),
-                    shardBudgetMs = readOr(etShardBudget, current.shardBudgetMs),
-                    shardMaxSegments = readOr(etShardMaxSegs, current.shardMaxSegments)
-                ).clamped()
-                val base = cachedConfig ?: VpnConfig.load(applicationContext)
-                val next = base.copy(
-                    sbDpiSettleFloorMs = updated.settleFloorMs,
-                    sbDpiSettleRttPct = updated.settleRttPct,
-                    sbDpiBurstRxBytes = updated.burstRxBytes,
-                    sbDpiBurstTxBytes = updated.burstTxBytes,
-                    sbDpiSustainedRxBytes = updated.sustainedRxBytes,
-                    sbDpiSustainedTxBytes = updated.sustainedTxBytes,
-                    sbDpiPrewarmMaxPerKey = updated.prewarmMaxPerKey,
-                    sbDpiPrewarmIdleSecs = updated.prewarmIdleSecs,
-                    sbDpiForceStrategy = updated.forceStrategy,
-                    sbDpiShardChunkMin = updated.shardChunkMin,
-                    sbDpiShardChunkMax = updated.shardChunkMax,
-                    sbDpiShardDelayMinMs = updated.shardDelayMinMs,
-                    sbDpiShardDelayMaxMs = updated.shardDelayMaxMs,
-                    sbDpiShardBudgetMs = updated.shardBudgetMs,
-                    sbDpiShardMaxSegments = updated.shardMaxSegments
-                )
-                cachedConfig = next
-                VpnConfig.save(applicationContext, next)
-                binding.tvSbAutoSaveStatus.text = "Saved"
-                binding.tvSbDpiDebugTuningSummary.text = updated.summaryLabel()
-                syncPresetHighlight(next)
-                notifyReconnectIfVpnActive()
+            .setPositiveButton("Close", null)
+            .setOnDismissListener {
+                if (!isResetting) {
+                    fieldWatchers.forEach { it() }
+                }
             }
             .show()
     }
@@ -656,9 +641,12 @@ class SingBoxTuningActivity : AppCompatActivity() {
 
     private fun updateConfig(transform: (VpnConfig) -> VpnConfig) {
         lifecycleScope.launch {
+            val startVersion = configVersion
             val base = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@SingBoxTuningActivity) }
-            val updated = transform(base)
-            if (updated == base) return@launch
+            val effectiveBase = if (configVersion != startVersion) cachedConfig ?: base else base
+            val updated = transform(effectiveBase)
+            if (updated == effectiveBase) return@launch
+            configVersion++
             persistConfigAsync(updated)
             syncPresetHighlight(updated)
         }

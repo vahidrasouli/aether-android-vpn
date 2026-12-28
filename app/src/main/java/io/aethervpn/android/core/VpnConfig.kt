@@ -607,6 +607,27 @@ data class VpnConfig(
         shardMaxSegments = sbDpiShardMaxSegments
     ).clamped()
 
+    fun withDpiEvasionTuning(params: DpiEvasionTuningParams): VpnConfig {
+        val c = params.clamped()
+        return copy(
+            sbDpiSettleFloorMs = c.settleFloorMs,
+            sbDpiSettleRttPct = c.settleRttPct,
+            sbDpiBurstRxBytes = c.burstRxBytes,
+            sbDpiBurstTxBytes = c.burstTxBytes,
+            sbDpiSustainedRxBytes = c.sustainedRxBytes,
+            sbDpiSustainedTxBytes = c.sustainedTxBytes,
+            sbDpiPrewarmMaxPerKey = c.prewarmMaxPerKey,
+            sbDpiPrewarmIdleSecs = c.prewarmIdleSecs,
+            sbDpiForceStrategy = c.forceStrategy,
+            sbDpiShardChunkMin = c.shardChunkMin,
+            sbDpiShardChunkMax = c.shardChunkMax,
+            sbDpiShardDelayMinMs = c.shardDelayMinMs,
+            sbDpiShardDelayMaxMs = c.shardDelayMaxMs,
+            sbDpiShardBudgetMs = c.shardBudgetMs,
+            sbDpiShardMaxSegments = c.shardMaxSegments
+        )
+    }
+
     fun effectiveSbSpeedTestUrl(): String =
         sbSpeedTestUrl.trim().ifBlank { DEFAULT_SB_SPEED_TEST_URL }
 

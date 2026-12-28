@@ -1393,4 +1393,34 @@ class SingBoxTuningTest {
             assertEquals("auto", reloaded.resetSingBoxTuningDefaults().sbDpiForceStrategy)
         }
     }
+
+    @Test
+    fun forceStrategyAutosaveOnSelectionGuardsInitialCheck() {
+        var persisted = mutableListOf<String>()
+        var cfg = VpnConfig(sbDpiForceStrategy = "shard")
+        var cur = cfg.dpiEvasionTuningParams()
+
+        // Initial programmatic check() while opening the dialog must NOT persist or overwrite.
+        val afterInit = DpiEvasionTuningParams.applyForceStrategyAutosave(cur, "auto", isInitializing = true) { updated ->
+            persisted += updated.forceStrategy
+            cfg = cfg.withDpiEvasionTuning(updated)
+        }
+        assertEquals("shard", afterInit.forceStrategy)
+        assertEquals("shard", cfg.sbDpiForceStrategy)
+        assertTrue(persisted.isEmpty())
+
+        // Selecting auto, decoy, shard immediately persists each transition; duplicate selection is skipped.
+        for (target in listOf("auto", "auto", "decoy", "shard", "shard")) {
+            cur = DpiEvasionTuningParams.applyForceStrategyAutosave(cur, target, isInitializing = false) { updated ->
+                persisted += updated.forceStrategy
+                cfg = cfg.withDpiEvasionTuning(updated)
+            }
+        }
+        assertEquals(listOf("auto", "decoy", "shard"), persisted)
+        assertEquals("shard", cfg.sbDpiForceStrategy)
+
+        // Persisted JSON reflects the last autosaved selection.
+        val reloaded = VpnConfig.fromBackupJson(cfg.toSafeBackupJson()).getOrThrow()
+        assertEquals("shard", reloaded.sbDpiForceStrategy)
+    }
 }
