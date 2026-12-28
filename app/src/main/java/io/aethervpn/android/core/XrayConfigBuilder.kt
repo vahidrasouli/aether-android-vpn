@@ -585,7 +585,6 @@ object XrayConfigBuilder {
 
     private fun defaultXhttpXmux(): JSONObject = JSONObject().apply {
         put("maxConcurrency", DEFAULT_XMUX_MAX_CONCURRENCY)
-        put("maxConnections", DEFAULT_XMUX_MAX_CONNECTIONS)
         put("cMaxReuseTimes", DEFAULT_XMUX_C_MAX_REUSE_TIMES)
         put("hMaxRequestTimes", DEFAULT_XMUX_H_MAX_REQUEST_TIMES)
         put("hMaxReusableSecs", DEFAULT_XMUX_H_MAX_REUSABLE_SECS)
@@ -604,7 +603,6 @@ object XrayConfigBuilder {
     const val DEFAULT_POLICY_DOWNLINK_ONLY_SEC = 5
     const val DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC = 30
     const val DEFAULT_XMUX_MAX_CONCURRENCY = 8
-    const val DEFAULT_XMUX_MAX_CONNECTIONS = 4
     const val DEFAULT_XMUX_C_MAX_REUSE_TIMES = 32
     const val DEFAULT_XMUX_H_MAX_REQUEST_TIMES = "600-900"
     const val DEFAULT_XMUX_H_MAX_REUSABLE_SECS = "1800-3000"

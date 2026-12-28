@@ -1536,7 +1536,7 @@ class SingBoxTuningTest {
         assertEquals(300, policyLevel0.getInt("connIdle"))
         val xmux = xhttpOut.getJSONObject("streamSettings").getJSONObject("xhttpSettings").getJSONObject("xmux")
         assertEquals(8, xmux.getInt("maxConcurrency"))
-        assertEquals(4, xmux.getInt("maxConnections"))
+        assertFalse("xmux must never contain both maxConnections and maxConcurrency", xmux.has("maxConnections"))
         assertEquals(32, xmux.getInt("cMaxReuseTimes"))
         assertEquals("600-900", xmux.getString("hMaxRequestTimes"))
         assertEquals("1800-3000", xmux.getString("hMaxReusableSecs"))
@@ -1565,7 +1565,9 @@ class SingBoxTuningTest {
             .getJSONArray("outbounds").getJSONObject(0)
             .getJSONObject("streamSettings").getJSONObject("xhttpSettings")
         assertFalse("must not inject xmux when extra.xmux is set", xhttpOverrideSettings.has("xmux"))
-        assertEquals(1, xhttpOverrideSettings.getJSONObject("extra").getJSONObject("xmux").getInt("maxConnections"))
+        val overrideXmux = xhttpOverrideSettings.getJSONObject("extra").getJSONObject("xmux")
+        assertEquals(1, overrideXmux.getInt("maxConnections"))
+        assertFalse("must not add maxConcurrency when user extra.xmux sets maxConnections", overrideXmux.has("maxConcurrency"))
 
         // Raw JSON explicit mux=false on ws + explicit policy/tcpKeepAliveInterval win over defaults.
         val rawWsJson = """
