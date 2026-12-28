@@ -68,8 +68,19 @@ data class DiagnosticSessionMetadata(
     val dpiSni: String = "-",
     val dpiTtl: String = "-",
     val dpiDrop: String = "-",
-    val dpiDnsRedirect: String = "-"
+    val dpiDnsRedirect: String = "-",
+    val dpiForceStrategy: String = "auto"
 ) {
+    fun shortDpiSlug(): String {
+        val strat = DpiEvasionTuningParams.normalizeForceStrategy(dpiForceStrategy)
+        val modeLower = dpiMode.trim().lowercase(Locale.US)
+        return when {
+            strat == "shard" -> "force-shard"
+            strat == "decoy" -> "force-decoy"
+            modeLower == "off" || modeLower.isBlank() || modeLower == "-" -> "off"
+            else -> "auto"
+        }
+    }
     fun shortCoreSlug(): String {
         val lower = coreName.lowercase(Locale.US)
         return when {
@@ -656,7 +667,7 @@ class DiagnosticLogBuffer(
             appendLine("- **Build**: `${meta.buildTag}` (`${meta.versionName}`)")
             appendLine("- **Device**: Android API `${meta.androidApi}` / ABI `${meta.abi}`")
             appendLine("- **Network**: `${meta.networkType}` | iface=`${meta.iface}` | MTU=`${meta.mtu}`")
-            appendLine("- **DPI Evasion Spec**: mode=`${meta.dpiMode}` method=`${meta.dpiMethod}` sni=`${meta.dpiSni}` ttl=`${meta.dpiTtl}` drop=`${meta.dpiDrop}` dns_redirect=`${meta.dpiDnsRedirect}`")
+            appendLine("- **DPI Evasion Spec**: mode=`${meta.dpiMode}` force_strategy=`${meta.dpiForceStrategy}` method=`${meta.dpiMethod}` sni=`${meta.dpiSni}` ttl=`${meta.dpiTtl}` drop=`${meta.dpiDrop}` dns_redirect=`${meta.dpiDnsRedirect}`")
             appendLine("- **Session Start (UTC)**: `${formatUtcIso(startMs)}`")
             appendLine("- **Session End (UTC)**: `${formatUtcIso(nowMs)}`")
             appendLine("- **Duration**: `$durationStr`")

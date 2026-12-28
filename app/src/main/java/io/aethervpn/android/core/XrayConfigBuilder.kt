@@ -66,8 +66,17 @@ object XrayConfigBuilder {
         }
 
         val isChainMode = upstreamSocksPort != null && upstreamSocksPort in 1..65535
-        val effectiveEvasion = if (isChainMode) null else dpiEvasion?.takeIf { it.isActive }
-        val dpiSpec = effectiveEvasion?.let { formatDpiEvasionSpec(it, dpiTuning) }
+        val clampedTuning = dpiTuning.clamped()
+        val effectiveEvasion = when {
+            isChainMode -> null
+            dpiEvasion != null && dpiEvasion.isActive -> dpiEvasion
+            clampedTuning.forceStrategy == "shard" -> DialDesyncConfig(
+                mode = DialDesyncMode.DECOY_SNI,
+                param = DialDesyncConfig.DEFAULT_DECOY_SNI
+            )
+            else -> null
+        }
+        val dpiSpec = effectiveEvasion?.let { formatDpiEvasionSpec(it, clampedTuning) }
         val normalizedLog = normalizeLogLevel(logLevel)
 
         if (trimmed.startsWith("{")) {

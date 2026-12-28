@@ -167,7 +167,8 @@ object LogUploader {
             val buildSlug = meta.buildTag.replace(Regex("[^A-Za-z0-9._-]"), "-")
             val coreSlug = meta.shortCoreSlug()
             val netSlug = meta.shortNetSlug()
-            val folderPath = "logs/$day/${buildSlug}_${coreSlug}_${netSlug}_$stamp"
+            val dpiSlug = meta.shortDpiSlug()
+            val folderPath = "logs/$day/${buildSlug}_${coreSlug}_${netSlug}_${dpiSlug}_$stamp"
             val summaryPath = "$folderPath/summary.md"
             val fullLogPath = "$folderPath/full.log"
 
@@ -175,13 +176,13 @@ object LogUploader {
                 token = cleanToken,
                 path = summaryPath,
                 content = bundle.summaryMarkdown,
-                commitMessage = "diag-log: add summary ($buildSlug/$coreSlug/$netSlug/$stamp)"
+                commitMessage = "diag-log: add summary ($buildSlug/$coreSlug/$netSlug/$dpiSlug/$stamp)"
             )
             val fullLogUrl = putFile(
                 token = cleanToken,
                 path = fullLogPath,
                 content = bundle.fullLog,
-                commitMessage = "diag-log: add full log ($buildSlug/$coreSlug/$netSlug/$stamp)"
+                commitMessage = "diag-log: add full log ($buildSlug/$coreSlug/$netSlug/$dpiSlug/$stamp)"
             )
 
             // Best-effort INDEX.md prepend.

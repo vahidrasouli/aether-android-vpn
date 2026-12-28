@@ -303,7 +303,7 @@ func (c *decoySniConn) sendShardedClientHelloWithHooks(hello []byte, meta stream
 		ttl:     0,
 		hops:    cachedHops,
 		realSid: copyBytes(realSid),
-		sentAt:  hooks.nowFn(),
+		sentAt:  start,
 	}
 	c.attempt.Store(att)
 	logDpiEvasionDiag("shard", "segments=%d prefix_bytes=%d pacing_ms=%d forced=%t",

@@ -1423,4 +1423,74 @@ class SingBoxTuningTest {
         val reloaded = VpnConfig.fromBackupJson(cfg.toSafeBackupJson()).getOrThrow()
         assertEquals("shard", reloaded.sbDpiForceStrategy)
     }
+
+    @Test
+    fun forceShardIndependentOfDecoyOffAndLogIdentity() {
+        val vlessUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls"
+        val decoyOff = DialDesyncConfig(mode = DialDesyncMode.OFF)
+        val forceShard = DpiEvasionTuningParams(forceStrategy = "shard", shardChunkMin = 4, shardBudgetMs = 80)
+
+        // Decoy OFF + force_strategy=shard MUST still emit pre-handshake dpiEvasion spec carrying tuning suffix.
+        val builtShard = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(
+                vlessUri,
+                dpiEvasion = decoyOff,
+                dpiTuning = forceShard
+            ).getOrThrow()
+        )
+        val sockoptShard = builtShard.getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").optJSONObject("sockopt")
+        val shardSpec = sockoptShard?.optString("dpiEvasion").orEmpty()
+        assertTrue("expected non-empty dpiEvasion spec for decoy OFF + force shard", shardSpec.contains("force_strategy=shard"))
+        assertTrue("expected shard tuning params preserved", shardSpec.contains("shard_chunk_min=4") && shardSpec.contains("shard_budget_ms=80"))
+
+        // Decoy OFF + force_strategy=auto keeps dpiEvasion omitted.
+        val builtAutoOff = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(
+                vlessUri,
+                dpiEvasion = decoyOff,
+                dpiTuning = DpiEvasionTuningParams.DEFAULT
+            ).getOrThrow()
+        )
+        val sockoptAutoOff = builtAutoOff.getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").optJSONObject("sockopt")
+        assertTrue(sockoptAutoOff == null || !sockoptAutoOff.has("dpiEvasion"))
+
+        // Chain mode still bypasses dpiEvasion even with force_strategy=shard.
+        val builtChain = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(
+                vlessUri,
+                dpiEvasion = decoyOff,
+                upstreamSocksPort = 10808,
+                dpiTuning = forceShard
+            ).getOrThrow()
+        )
+        val sockoptChain = builtChain.getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").optJSONObject("sockopt")
+        assertTrue(sockoptChain == null || !sockoptChain.has("dpiEvasion"))
+
+        // Log identity slugs & summary.md line include force_strategy.
+        val baseMeta = DiagnosticSessionMetadata(
+            buildTag = "v1.1.0-debug-b267",
+            versionName = "1.1.0",
+            coreName = "Xray",
+            coreVersion = "v26.12.22",
+            tunnelChain = "Xray Only",
+            outboundProtocol = "vless",
+            profileLabel = "test",
+            androidApi = 35,
+            abi = "arm64-v8a",
+            networkType = "wifi",
+            iface = "wlan0",
+            mtu = 1500
+        )
+        assertEquals("off", baseMeta.copy(dpiMode = "off", dpiForceStrategy = "auto").shortDpiSlug())
+        assertEquals("auto", baseMeta.copy(dpiMode = "auto.chatgpt.com", dpiForceStrategy = "auto").shortDpiSlug())
+        assertEquals("force-decoy", baseMeta.copy(dpiMode = "auto.chatgpt.com", dpiForceStrategy = "decoy").shortDpiSlug())
+        assertEquals("force-shard", baseMeta.copy(dpiMode = "off", dpiForceStrategy = "shard").shortDpiSlug())
+
+        val buf = DiagnosticLogBuffer(startAsyncConsumer = false)
+        val bundle = buf.buildBundle(baseMeta.copy(dpiMode = "off", dpiForceStrategy = "shard"))
+        assertTrue("summary.md must include force_strategy=shard", bundle.summaryMarkdown.contains("force_strategy=`shard`"))
+    }
 }
