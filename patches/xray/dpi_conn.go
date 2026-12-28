@@ -1371,7 +1371,7 @@ func (c *decoySniConn) startConfirmedProgressTimer(att *decoyAttempt, window tim
 }
 
 func (c *decoySniConn) isForcedStrategy() bool {
-	fs := c.effectiveTuning().forceStrategy
+	fs := normalizeForceStrategy(c.tuning.forceStrategy)
 	return fs == dpiForceStrategyDecoy || fs == dpiForceStrategyShard || fs == dpiForceStrategyCombo
 }
 
