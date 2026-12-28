@@ -297,7 +297,7 @@ func TestDpiEvasionShortCleanRealCloseIsWinNoEscalation(t *testing.T) {
 }
 
 func TestDpiEvasionPlannerColdStartAlwaysDecoyNeverFrag(t *testing.T) {
-	dc := newTTLCache()
+	dc := newTTLCache(dpiEvasionDropCacheMax)
 	dpiEvasionPlanner.reset()
 	host := "203.0.113.42"
 	_, iface, netType := currentNetContext()
