@@ -1,0 +1,7 @@
+21:42:01.581 [HYBRID][TUNNEL] [Chain] TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (tcp+tls)
+21:42:01.616 [XRAY][DPI_EVASION] [Xray] Starting xray-core on 127.0.0.1:1825 [dpiEvasion=Decoy SNI (chatgpt.com, swap, TTL 10)] [iface=wlan0 netType=wifi epoch=1]
+21:42:01.679 [XRAY][XRAY] [Xray] Xray 26.12.22 (Xray, Penetrates Everything.) 26.12.22 (go1.27.5 android/arm64)
+21:42:01.688 [XRAY][XRAY] [Xray] A unified platform for anti-censorship.
+21:42:01.692 [XRAY][XRAY] [Xray] 2026/12/28 20:42:01.679762 [Info] infra/conf/serial: Reading config: &{Name:/data/user/0/io.aethervpn.android/files/xray/xray-config.json Format:json}
+21:42:01.695 [XRAY][ERROR] [Xray] Failed to start: main: failed to load config files: [/data/user/0/io.aethervpn.android/files/xray/xray-config.json] > infra/conf: failed to build outbound config with tag proxy > infra/conf: failed to build stream settings for outbound detour > infra/conf: Failed to build XHTTP config. > infra/conf: maxConnections cannot be specified together with maxConcurrency
+21:42:01.735 [XRAY][ERROR] [System] Error: IllegalStateException: xray-core exited prematurely (code 23) (SingBoxEngineManager.kt:180)
