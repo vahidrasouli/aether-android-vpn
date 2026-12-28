@@ -1264,29 +1264,20 @@ func (dc *ttlCache) pickDropWithHopsForSNIMode(host, sni, cfgDrop string, cfgTtl
 	if usePlanner {
 		plannerKey = makePlannerKey(iface, netType, host, ipv6)
 		if e.drop == "" && !dc.isStruckLocked(e, "ttl") {
-			seedCands := []string{
-				plannerStrategyDecoy,
-				plannerStrategyFrag,
-				plannerStrategyFragTCP,
-				plannerStrategyShard,
-				plannerStrategyCombo,
-			}
-			if md5OK {
-				seedCands = append(seedCands, plannerStrategyMD5)
-			}
-			if seeded, reason, activeCD, ok := dpiEvasionPlanner.seedWinner(plannerKey, seedCands); ok {
+			// Cold-start opener is decoy only; frag/shard/combo never cold-start.
+			if seeded, reason, activeCD, ok := dpiEvasionPlanner.seedWinner(plannerKey, []string{plannerStrategyDecoy}); ok {
 				plannerSeeded = true
 				plannerReason = reason
 				plannerActiveCD = activeCD
 				if seeded == plannerStrategyDecoy {
 					e.drop = "ttl"
-				} else {
-					e.drop = seeded
 				}
 			} else {
 				plannerReason = reason
 				plannerActiveCD = activeCD
 			}
+		} else if e.drop == "frag" || e.drop == "frag_tcp" || e.drop == "shard" || e.drop == "combo" || e.drop == "md5" {
+			plannerReason = "escalated"
 		}
 	}
 	hops = e.hops
@@ -1392,15 +1383,20 @@ func (dc *ttlCache) pickDropWithHopsForSNIMode(host, sni, cfgDrop string, cfgTtl
 		hops = e.hops
 	}
 	if usePlanner {
-		chosenStrat := plannerStrategyForDrop(chosenDrop)
 		if plannerReason == "" {
 			if plannerSeeded {
 				plannerReason = "seeded_winner"
-			} else {
+			} else if chosenDrop == "ttl" || chosenDrop == "ipopt" {
 				plannerReason = "cold_start"
+			} else {
+				plannerReason = "escalated"
 			}
 		}
-		dpiEvasionPlanner.logDecision(plannerKey, chosenStrat, plannerReason, plannerActiveCD)
+		// Invariant: cold_start must always choose decoy (never frag/shard/combo).
+		if plannerReason == "cold_start" && chosenDrop != "ttl" && chosenDrop != "ipopt" {
+			chosenDrop = "ttl"
+		}
+		dpiEvasionPlanner.logDecision(plannerKey, plannerStrategyForDrop(chosenDrop), plannerReason, plannerActiveCD)
 	}
 	logDpiEvasionDiag("ttl-pick",
 		"host=%s sni=%s drop=%s cfg_ttl=%d measured=%d ceiling=%d cached_ttl=%d eof_fails=%d final_eff_ttl=%d src=%s",

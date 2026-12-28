@@ -66,12 +66,10 @@ const (
 	dpiEvasionChurnMaxFailRxBytes = 65536
 	dpiEvasionFailWindow              = 12 * time.Second
 	dpiEvasionFailWindowThreshold     = 2
-	// Two-tier post-handshake progress thresholds calibrated from device logs:
+	// Two-tier post-handshake progress thresholds calibrated from b274 device logs:
 	//   - High-water burst (immediate worked()): rx >= 16 KiB AND tx >= 4 KiB.
-	//   - Sustained low-traffic/idle WebSocket (b245 Wi-Fi opener evidence:
-	//     rx 8.6-11.7 KB, tx 2.8-4.6 KB, dur 1.7-5.3s, zero bad-MAC):
-	//     rx >= 6 KiB AND tx >= 2.5 KiB with observed post-confirmation delta
-	//     over >= 1s (or after a timer extension).
+	//   - Sustained low-traffic/short WS/splithttp (b274 logs: rx 4463-5983, tx 2292-6052,
+	//     match=real): rx >= 4 KiB AND tx >= 2 KiB.
 	// Stalled cellular handshake flights (b237/b243 evidence: rx ~3.3 KB,
 	// tx ~2.0 KB then stall) stay strictly below both tiers and still escalate.
 	dpiEvasionConfirmedMinRxBytes     = 16384
@@ -80,10 +78,10 @@ const (
 	dpiEvasionConfirmedMinTxBytes     = 4096
 	dpiEvasionConfirmedMinTxMin       = 1024
 	dpiEvasionConfirmedMinTxMax       = 65536
-	dpiEvasionConfirmedLowRxBytes     = 6144
+	dpiEvasionConfirmedLowRxBytes     = 4096
 	dpiEvasionConfirmedLowRxMin       = 1024
 	dpiEvasionConfirmedLowRxMax       = 65536
-	dpiEvasionConfirmedLowTxBytes     = 2560
+	dpiEvasionConfirmedLowTxBytes     = 2048
 	dpiEvasionConfirmedLowTxMin       = 512
 	dpiEvasionConfirmedLowTxMax       = 32768
 	dpiEvasionConfirmedLowMinAge      = 1 * time.Second

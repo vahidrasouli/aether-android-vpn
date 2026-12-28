@@ -9,8 +9,8 @@ import (
 )
 
 func TestDpiEvasionPlannerOutcomeClassification(t *testing.T) {
-	const sustRx int64 = 16384
-	const sustTx int64 = 4096
+	const sustRx int64 = 4096
+	const sustTx int64 = 2048
 
 	// Worked always classifies as win.
 	if got := classifyPlannerOutcome("real", sustRx, sustTx, sustRx, sustTx, true, false, false, false); got != plannerOutcomeWin {
@@ -34,12 +34,16 @@ func TestDpiEvasionPlannerOutcomeClassification(t *testing.T) {
 	if got := classifyPlannerOutcome("neither", 0, 0, sustRx, sustTx, false, false, false, true); got != plannerOutcomeHandshakeFail {
 		t.Fatalf("non-real err -> got %q want %q", got, plannerOutcomeHandshakeFail)
 	}
-	// Short clean close (no err, no alert, not reached, not a stall) -> not a fail.
+	// Short clean close (no err, no alert, not reached, non-real) -> not a fail.
 	if got := classifyPlannerOutcome("", 0, 0, sustRx, sustTx, false, false, false, false); got != plannerOutcomeShortCleanClose {
 		t.Fatalf("short clean close -> got %q want %q", got, plannerOutcomeShortCleanClose)
 	}
-	if got := classifyPlannerOutcome("real", sustRx, sustTx, sustRx, sustTx, false, false, false, false); got != plannerOutcomeShortCleanClose {
-		t.Fatalf("match=real sustained rx clean close -> got %q want %q", got, plannerOutcomeShortCleanClose)
+	// b274 device evidence: match=real + clean close + rx>=4096 -> win.
+	if got := classifyPlannerOutcome("real", 4463, 2292, sustRx, sustTx, false, false, false, false); got != plannerOutcomeWin {
+		t.Fatalf("rx=4463 tx=2292 match=real clean close -> got %q want %q", got, plannerOutcomeWin)
+	}
+	if got := classifyPlannerOutcome("real", 5983, 6052, sustRx, sustTx, false, false, false, false); got != plannerOutcomeWin {
+		t.Fatalf("rx=5983 tx=6052 match=real clean close -> got %q want %q", got, plannerOutcomeWin)
 	}
 }
 
@@ -240,5 +244,73 @@ func TestDpiEvasionPlannerForcedBypass(t *testing.T) {
 	}
 	if dpiEvasionPlanner.isCoolingDown(key, plannerStrategyShard) {
 		t.Fatalf("forced strategy must not create planner cooldown")
+	}
+}
+
+func TestDpiEvasionShortCleanRealCloseIsWinNoEscalation(t *testing.T) {
+	cases := []struct {
+		name string
+		rx   int64
+		tx   int64
+		host string
+	}{
+		{"b274_short_4463_2292", 4463, 2292, "198.51.100.11"},
+		{"b274_short_5983_6052", 5983, 6052, "198.51.100.12"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dpiEvasionDropCache.reset()
+			dpiEvasionPlanner.reset()
+			c := &decoySniConn{
+				host:          tc.host,
+				allowFallback: true,
+				openedAt:      time.Now().Add(-300 * time.Millisecond),
+			}
+			att := &decoyAttempt{host: tc.host, sni: "example.com", drop: "ttl", ttl: 10, hops: 14}
+			c.attempt.Store(att)
+			c.handshakeConfirmed.Store(true)
+			c.lastMatch.Store("real")
+			c.rxBytes.Store(tc.rx)
+			c.txBytes.Store(tc.tx)
+
+			_ = c.Close()
+
+			if !c.workedRecorded.Load() || !c.shortCleanWin.Load() {
+				t.Fatalf("expected short clean real close (rx=%d tx=%d) to record win", tc.rx, tc.tx)
+			}
+			if c.sslFailLogged.Load() || c.failureRecorded.Load() {
+				t.Fatalf("short clean real close must not log ssl-fail or record failure")
+			}
+			if bypass, reason := dpiEvasionDropCache.shouldBypassPlain(tc.host, "auto"); bypass {
+				t.Fatalf("short clean real close must not trigger fallback-plain (%s)", reason)
+			}
+			pKey := currentPlannerKey(tc.host, false)
+			dpiEvasionPlanner.mu.Lock()
+			s := dpiEvasionPlanner.entries[pKey].strategies[plannerStrategyDecoy]
+			dpiEvasionPlanner.mu.Unlock()
+			if s.wins < 1 || s.fails != 0 || s.stallFails != 0 || s.lastOutcome != plannerOutcomeWin {
+				t.Fatalf("planner must record win only: wins=%v fails=%v stallFails=%v last=%q",
+					s.wins, s.fails, s.stallFails, s.lastOutcome)
+			}
+		})
+	}
+}
+
+func TestDpiEvasionPlannerColdStartAlwaysDecoyNeverFrag(t *testing.T) {
+	dc := newTTLCache()
+	dpiEvasionPlanner.reset()
+	host := "203.0.113.42"
+	_, iface, netType := currentNetContext()
+	pKey := makePlannerKey(iface, netType, host, false)
+
+	// Even if frag/shard/combo have >=3 consecutive wins, cold_start MUST still choose decoy (ttl).
+	for _, strat := range []string{plannerStrategyFrag, plannerStrategyShard, plannerStrategyCombo} {
+		for i := 0; i < 4; i++ {
+			dpiEvasionPlanner.recordOutcome(pKey, strat, plannerOutcomeWin)
+		}
+	}
+	drop, _, _ := dc.pickDropWithHopsForSNIMode(host, "example.com", "auto", 10, false, true, true)
+	if drop != "ttl" {
+		t.Fatalf("cold_start must always choose decoy (ttl), never %q", drop)
 	}
 }

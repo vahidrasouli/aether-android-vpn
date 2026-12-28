@@ -177,6 +177,9 @@ func classifyPlannerOutcome(match string, rx, tx, sustainedRx, sustainedTx int64
 		if rx < sustainedRx {
 			return plannerOutcomeStall
 		}
+		if !hasErr {
+			return plannerOutcomeWin
+		}
 		return plannerOutcomeShortCleanClose
 	}
 	if hasErr {

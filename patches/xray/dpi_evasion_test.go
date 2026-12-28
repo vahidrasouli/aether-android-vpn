@@ -541,8 +541,8 @@ func TestDpiEvasionTuningSettleHelpersAndEffectiveLog(t *testing.T) {
 		"settle_rtt_pct=40",
 		"burst_rx=16384",
 		"burst_tx=4096",
-		"sustained_rx=6144",
-		"sustained_tx=2560",
+		"sustained_rx=4096",
+		"sustained_tx=2048",
 		"prewarm_max=1",
 		"prewarm_idle_s=5",
 	} {

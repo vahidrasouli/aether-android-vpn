@@ -826,6 +826,7 @@ type decoySniConn struct {
 	connTraceLogged atomic.Bool
 	failureRecorded atomic.Bool
 	plannerRecorded atomic.Bool
+	shortCleanWin   atomic.Bool
 	sawAlert      atomic.Bool
 	lastMatch     atomic.Value
 	phase         atomic.Int32
@@ -1313,6 +1314,33 @@ func (c *decoySniConn) recordPlannerOutcome(att *decoyAttempt, hasErr bool) {
 	dpiEvasionPlanner.recordOutcome(currentPlannerKey(att.host, c.ipv6), strat, outcome)
 }
 
+func (c *decoySniConn) isShortCleanRealClose() bool {
+	if !c.handshakeConfirmed.Load() || c.reached.Load() || c.sawAlert.Load() {
+		return false
+	}
+	match, _ := c.lastMatch.Load().(string)
+	if match != "real" {
+		return false
+	}
+	t := c.effectiveTuning()
+	return c.rxBytes.Load() >= t.sustainedRx
+}
+
+func (c *decoySniConn) recordShortCleanWin(att *decoyAttempt, reason string) bool {
+	if att == nil || !c.isShortCleanRealClose() {
+		return false
+	}
+	c.shortCleanWin.Store(true)
+	if !c.workedRecorded.CompareAndSwap(false, true) {
+		c.recordPlannerOutcome(att, false)
+		return true
+	}
+	c.stopVerdictTimer()
+	dpiEvasionDropCache.workedWithReasonSource(att.host, att.drop, att.ttl, reason, c.fromPrewarm.Load())
+	c.recordPlannerOutcome(att, false)
+	return true
+}
+
 func (c *decoySniConn) maybeRecordWorked(att *decoyAttempt, reason string) bool {
 	if att == nil || c.reached.Load() || c.sawAlert.Load() || !c.hasSustainedProgress() {
 		return false
@@ -1674,6 +1702,10 @@ func (c *decoySniConn) Close() error {
 				if !c.workedRecorded.Load() && c.hasSustainedProgress() && !c.reached.Load() && !c.sawAlert.Load() {
 					c.maybeRecordWorked(att, "sustained_close")
 					traceStage = "confirmed_close"
+				} else if !c.workedRecorded.Load() && c.recordShortCleanWin(att, "short_clean_close") {
+					closeReason = "short_clean_close"
+					traceStage = "short_clean_close"
+					traceErr = "clean_close"
 				} else if !c.workedRecorded.Load() && !c.reached.Load() {
 					durMs := int64(0)
 					if !c.openedAt.IsZero() {
@@ -1696,7 +1728,7 @@ func (c *decoySniConn) Close() error {
 		if currentDpiLogLevel() >= dpiLogDebug {
 			c.emitConnTrace(traceStage, traceErr)
 		}
-		if !c.openedAt.IsZero() && !c.coveragePassthrough.Load() {
+		if !c.openedAt.IsZero() && !c.coveragePassthrough.Load() && !c.shortCleanWin.Load() {
 			durMs := time.Since(c.openedAt).Milliseconds()
 			unhealthy := !c.handshakeConfirmed.Load() || !c.workedRecorded.Load() || c.sslFailLogged.Load() || c.reached.Load()
 			if (durMs <= dpiEvasionChurnMaxFailDurMs || unhealthy) && c.RemoteAddr() != nil {
@@ -1724,6 +1756,10 @@ func (c *decoySniConn) handlePostReadError(err error) {
 		}
 	} else if c.handshakeConfirmed.Load() && !c.workedRecorded.Load() && !c.reached.Load() && att != nil {
 		c.stopVerdictTimer()
+		if errors.Is(err, io.EOF) && !isRST && c.recordShortCleanWin(att, "short_clean_eof") {
+			c.emitConnTrace("short_clean_close", "clean_eof")
+			return
+		}
 		shortConfirmed = true
 		durMs := int64(0)
 		if !c.openedAt.IsZero() {

@@ -119,8 +119,8 @@ data class DpiEvasionTuningParams(
         const val DEFAULT_SETTLE_RTT_PCT = 25
         const val DEFAULT_BURST_RX_BYTES = 16384
         const val DEFAULT_BURST_TX_BYTES = 4096
-        const val DEFAULT_SUSTAINED_RX_BYTES = 6144
-        const val DEFAULT_SUSTAINED_TX_BYTES = 2560
+        const val DEFAULT_SUSTAINED_RX_BYTES = 4096
+        const val DEFAULT_SUSTAINED_TX_BYTES = 2048
         const val DEFAULT_PREWARM_MAX_PER_KEY = 1
         const val DEFAULT_PREWARM_IDLE_SECS = 5
 
