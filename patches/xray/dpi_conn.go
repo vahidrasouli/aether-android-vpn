@@ -571,7 +571,7 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 			streamTimeout: dpiStreamCollectTimeout,
 		}
 	case dpiEvasionTcpOob, dpiEvasionTtl:
-		if cfg.tuning.forceStrategy == dpiForceStrategyShard {
+		if cfg.tuning.forceStrategy == dpiForceStrategyShard || cfg.tuning.forceStrategy == dpiForceStrategyCombo {
 			logDpiEvasionDiag("coverage", "reason=step_desync_no_parser action=passthrough")
 		}
 		logDpiEvasionThrottled("wrap-step", "wrapped tcp=%v mode=%s steps=%d",
@@ -1129,6 +1129,11 @@ func (c *decoySniConn) writeStream(p []byte) (int, error) {
 			cachedHops := c.cachedHops
 			c.stateMu.Unlock()
 			_, ferr = c.sendShardedClientHello(hello, meta, cachedHops, true)
+		} else if c.effectiveTuning().forceStrategy == dpiForceStrategyCombo {
+			c.stateMu.Lock()
+			cachedHops := c.cachedHops
+			c.stateMu.Unlock()
+			_, ferr = c.sendComboClientHelloWithHooks(hello, meta, cachedHops, true, defaultShardHooks(), nil)
 		} else {
 			_, ferr = c.writeDirect(hello)
 		}
@@ -2166,6 +2171,15 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 		c.coveragePassthrough.Store(true)
 		c.fastPath.Store(true)
 		c.logFamilyCoverage("unknown", "shard_no_stream_meta", "passthrough")
+		return c.writeAllUnderlying(p)
+	}
+	if curDrop == "combo" && c.effectiveTuning().forceStrategy != dpiForceStrategyDecoy {
+		if c.streamHasMeta.Load() {
+			return c.sendComboClientHelloWithHooks(p[skip:], c.streamMeta, cachedHops, false, defaultShardHooks(), nil)
+		}
+		c.coveragePassthrough.Store(true)
+		c.fastPath.Store(true)
+		c.logFamilyCoverage("unknown", "combo_no_stream_meta", "passthrough")
 		return c.writeAllUnderlying(p)
 	}
 	if curDrop == "ipopt" && c.ipv6 {

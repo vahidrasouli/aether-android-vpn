@@ -1490,9 +1490,26 @@ class SingBoxTuningTest {
         assertEquals("auto", baseMeta.copy(dpiMode = "auto.chatgpt.com", dpiForceStrategy = "auto").shortDpiSlug())
         assertEquals("force-decoy", baseMeta.copy(dpiMode = "auto.chatgpt.com", dpiForceStrategy = "decoy").shortDpiSlug())
         assertEquals("force-shard", baseMeta.copy(dpiMode = "off", dpiForceStrategy = "shard").shortDpiSlug())
+        assertEquals("force-combo", baseMeta.copy(dpiMode = "off", dpiForceStrategy = "combo").shortDpiSlug())
+
+        // Decoy OFF + force_strategy=combo emits base decoy_sni spec carrying tuning suffix.
+        val forceCombo = DpiEvasionTuningParams(forceStrategy = "combo", shardChunkMin = 5, shardBudgetMs = 90)
+        val builtCombo = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(
+                vlessUri,
+                dpiEvasion = decoyOff,
+                dpiTuning = forceCombo
+            ).getOrThrow()
+        )
+        val comboSpec = builtCombo.getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").optJSONObject("sockopt")?.optString("dpiEvasion").orEmpty()
+        assertTrue("expected non-empty dpiEvasion spec for decoy OFF + force combo", comboSpec.contains("force_strategy=combo"))
+        assertTrue("expected combo shard params preserved", comboSpec.contains("shard_chunk_min=5") && comboSpec.contains("shard_budget_ms=90"))
 
         val buf = DiagnosticLogBuffer(startAsyncConsumer = false)
         val bundle = buf.buildBundle(baseMeta.copy(dpiMode = "off", dpiForceStrategy = "shard"))
         assertTrue("summary.md must include force_strategy=shard", bundle.summaryMarkdown.contains("force_strategy=`shard`"))
+        val comboBundle = buf.buildBundle(baseMeta.copy(dpiMode = "off", dpiForceStrategy = "combo"))
+        assertTrue("summary.md must include force_strategy=combo", comboBundle.summaryMarkdown.contains("force_strategy=`combo`"))
     }
 }

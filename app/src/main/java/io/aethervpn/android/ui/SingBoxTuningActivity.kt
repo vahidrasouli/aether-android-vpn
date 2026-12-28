@@ -459,7 +459,7 @@ class SingBoxTuningActivity : AppCompatActivity() {
         val normalizedInitial = DpiEvasionTuningParams.normalizeForceStrategy(current.forceStrategy)
         val idToStrategy = mutableMapOf<Int, String>()
         var initialCheckedId = View.NO_ID
-        val strategyChips = listOf("auto" to "Auto", "decoy" to "Decoy", "shard" to "Shard").map { (valKey, label) ->
+        val strategyChips = listOf("auto" to "Auto", "decoy" to "Decoy", "shard" to "Shard", "combo" to "Combo").map { (valKey, label) ->
             val chip = com.google.android.material.chip.Chip(this).apply {
                 id = View.generateViewId()
                 text = label

@@ -76,6 +76,7 @@ data class DiagnosticSessionMetadata(
         val modeLower = dpiMode.trim().lowercase(Locale.US)
         return when {
             strat == "shard" -> "force-shard"
+            strat == "combo" -> "force-combo"
             strat == "decoy" -> "force-decoy"
             modeLower == "off" || modeLower.isBlank() || modeLower == "-" -> "off"
             else -> "auto"

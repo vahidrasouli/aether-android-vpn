@@ -151,6 +151,7 @@ data class DpiEvasionTuningParams(
         fun normalizeForceStrategy(raw: String?): String = when (raw?.trim()?.lowercase()) {
             "decoy" -> "decoy"
             "shard" -> "shard"
+            "combo" -> "combo"
             else -> DEFAULT_FORCE_STRATEGY
         }
 

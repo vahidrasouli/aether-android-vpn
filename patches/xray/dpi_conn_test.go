@@ -815,6 +815,18 @@ func TestDpiEvasionReadErrorShortConfirmedCloseEscalatesToPlain(t *testing.T) {
 	}
 	_ = runReadFail("shard").Close()
 	_ = runReadFail("shard").Close()
+	dpiEvasionDropCache.mu.RLock()
+	eCombo, _ := dpiEvasionDropCache.entryLocked(host)
+	dropAfterShard := ""
+	if eCombo != nil {
+		dropAfterShard = eCombo.drop
+	}
+	dpiEvasionDropCache.mu.RUnlock()
+	if dropAfterShard != "combo" {
+		t.Fatalf("expected second short confirmed close on shard to escalate to combo, got %q", dropAfterShard)
+	}
+	_ = runReadFail("combo").Close()
+	_ = runReadFail("combo").Close()
 	if dpiEvasionMD5Supported() {
 		dpiEvasionDropCache.mu.RLock()
 		e, _ := dpiEvasionDropCache.entryLocked(host)
@@ -824,7 +836,7 @@ func TestDpiEvasionReadErrorShortConfirmedCloseEscalatesToPlain(t *testing.T) {
 		}
 		dpiEvasionDropCache.mu.RUnlock()
 		if dropAfter != "md5" {
-			t.Fatalf("expected second short confirmed close on shard with md5 supported to escalate to md5, got %q", dropAfter)
+			t.Fatalf("expected second short confirmed close on combo with md5 supported to escalate to md5, got %q", dropAfter)
 		}
 		_ = runReadFail("md5").Close()
 		_ = runReadFail("md5").Close()
@@ -895,6 +907,8 @@ func TestDpiEvasionConfirmedStalledTimerEscalatesWithoutClose(t *testing.T) {
 	c4b := runStalled("frag_tcp")
 	c3s := runStalled("shard")
 	c4s := runStalled("shard")
+	c3c := runStalled("combo")
+	c4c := runStalled("combo")
 	if dpiEvasionMD5Supported() {
 		c5 := runStalled("md5")
 		c6 := runStalled("md5")
@@ -912,6 +926,8 @@ func TestDpiEvasionConfirmedStalledTimerEscalatesWithoutClose(t *testing.T) {
 	c4b.stopVerdictTimer()
 	c3s.stopVerdictTimer()
 	c4s.stopVerdictTimer()
+	c3c.stopVerdictTimer()
+	c4c.stopVerdictTimer()
 
 	// Healthy sustained connection cancels the timer and must NOT escalate.
 	healthyHost := "104.18.32.54"

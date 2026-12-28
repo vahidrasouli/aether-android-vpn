@@ -70,7 +70,7 @@ object XrayConfigBuilder {
         val effectiveEvasion = when {
             isChainMode -> null
             dpiEvasion != null && dpiEvasion.isActive -> dpiEvasion
-            clampedTuning.forceStrategy == "shard" -> DialDesyncConfig(
+            clampedTuning.forceStrategy == "shard" || clampedTuning.forceStrategy == "combo" -> DialDesyncConfig(
                 mode = DialDesyncMode.DECOY_SNI,
                 param = DialDesyncConfig.DEFAULT_DECOY_SNI
             )

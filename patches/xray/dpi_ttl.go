@@ -1247,7 +1247,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 			e.hops = pHops
 			e.ttl = pTTL
 			e.guessed = true
-			// Decoy is the opener: never seed escalation-only frag/frag_tcp/shard as the first strategy on startup.
+			// Decoy is the opener: never seed escalation-only frag/frag_tcp/shard/combo as the first strategy on startup.
 			if pDrop == "ttl" || (pDrop == "ipopt" && !ipv6) || (pDrop == "md5" && md5OK) {
 				e.drop = pDrop
 			}
@@ -1320,6 +1320,8 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 		chosenDrop = "frag_tcp"
 	} else if e.drop == "shard" && !dc.isStruckLocked(e, "shard") {
 		chosenDrop = "shard"
+	} else if e.drop == "combo" && !dc.isStruckLocked(e, "combo") {
+		chosenDrop = "combo"
 	} else if !dc.isStruckLocked(e, "ttl") && (e.drop == "" || e.drop == "ttl") {
 		chosenDrop = "ttl"
 	} else if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
@@ -2131,7 +2133,7 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 		return "plain", usedTtl, false, false, false
 	}
 	// Do not let a stale in-flight ttl short close downgrade an already escalated strategy.
-	if curDrop == "ttl" && (e.drop == "ipopt" || e.drop == "frag" || e.drop == "frag_tcp" || e.drop == "shard" || e.drop == "md5") {
+	if curDrop == "ttl" && (e.drop == "ipopt" || e.drop == "frag" || e.drop == "frag_tcp" || e.drop == "shard" || e.drop == "combo" || e.drop == "md5") {
 		cur := e.drop
 		dc.mu.Unlock()
 		return cur, e.ttl, false, false, false
@@ -2205,6 +2207,23 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 	}
 	if curDrop == "shard" {
 		e.struck["shard"] = true
+		if !dc.isStruckLocked(e, "combo") {
+			e.drop = "combo"
+			dc.mu.Unlock()
+			return "combo", e.ttl, true, false, false
+		}
+		if md5OK && !dc.isStruckLocked(e, "md5") {
+			e.drop = "md5"
+			dc.mu.Unlock()
+			return "md5", e.ttl, true, false, false
+		}
+		e.ttlVerified = false
+		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)
+		dc.mu.Unlock()
+		return "plain", e.ttl, true, true, false
+	}
+	if curDrop == "combo" {
+		e.struck["combo"] = true
 		if md5OK && !dc.isStruckLocked(e, "md5") {
 			e.drop = "md5"
 			dc.mu.Unlock()

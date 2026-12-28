@@ -300,7 +300,113 @@ func TestDpiEvasionShardTuningParseClampAndNeverSeededFirst(t *testing.T) {
 	}()
 
 	drop, _, _ := dpiEvasionDropCache.pickDropWithHopsForSNI("198.51.100.77", "seed.example.test", "auto", 10, false, false)
-	if drop == "shard" {
-		t.Fatalf("shard must never be seeded as cold-start opener")
+	if drop == "shard" || drop == "combo" {
+		t.Fatalf("shard/combo must never be seeded as cold-start opener, got %q", drop)
+	}
+}
+
+func TestDpiEvasionComboOrderingECHNoSNIAndStallTimer(t *testing.T) {
+	// 1. Combo ordering (decoy strictly before sharded tail), ECH preservation, byte-exact reassembly, exact tx.
+	hello := wrapTLSRecord(0x03, buildSyntheticClientHelloBody("combo.example.test", true, true, 64))
+	echOrig := findExtSlice(t, hello, dpiStreamExtECH)
+	if len(echOrig) == 0 {
+		t.Fatalf("fixture missing ECH extension")
+	}
+	var p clientHelloStreamParser
+	_, _, _, meta := p.Feed(hello)
+
+	base := newShardRecordConn()
+	var events []string
+	var decoyPlanUsed decoyPlan
+	hooks := shardHooks{
+		nowFn: time.Now,
+		sleepFn: func(time.Duration, time.Time, func() bool) error {
+			events = append(events, "sleep")
+			return nil
+		},
+		randIntn: func(int) int { return 0 },
+	}
+	c := &decoySniConn{
+		Conn:          base,
+		host:          "198.51.100.40",
+		sni:           "decoy.test",
+		method:        "swap",
+		drop:          "ttl",
+		ttl:           10,
+		openedAt:      time.Now(),
+		streamEnabled: true,
+	}
+	decoyFn := func(pl decoyPlan, drop string, ttl int) (string, tcpBaseline, bool, bool, int64, int64, bool, error) {
+		events = append(events, "decoy:"+drop)
+		decoyPlanUsed = pl
+		if len(base.written()) != 0 {
+			t.Fatalf("expected decoy opener strictly before any shard writes")
+		}
+		return "memfd+ttl", tcpBaseline{}, false, true, 1, 1, false, nil
+	}
+	sent, err := c.sendComboClientHelloWithHooks(hello, meta, 12, true, hooks, decoyFn)
+	c.stopVerdictTimer()
+	if err != nil {
+		t.Fatalf("sendComboClientHelloWithHooks: %v", err)
+	}
+	if len(events) == 0 || events[0] != "decoy:ttl" {
+		t.Fatalf("expected decoy:ttl first, got %v", events)
+	}
+	if len(decoyPlanUsed.decoy) != len(decoyPlanUsed.real) || !bytes.Contains(decoyPlanUsed.decoy, echOrig) {
+		t.Fatalf("combo decoy plan length mismatch or ECH mutated")
+	}
+	if !bytes.Equal(base.written(), decoyPlanUsed.tail) {
+		t.Fatalf("combo sharded tail bytes mismatch")
+	}
+	wantTotal := len(decoyPlanUsed.real) + len(decoyPlanUsed.tail)
+	if sent != wantTotal || c.txBytes.Load() != int64(wantTotal) {
+		t.Fatalf("combo tx mismatch: sent=%d tx=%d want=%d", sent, c.txBytes.Load(), wantTotal)
+	}
+	if att := c.attempt.Load(); att == nil || att.drop != "combo" {
+		t.Fatalf("expected attempt.drop=combo, got %+v", att)
+	}
+
+	// 2. No-SNI passthrough on combo.
+	noSNI := wrapTLSRecord(0x03, buildSyntheticClientHelloBody("", false, false, 0))
+	var p2 clientHelloStreamParser
+	_, _, _, metaNoSNI := p2.Feed(noSNI)
+	nb := newShardRecordConn()
+	cn := &decoySniConn{Conn: nb, openedAt: time.Now()}
+	if n, err := cn.sendComboClientHelloWithHooks(noSNI, metaNoSNI, 0, true, hooks, decoyFn); err != nil || n != len(noSNI) {
+		t.Fatalf("combo no-SNI: n=%d err=%v", n, err)
+	}
+	if cn.attempt.Load() != nil || !bytes.Equal(nb.written(), noSNI) {
+		t.Fatalf("expected combo no-SNI byte-exact passthrough without attempt")
+	}
+
+	// 3. Stall verdict timer fires, logs ssl-fail, records verdictDone, and closes conn.
+	sb := newShardRecordConn()
+	cs := &decoySniConn{Conn: sb, host: "198.51.100.41", sni: "decoy.test", openedAt: time.Now()}
+	attStall := &decoyAttempt{host: "198.51.100.41", sni: "decoy.test", drop: "combo", ttl: 10, sentAt: time.Now()}
+	cs.attempt.Store(attStall)
+	cs.startStallVerdictTimer(attStall, 20*time.Millisecond)
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) && !cs.sslFailLogged.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !cs.sslFailLogged.Load() || !cs.verdictDone.Load() || !sb.closed.Load() {
+		t.Fatalf("expected stall timer to set sslFailLogged=%v verdictDone=%v closed=%v", cs.sslFailLogged.Load(), cs.verdictDone.Load(), sb.closed.Load())
+	}
+
+	// 4. force_strategy=combo parses cleanly and combo is never cold-start seeded.
+	kv := map[string]string{"force_strategy": "COMBO"}
+	got := applyDpiEvasionTuningKV(defaultDpiEvasionTuning(), kv)
+	if got.forceStrategy != "combo" {
+		t.Fatalf("forceStrategy=%q want combo", got.forceStrategy)
+	}
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() { dpiEvasionDropCache = origCache }()
+	dpiEvasionDropCache.mu.Lock()
+	_, _ = dpiEvasionDropCache.recordGoodProfileLocked("wlan0", "wifi", 12, 9, "combo")
+	dpiEvasionDropCache.mu.Unlock()
+	drop, _, _ := dpiEvasionDropCache.pickDropWithHopsForSNI("198.51.100.88", "seed.example.test", "auto", 10, false, false)
+	if drop == "combo" {
+		t.Fatalf("combo must never be seeded as cold-start opener")
 	}
 }

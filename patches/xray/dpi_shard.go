@@ -14,6 +14,7 @@ const (
 	dpiForceStrategyAuto  = "auto"
 	dpiForceStrategyDecoy = "decoy"
 	dpiForceStrategyShard = "shard"
+	dpiForceStrategyCombo = "combo"
 
 	dpiShardChunkMinDef    = 3
 	dpiShardChunkMinLo     = 1
@@ -92,6 +93,8 @@ func normalizeForceStrategy(raw string) string {
 		return dpiForceStrategyDecoy
 	case dpiForceStrategyShard:
 		return dpiForceStrategyShard
+	case dpiForceStrategyCombo:
+		return dpiForceStrategyCombo
 	default:
 		return dpiForceStrategyAuto
 	}
@@ -306,7 +309,269 @@ func (c *decoySniConn) sendShardedClientHelloWithHooks(hello []byte, meta stream
 		sentAt:  start,
 	}
 	c.attempt.Store(att)
+	c.startStallVerdictTimer(att, dpiEvasionVerdictWindow)
 	logDpiEvasionDiag("shard", "segments=%d prefix_bytes=%d pacing_ms=%d forced=%t",
 		len(sizes), prefixEnd, pacingMs, forced)
 	return written, nil
 }
+
+// sendShardedBytesWithHooks writes data[0:prefixLen] using the Phase B shard
+// planner/pacing loop and data[prefixLen:] in one untouched write. Shared by
+// both shard-only and combo paths (zero duplicated segmentation logic).
+func (c *decoySniConn) sendShardedBytesWithHooks(data []byte, prefixLen int, hooks shardHooks) (written int, segments int, pacingMs int64, err error) {
+	if len(data) == 0 {
+		return 0, 0, 0, nil
+	}
+	if prefixLen <= 0 || prefixLen > len(data) {
+		prefixLen = len(data)
+	}
+	if hooks.nowFn == nil {
+		hooks.nowFn = time.Now
+	}
+	if hooks.sleepFn == nil {
+		hooks.sleepFn = defaultShardSleep
+	}
+	if hooks.randIntn == nil {
+		hooks.randIntn = defaultShardHooks().randIntn
+	}
+	ct := c.effectiveTuning()
+	sizes, delays := planShardSegments(prefixLen, ct, hooks)
+
+	oldNoDelay := -1
+	if raw, rerr := c.SyscallConn(); rerr == nil && raw != nil {
+		_ = raw.Control(func(fd uintptr) {
+			if v, e := unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NODELAY); e == nil && v == 0 {
+				oldNoDelay = 0
+				_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NODELAY, 1)
+			}
+		})
+		defer func() {
+			if oldNoDelay == 0 && !c.closed.Load() {
+				_ = raw.Control(func(fd uintptr) {
+					_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NODELAY, 0)
+				})
+			}
+		}()
+	}
+
+	start := hooks.nowFn()
+	budgetDeadline := time.Time{}
+	if ct.shardBudgetMs > 0 {
+		budgetDeadline = start.Add(time.Duration(ct.shardBudgetMs) * time.Millisecond)
+	}
+	extDL := c.currentWriteDeadline()
+	stopPacing := false
+
+	for i, segLen := range sizes {
+		seg := data[written : written+segLen]
+		n, werr := c.writeAllUnderlying(seg)
+		written += n
+		if werr != nil {
+			c.setStreamStickyErr(werr)
+			return written, len(sizes), hooks.nowFn().Sub(start).Milliseconds(), werr
+		}
+		if i < len(delays) && !stopPacing && delays[i] > 0 {
+			now := hooks.nowFn()
+			if !budgetDeadline.IsZero() && !now.Before(budgetDeadline) {
+				stopPacing = true
+				continue
+			}
+			d := delays[i]
+			if !budgetDeadline.IsZero() {
+				rem := budgetDeadline.Sub(now)
+				if rem <= 0 {
+					stopPacing = true
+					continue
+				}
+				if d > rem {
+					d = rem
+				}
+			}
+			if serr := hooks.sleepFn(d, extDL, c.closed.Load); serr != nil {
+				c.setStreamStickyErr(serr)
+				return written, len(sizes), hooks.nowFn().Sub(start).Milliseconds(), serr
+			}
+		}
+	}
+
+	if written < len(data) {
+		n, werr := c.writeAllUnderlying(data[written:])
+		written += n
+		if werr != nil {
+			c.setStreamStickyErr(werr)
+			return written, len(sizes), hooks.nowFn().Sub(start).Milliseconds(), werr
+		}
+	}
+	return written, len(sizes), hooks.nowFn().Sub(start).Milliseconds(), nil
+}
+
+type comboDecoySendFn func(plan decoyPlan, curDrop string, curTtl int) (path string, base tcpBaseline, hasBase bool, queued bool, swapMs int64, settleMs int64, settleCapped bool, err error)
+
+// sendComboClientHelloWithHooks runs the decoy swap opener first (synchronous
+// ordering and settle unchanged), then shards plan.tail via the Phase B shard
+// engine (reusing planShardSegments). Records one attempt with drop="combo".
+func (c *decoySniConn) sendComboClientHelloWithHooks(
+	hello []byte,
+	meta streamHelloMeta,
+	cachedHops int,
+	forced bool,
+	hooks shardHooks,
+	decoySend comboDecoySendFn,
+) (int, error) {
+	if hooks.nowFn == nil {
+		hooks.nowFn = time.Now
+	}
+	if !meta.hasSNI {
+		c.coveragePassthrough.Store(true)
+		c.fastPath.Store(true)
+		reason := "no_sni"
+		if meta.hasECH {
+			reason = "no_sni_ech"
+		}
+		c.logCoverageEvent(meta.hasECH, meta.hasSNI, reason, "passthrough")
+		return c.writeAllUnderlying(hello)
+	}
+	c.stateMu.Lock()
+	curDrop := c.drop
+	curTtl := c.ttl
+	c.stateMu.Unlock()
+	if curDrop == "" || curDrop == "shard" || curDrop == "combo" || curDrop == "frag" || curDrop == "frag_tcp" {
+		curDrop = "ttl"
+	}
+	if curTtl < 1 || curTtl > 255 {
+		curTtl = dpiEvasionDefaultTtl
+	}
+	if curDrop == "ipopt" && c.ipv6 {
+		c.coveragePassthrough.Store(true)
+		c.fastPath.Store(true)
+		c.logFamilyCoverage("ipv6", "ipopt_unsupported", "passthrough")
+		return c.writeAllUnderlying(hello)
+	}
+
+	plan, ok := buildDecoyPlan(hello, c.method, c.sni, c.rawHex, c.fresh)
+	if !ok {
+		return c.fallback(hello, plan.why)
+	}
+	if plan.why != "" && c.strict {
+		return c.fallback(hello, "strict rejected fallback to "+plan.how+": "+plan.why)
+	}
+
+	decoySid, _ := tlsSessionID(plan.decoy, tlsHandshakeClientHello)
+	realSid, _ := tlsSessionID(plan.real, tlsHandshakeClientHello)
+	tStart := hooks.nowFn()
+	att := &decoyAttempt{
+		host:     c.host,
+		sni:      c.sni,
+		realSni:  c.sni,
+		drop:     "combo",
+		path:     "combo",
+		ttl:      curTtl,
+		hops:     cachedHops,
+		decoyLen: len(plan.decoy),
+		decoySid: copyBytes(decoySid),
+		realSid:  copyBytes(realSid),
+		sentAt:   tStart,
+	}
+	c.attempt.Store(att)
+
+	if decoySend == nil {
+		raw, rerr := c.SyscallConn()
+		if rerr != nil {
+			c.attempt.Store(nil)
+			return c.fallback(hello, "no socket: "+rerr.Error())
+		}
+		decoySend = func(p decoyPlan, drop string, ttl int) (string, tcpBaseline, bool, bool, int64, int64, bool, error) {
+			return sendDecoyAndSwapCtxWithTuning(c.currentWriteDeadline(), c.closed.Load, raw, c.host, p.real, p.decoy, drop, ttl, c.ipv6, c.effectiveTuning())
+		}
+	}
+
+	path, base, hasBase, queued, swapMs, settleMs, settleCapped, err := decoySend(plan, curDrop, curTtl)
+	attDone := *att
+	if path != "" {
+		attDone.path = path + "+shard"
+	}
+	attDone.swapMs = swapMs
+	attDone.settleMs = settleMs
+	attDone.settleCapped = settleCapped
+	if hasBase {
+		attDone.base = base
+		attDone.hasBaseline = true
+	}
+	if err != nil {
+		if !queued {
+			c.attempt.Store(nil)
+			return c.fallback(hello, err.Error())
+		}
+		c.attempt.Store(&attDone)
+		c.setStreamStickyErr(err)
+		c.emitSSLFail(&attDone, err, false)
+		c.stopVerdictTimer()
+		_ = c.Close()
+		return 0, err
+	}
+	c.attempt.Store(&attDone)
+	statSent.Add(1)
+	sent := len(plan.real)
+	c.txBytes.Add(int64(len(plan.real)))
+
+	tailSegs := 0
+	var tailPaceMs int64
+	if len(plan.tail) > 0 {
+		tn, segs, pMs, terr := c.sendShardedBytesWithHooks(plan.tail, len(plan.tail), hooks)
+		sent += tn
+		tailSegs = segs
+		tailPaceMs = pMs
+		if terr != nil {
+			c.setStreamStickyErr(terr)
+			return sent, terr
+		}
+	}
+
+	c.phase.Store(1)
+	c.startStallVerdictTimer(&attDone, dpiEvasionVerdictWindow)
+	logDpiEvasionDiag("shard", "segments=%d prefix_bytes=%d pacing_ms=%d forced=%t",
+		tailSegs, len(plan.tail), tailPaceMs, forced)
+	return sent, nil
+}
+
+// startStallVerdictTimer arms a single reusable time.AfterFunc on verdictTimer
+// for shard/combo attempts. If the attempt stalls with no sustained progress, it
+// logs one Debug comp=stall line, records failure via emitSSLFail, and closes.
+func (c *decoySniConn) startStallVerdictTimer(att *decoyAttempt, window time.Duration) {
+	if att == nil || c.closed.Load() || c.workedRecorded.Load() || c.reached.Load() || c.verdictDone.Load() {
+		return
+	}
+	if window <= 0 {
+		window = dpiEvasionVerdictWindow
+	}
+	c.stopVerdictTimer()
+	t := time.AfterFunc(window, func() {
+		c.verdictTimer.Store(nil)
+		if c.closed.Load() || c.workedRecorded.Load() || c.reached.Load() {
+			return
+		}
+		if c.hasSustainedProgress() {
+			c.maybeRecordWorked(att, "stall_timer_progress")
+			return
+		}
+		if !c.verdictDone.CompareAndSwap(false, true) {
+			return
+		}
+		logDpiEvasionDiag("stall", "drop=%s rx=%d tx=%d",
+			att.drop, c.rxBytes.Load(), c.txBytes.Load())
+		c.emitSSLFail(att, osErrStallTimeout, false)
+		_ = c.Close()
+	})
+	c.verdictTimer.Store(t)
+	if c.closed.Load() || c.workedRecorded.Load() || c.reached.Load() || c.verdictDone.Load() {
+		c.stopVerdictTimer()
+	}
+}
+
+var osErrStallTimeout = &stallTimeoutError{}
+
+type stallTimeoutError struct{}
+
+func (*stallTimeoutError) Error() string   { return "stall timeout" }
+func (*stallTimeoutError) Timeout() bool   { return true }
+func (*stallTimeoutError) Temporary() bool { return true }
