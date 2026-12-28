@@ -519,6 +519,21 @@ func (p *clientHelloStreamParser) consumeScratchExt(data []byte, want int) int {
 	return n
 }
 
+// classifyStreamCoverage maps Phase A streamHelloMeta to the single-source
+// coverage decision for Phase A2 (no second ClientHello parse).
+func classifyStreamCoverage(meta streamHelloMeta) (reason, action string) {
+	switch {
+	case meta.hasECH && meta.hasSNI:
+		return "ech_outer", "decoy"
+	case meta.hasECH && !meta.hasSNI:
+		return "no_sni_ech", "passthrough"
+	case !meta.hasSNI:
+		return "no_sni", "passthrough"
+	default:
+		return "", "decoy"
+	}
+}
+
 // --- Pooled first-flight buffer ---
 
 var dpiStreamBufPool = sync.Pool{

@@ -374,19 +374,17 @@ func splitTlsRecords(data []byte, cuts ...int) [][]byte {
 }
 
 // fragmentClientHelloRecords splits a TLS ClientHello into multiple small TLS
-// Handshake records across the SNI hostname (or body midpoint fallback) with
-// zero decoy bytes, preserving the exact inner handshake byte stream.
+// Handshake records strictly across the outer SNI hostname with zero decoy
+// bytes, preserving the exact inner handshake byte stream. Returns nil when
+// outer SNI is absent so ECH / no-SNI hellos are never cut at an arbitrary
+// body midpoint.
 func fragmentClientHelloRecords(data []byte) (records [][]byte, cuts []int, sniStart, sniEnd int, sniOK bool) {
 	if len(data) <= tlsRecordHeaderSize+16 || data[0] != tlsRecordHandshake {
 		return nil, nil, 0, 0, false
 	}
 	cuts, sniStart, sniEnd, sniOK = clientHelloSNICuts(data, fragMaxSNISegments)
 	if !sniOK {
-		recLen := int(binary.BigEndian.Uint16(data[3:5]))
-		if recLen < 16 || tlsRecordHeaderSize+recLen > len(data) {
-			return nil, nil, 0, 0, false
-		}
-		cuts = []int{tlsRecordHeaderSize + recLen/2}
+		return nil, nil, 0, 0, false
 	}
 	records = splitTlsRecords(data, cuts...)
 	if len(records) < 2 {
@@ -430,6 +428,21 @@ func (c *decoySniConn) sendFragmentedClientHello(p []byte, skip, cachedHops int)
 	hello := p[skip:]
 	realSid, _ := tlsSessionID(hello, 0x01)
 	records, cuts, sniStart, sniEnd, sniOK := fragmentClientHelloRecords(hello)
+	if !sniOK {
+		c.coveragePassthrough.Store(true)
+		c.fastPath.Store(true)
+		ech := c.streamHasMeta.Load() && c.streamMeta.hasECH
+		reason := "no_sni"
+		if ech {
+			reason = "no_sni_ech"
+		}
+		c.logCoverageEvent(ech, false, reason, "passthrough")
+		n, err := c.writeAllUnderlying(hello)
+		if err != nil {
+			return skip + n, err
+		}
+		return len(p), nil
+	}
 	var delayTotal time.Duration
 	if len(records) < 2 {
 		n, err := c.Conn.Write(hello)
@@ -476,18 +489,16 @@ func (c *decoySniConn) sendFragmentedClientHello(p []byte, skip, cachedHops int)
 }
 
 // segmentClientHelloRaw splits the exact raw ClientHello bytes (no added TLS
-// record headers, zero decoy bytes) at ascending cuts inside the SNI hostname.
+// record headers, zero decoy bytes) at ascending cuts strictly inside the outer
+// SNI hostname. Returns nil when outer SNI is absent so ECH / no-SNI hellos are
+// never cut at an arbitrary body midpoint.
 func segmentClientHelloRaw(data []byte) (segs [][]byte, cuts []int, sniStart, sniEnd int, sniOK bool) {
 	if len(data) <= tlsRecordHeaderSize+16 || data[0] != tlsRecordHandshake {
 		return nil, nil, 0, 0, false
 	}
 	cuts, sniStart, sniEnd, sniOK = clientHelloSNICuts(data, fragMaxSNISegments)
 	if !sniOK {
-		recLen := int(binary.BigEndian.Uint16(data[3:5]))
-		if recLen < 16 || tlsRecordHeaderSize+recLen > len(data) {
-			return nil, nil, 0, 0, false
-		}
-		cuts = []int{tlsRecordHeaderSize + recLen/2}
+		return nil, nil, 0, 0, false
 	}
 	prev := 0
 	for _, cut := range cuts {
@@ -517,6 +528,21 @@ func (c *decoySniConn) sendTcpSegmentedClientHello(p []byte, skip, cachedHops in
 	hello := p[skip:]
 	realSid, _ := tlsSessionID(hello, 0x01)
 	segs, cuts, sniStart, sniEnd, sniOK := segmentClientHelloRaw(hello)
+	if !sniOK {
+		c.coveragePassthrough.Store(true)
+		c.fastPath.Store(true)
+		ech := c.streamHasMeta.Load() && c.streamMeta.hasECH
+		reason := "no_sni"
+		if ech {
+			reason = "no_sni_ech"
+		}
+		c.logCoverageEvent(ech, false, reason, "passthrough")
+		n, err := c.writeAllUnderlying(hello)
+		if err != nil {
+			return skip + n, err
+		}
+		return len(p), nil
+	}
 	var delayTotal time.Duration
 	if len(segs) < 2 {
 		n, err := c.Conn.Write(hello)
@@ -738,6 +764,9 @@ func findTlsSniSpan(b []byte) (start, end int, ok bool) {
 		extType := int(binary.BigEndian.Uint16(b[p : p+2]))
 		extLen := int(binary.BigEndian.Uint16(b[p+2 : p+4]))
 		if extType == 0 {
+			if p+tlsSniNameLenOffset+2 > min(extEnd, limit) {
+				return 0, 0, false
+			}
 			nameLen := int(binary.BigEndian.Uint16(b[p+tlsSniNameLenOffset : p+tlsSniNameLenOffset+2]))
 			nameStart := p + tlsSniNameOffset
 			if nameLen > 0 && nameStart+nameLen <= limit {

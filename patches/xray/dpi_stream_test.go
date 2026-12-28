@@ -754,3 +754,264 @@ func TestDpiEvasionStreamPoolBufferZeroed(t *testing.T) {
 	}
 	putStreamBuf(bp2)
 }
+
+// --- Phase A2: ECH / no-SNI / malformed extension coverage tests ---
+
+func findExtSlice(t *testing.T, hello []byte, targetType uint16) []byte {
+	t.Helper()
+	p, extEnd := helloExtensionsOffsets(hello)
+	for q := p + 2; q+tlsExtensionHeaderSize <= extEnd; {
+		et := binary.BigEndian.Uint16(hello[q : q+2])
+		el := int(binary.BigEndian.Uint16(hello[q+2 : q+4]))
+		if et == targetType {
+			return hello[q : q+tlsExtensionHeaderSize+el]
+		}
+		q += tlsExtensionHeaderSize + el
+	}
+	return nil
+}
+
+func TestDpiEvasionStreamCoverageNoSNIAndECHWithoutOuterSNI(t *testing.T) {
+	cases := []struct {
+		name       string
+		withECH    bool
+		wantReason string
+	}{
+		{name: "no_sni", withECH: false, wantReason: "no_sni"},
+		{name: "no_sni_ech", withECH: true, wantReason: "no_sni_ech"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hello := wrapTLSRecord(0x03, buildSyntheticClientHelloBody("", true, tc.withECH, 16))
+			orig := append([]byte(nil), hello...)
+			beforeFallback := statFallback.Value()
+
+			// Clear churn state for deterministic assertion.
+			dpiEvasionChurnMu.Lock()
+			clear(dpiEvasionChurnTable)
+			dpiEvasionChurnMu.Unlock()
+
+			base := newStreamFakeConn()
+			c := &decoySniConn{
+				Conn:          base,
+				host:          "198.51.100.10",
+				sni:           "example.test",
+				method:        "swap",
+				drop:          "ttl",
+				ttl:           10,
+				openedAt:      time.Now(),
+				streamEnabled: true,
+				streamTimeout: dpiStreamCollectTimeout,
+			}
+
+			// Feed in two splits through real production path (streamFlusher == nil).
+			if n, err := c.Write(hello[:17]); err != nil || n != 17 {
+				t.Fatalf("part1: n=%d err=%v", n, err)
+			}
+			if n, err := c.Write(hello[17:]); err != nil || n != len(hello)-17 {
+				t.Fatalf("part2: n=%d err=%v", n, err)
+			}
+			if !c.streamHasMeta.Load() {
+				t.Fatalf("expected streamHasMeta=true")
+			}
+			if rsn, act := classifyStreamCoverage(c.streamMeta); rsn != tc.wantReason || act != "passthrough" {
+				t.Fatalf("classifyStreamCoverage=(%q,%q) want (%q,passthrough)", rsn, act, tc.wantReason)
+			}
+			if !c.coveragePassthrough.Load() || !c.fastPath.Load() {
+				t.Fatalf("expected coveragePassthrough=true and fastPath=true")
+			}
+			if c.attempt.Load() != nil {
+				t.Fatalf("expected nil decoyAttempt on passthrough")
+			}
+			if !bytes.Equal(base.written(), orig) {
+				t.Fatalf("passthrough output mismatch: got %d want %d", len(base.written()), len(orig))
+			}
+			if c.txBytes.Load() != int64(len(orig)) {
+				t.Fatalf("txBytes=%d want %d", c.txBytes.Load(), len(orig))
+			}
+			if statFallback.Value() != beforeFallback {
+				t.Fatalf("statFallback incremented on %s passthrough", tc.name)
+			}
+			if err := c.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			dpiEvasionChurnMu.Lock()
+			churnLen := len(dpiEvasionChurnTable)
+			dpiEvasionChurnMu.Unlock()
+			if churnLen != 0 {
+				t.Fatalf("expected zero churn entries on %s passthrough close, got %d", tc.name, churnLen)
+			}
+
+			// Verify frag/frag_tcp refuse midpoint cuts when outer SNI is absent.
+			if recs, _, _, _, ok := fragmentClientHelloRecords(hello); ok || recs != nil {
+				t.Fatalf("expected fragmentClientHelloRecords to refuse %s", tc.name)
+			}
+			if segs, _, _, _, ok := segmentClientHelloRaw(hello); ok || segs != nil {
+				t.Fatalf("expected segmentClientHelloRaw to refuse %s", tc.name)
+			}
+			capFrag := newStreamFakeConn()
+			cf := &decoySniConn{Conn: capFrag, openedAt: time.Now()}
+			if n, err := cf.sendFragmentedClientHello(hello, 0, 0); err != nil || n != len(hello) {
+				t.Fatalf("sendFragmentedClientHello passthrough: n=%d err=%v", n, err)
+			}
+			if !bytes.Equal(capFrag.written(), orig) || cf.txBytes.Load() != int64(len(orig)) || cf.attempt.Load() != nil {
+				t.Fatalf("frag %s passthrough invariant failed", tc.name)
+			}
+			capTcp := newStreamFakeConn()
+			ct := &decoySniConn{Conn: capTcp, openedAt: time.Now()}
+			if n, err := ct.sendTcpSegmentedClientHello(hello, 0, 0, 0); err != nil || n != len(hello) {
+				t.Fatalf("sendTcpSegmentedClientHello passthrough: n=%d err=%v", n, err)
+			}
+			if !bytes.Equal(capTcp.written(), orig) || ct.txBytes.Load() != int64(len(orig)) || ct.attempt.Load() != nil {
+				t.Fatalf("frag_tcp %s passthrough invariant failed", tc.name)
+			}
+		})
+	}
+}
+
+func TestDpiEvasionStreamCoverageECHWithOuterSNI(t *testing.T) {
+	outerSNI := "outer.example.test"
+	hello := wrapTLSRecord(0x03, buildSyntheticClientHelloBody(outerSNI, true, true, 16))
+	echOrig := append([]byte(nil), findExtSlice(t, hello, dpiStreamExtECH)...)
+	if len(echOrig) == 0 {
+		t.Fatalf("fixture missing ECH extension")
+	}
+
+	var p clientHelloStreamParser
+	st, rsn, consumed, meta := p.Feed(hello)
+	if st != streamComplete || rsn != streamReasonOK || consumed != len(hello) {
+		t.Fatalf("parse: st=%v rsn=%v consumed=%d/%d", st, rsn, consumed, len(hello))
+	}
+	if covRsn, covAct := classifyStreamCoverage(meta); covRsn != "ech_outer" || covAct != "decoy" {
+		t.Fatalf("classifyStreamCoverage=(%q,%q) want (ech_outer,decoy)", covRsn, covAct)
+	}
+
+	// Swap plan: same length, swaps only outer SNI, ECH extension bytes identical in real and decoy.
+	plan, ok := buildDecoyPlan(hello, "swap", "decoy.test", nil, nil)
+	if !ok {
+		t.Fatalf("buildDecoyPlan swap failed for ECH+outer SNI")
+	}
+	if len(plan.real) != len(plan.decoy) || len(plan.real) == 0 {
+		t.Fatalf("plan length mismatch: real=%d decoy=%d", len(plan.real), len(plan.decoy))
+	}
+	if !bytes.Contains(plan.decoy, []byte("decoy.test")) {
+		t.Fatalf("decoy missing swapped outer SNI")
+	}
+	if !bytes.Contains(plan.decoy, echOrig) {
+		t.Fatalf("decoy mutated or dropped ECH extension bytes")
+	}
+	realFull := append(append([]byte(nil), plan.real...), plan.tail...)
+	// Verify every byte outside outer SNI (incl. full ECH extension) stays present untouched in real plan.
+	if !bytes.Contains(realFull, echOrig) {
+		t.Fatalf("real/tail lost or mutated ECH extension bytes")
+	}
+
+	// frag: cuts strictly inside outer SNI, ECH extension stays completely contiguous in one record.
+	recs, cuts, sniStart, sniEnd, sniOK := fragmentClientHelloRecords(hello)
+	if !sniOK || len(recs) < 2 {
+		t.Fatalf("expected frag to split ECH+outer SNI at outer SNI, ok=%v recs=%d", sniOK, len(recs))
+	}
+	for _, cut := range cuts {
+		if cut <= sniStart || cut >= sniEnd {
+			t.Fatalf("frag cut=%d outside outer SNI (%d,%d)", cut, sniStart, sniEnd)
+		}
+	}
+	foundECHInOneRec := false
+	for _, rec := range recs {
+		if bytes.Contains(rec[tlsRecordHeaderSize:], echOrig) {
+			foundECHInOneRec = true
+			break
+		}
+	}
+	if !foundECHInOneRec {
+		t.Fatalf("frag split or altered ECH extension bytes")
+	}
+
+	// frag_tcp: cuts strictly inside outer SNI, ECH extension stays completely contiguous in one segment.
+	segs, tCuts, tStart, tEnd, tOK := segmentClientHelloRaw(hello)
+	if !tOK || len(segs) < 2 {
+		t.Fatalf("expected frag_tcp to split ECH+outer SNI at outer SNI, ok=%v segs=%d", tOK, len(segs))
+	}
+	for _, cut := range tCuts {
+		if cut <= tStart || cut >= tEnd {
+			t.Fatalf("frag_tcp cut=%d outside outer SNI (%d,%d)", cut, tStart, tEnd)
+		}
+	}
+	foundECHInOneSeg := false
+	for _, seg := range segs {
+		if bytes.Contains(seg, echOrig) {
+			foundECHInOneSeg = true
+			break
+		}
+	}
+	if !foundECHInOneSeg {
+		t.Fatalf("frag_tcp split or altered ECH extension bytes")
+	}
+}
+
+func TestDpiEvasionStreamCoverageMalformedExtensionFailOpen(t *testing.T) {
+	// Build a ClientHello whose extensions length exceeds the handshake body.
+	hs := buildSyntheticClientHelloBody("bad.example.test", false, true, 0)
+	// Truncate the last 6 bytes without updating record/handshake/ext lengths so it's malformed/truncated.
+	truncHS := hs[:len(hs)-6]
+	bad := wrapTLSRecord(0x01, truncHS)
+	orig := append([]byte(nil), bad...)
+
+	// Direct findTlsSniSpan must never panic.
+	_, _, _ = findTlsSniSpan(bad)
+
+	// Truncated extension length inside a complete-length record: force ext header len > remaining.
+	good := buildSyntheticClientHelloBody("bad.example.test", false, false, 0)
+	// Corrupt SNI extension's extLen to a huge value inside good.
+	sniExtPos := bytes.Index(good, []byte{0x00, 0x00, 0x00, 0x15}) // fallback check below
+	if sniExtPos < 0 {
+		// Find ext_len field directly after compression method (0x01, 0x00).
+		if idx := bytes.Index(good, []byte{0x01, 0x00}); idx >= 0 && idx+6 < len(good) {
+			sniExtPos = idx + 4
+		}
+	}
+	if sniExtPos >= 0 && sniExtPos+4 <= len(good) {
+		binary.BigEndian.PutUint16(good[sniExtPos+2:sniExtPos+4], 0x0500)
+	}
+	malformed := wrapTLSRecord(0x01, good)
+	malOrig := append([]byte(nil), malformed...)
+
+	dpiEvasionChurnMu.Lock()
+	clear(dpiEvasionChurnTable)
+	dpiEvasionChurnMu.Unlock()
+
+	base := newStreamFakeConn()
+	c := &decoySniConn{
+		Conn:          base,
+		host:          "198.51.100.20",
+		sni:           "example.test",
+		openedAt:      time.Now(),
+		streamEnabled: true,
+		streamTimeout: dpiStreamCollectTimeout,
+	}
+	if n, err := c.Write(malformed); err != nil || n != len(malformed) {
+		t.Fatalf("malformed Write: n=%d err=%v", n, err)
+	}
+	if !c.coveragePassthrough.Load() {
+		t.Fatalf("expected coveragePassthrough=true on malformed extension")
+	}
+	if !bytes.Equal(base.written(), malOrig) {
+		t.Fatalf("malformed extension fail-open output mismatch")
+	}
+	if c.txBytes.Load() != int64(len(malOrig)) {
+		t.Fatalf("txBytes=%d want %d", c.txBytes.Load(), len(malOrig))
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	dpiEvasionChurnMu.Lock()
+	churnLen := len(dpiEvasionChurnTable)
+	dpiEvasionChurnMu.Unlock()
+	if churnLen != 0 {
+		t.Fatalf("expected zero churn entries on malformed extension close, got %d", churnLen)
+	}
+	if !bytes.Equal(bad, orig) {
+		t.Fatalf("input mutated")
+	}
+}

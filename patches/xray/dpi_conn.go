@@ -835,15 +835,19 @@ type decoySniConn struct {
 	streamTimeout time.Duration
 	streamWriteMu sync.Mutex
 	streamMu      sync.Mutex
-	streamState   streamConnState
-	streamParser  clientHelloStreamParser
-	streamBuf     *[]byte
-	streamStart   time.Time
-	streamTimer   streamTimer
-	streamSticky  error
-	streamLogged  atomic.Bool
-	closeOnce     sync.Once
-	closeErr      error
+	streamState         streamConnState
+	streamParser        clientHelloStreamParser
+	streamMeta          streamHelloMeta
+	streamHasMeta       atomic.Bool
+	coverageLogged      atomic.Bool
+	coveragePassthrough atomic.Bool
+	streamBuf           *[]byte
+	streamStart         time.Time
+	streamTimer         streamTimer
+	streamSticky        error
+	streamLogged        atomic.Bool
+	closeOnce           sync.Once
+	closeErr            error
 }
 
 type streamTimer interface {
@@ -947,6 +951,14 @@ func (c *decoySniConn) logStreamEvent(event string, bytes, records int, collectM
 	}
 	logDpiEvasionDiag("stream", "event=%s bytes=%d records=%d collect_ms=%d reason=%s",
 		event, bytes, records, collectMs, reason)
+}
+
+func (c *decoySniConn) logCoverageEvent(ech, outerSNI bool, reason, action string) {
+	if !c.coverageLogged.CompareAndSwap(false, true) {
+		return
+	}
+	logDpiEvasionDiag("coverage", "ech=%t outer_sni=%t reason=%s action=%s",
+		ech, outerSNI, reason, action)
 }
 
 func (c *decoySniConn) writeAllUnderlying(data []byte) (int, error) {
@@ -1057,15 +1069,31 @@ func (c *decoySniConn) writeStream(p []byte) (int, error) {
 		c.streamMu.Unlock()
 
 		defer putStreamBuf(bufPtr)
+		c.streamMeta = meta
+		c.streamHasMeta.Store(true)
 		var collectMs int64
 		if !start.IsZero() {
 			collectMs = time.Since(start).Milliseconds()
 		}
 		c.logStreamEvent("complete", meta.streamBytes, meta.recordCount, collectMs, streamReasonOK)
 
+		covReason, covAction := classifyStreamCoverage(meta)
+		if covReason != "" {
+			c.logCoverageEvent(meta.hasECH, meta.hasSNI, covReason, covAction)
+		}
 		hello := *bufPtr
 		var ferr error
-		if c.streamFlusher != nil {
+		if covAction == "passthrough" {
+			// Single-source coverage rule: no-SNI (with or without ECH) bypasses
+			// decoy/frag/frag_tcp completely with exact tx accounting and no churn.
+			c.coveragePassthrough.Store(true)
+			c.fastPath.Store(true)
+			if c.streamFlusher != nil {
+				_, ferr = c.streamFlusher(hello, meta)
+			} else {
+				_, ferr = c.writeAllUnderlying(hello)
+			}
+		} else if c.streamFlusher != nil {
 			_, ferr = c.streamFlusher(hello, meta)
 		} else {
 			_, ferr = c.writeDirect(hello)
@@ -1110,6 +1138,11 @@ func (c *decoySniConn) failOpenFlush(bufPtr *[]byte, tail []byte, records int, s
 		collectMs = time.Since(start).Milliseconds()
 	}
 	c.logStreamEvent("failopen", len(buffered)+len(tail), records, collectMs, reason)
+	if reason == streamReasonInvalid {
+		c.coveragePassthrough.Store(true)
+		c.fastPath.Store(true)
+		c.logCoverageEvent(false, false, "malformed_ext", "passthrough")
+	}
 	if len(buffered) > 0 {
 		if _, err := c.writeAllUnderlying(buffered); err != nil {
 			c.setStreamStickyErr(err)
@@ -1583,7 +1616,7 @@ func (c *decoySniConn) Close() error {
 		if currentDpiLogLevel() >= dpiLogDebug {
 			c.emitConnTrace(traceStage, traceErr)
 		}
-		if !c.openedAt.IsZero() {
+		if !c.openedAt.IsZero() && !c.coveragePassthrough.Load() {
 			durMs := time.Since(c.openedAt).Milliseconds()
 			unhealthy := !c.handshakeConfirmed.Load() || !c.workedRecorded.Load() || c.sslFailLogged.Load() || c.reached.Load()
 			if (durMs <= dpiEvasionChurnMaxFailDurMs || unhealthy) && c.RemoteAddr() != nil {
@@ -2050,6 +2083,16 @@ func (c *decoySniConn) writeDirect(p []byte) (int, error) {
 }
 
 func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
+	if c.streamHasMeta.Load() && !c.streamMeta.hasSNI {
+		c.coveragePassthrough.Store(true)
+		c.fastPath.Store(true)
+		reason := "no_sni"
+		if c.streamMeta.hasECH {
+			reason = "no_sni_ech"
+		}
+		c.logCoverageEvent(c.streamMeta.hasECH, false, reason, "passthrough")
+		return c.writeAllUnderlying(p)
+	}
 	raw, err := c.SyscallConn()
 	if err != nil {
 		return c.fallback(p, "no socket: "+err.Error())
