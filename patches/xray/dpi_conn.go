@@ -549,6 +549,8 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 			tuning:        cfg.tuning,
 			connID:        cid,
 			openedAt:      time.Now(),
+			streamEnabled: true,
+			streamTimeout: dpiStreamCollectTimeout,
 		}
 	case dpiEvasionTcpOob, dpiEvasionTtl:
 		logDpiEvasionThrottled("wrap-step", "wrapped tcp=%v mode=%s steps=%d",
@@ -823,9 +825,306 @@ type decoySniConn struct {
 	ttl          int
 	cachedHops   int
 	hasFreshPick bool
-	respMu       sync.Mutex
-	respHead     []byte
-	verdictTimer atomic.Pointer[time.Timer]
+	respMu        sync.Mutex
+	respHead      []byte
+	verdictTimer  atomic.Pointer[time.Timer]
+	// First-flight TLS ClientHello stream collector (Phase A).
+	streamEnabled bool
+	streamFlusher func(buf []byte, meta streamHelloMeta) (int, error)
+	streamAfterFn func(d time.Duration, f func()) streamTimer
+	streamTimeout time.Duration
+	streamWriteMu sync.Mutex
+	streamMu      sync.Mutex
+	streamState   streamConnState
+	streamParser  clientHelloStreamParser
+	streamBuf     *[]byte
+	streamStart   time.Time
+	streamTimer   streamTimer
+	streamSticky  error
+	streamLogged  atomic.Bool
+	closeOnce     sync.Once
+	closeErr      error
+}
+
+type streamTimer interface {
+	Stop() bool
+}
+
+type streamConnState int
+
+const (
+	streamStateCollecting streamConnState = iota
+	streamStatePassthrough
+	streamStateClosed
+)
+
+func (c *decoySniConn) stopStreamTimerLocked() {
+	if c.streamTimer != nil {
+		c.streamTimer.Stop()
+		c.streamTimer = nil
+	}
+}
+
+func (c *decoySniConn) discardStreamCollector() {
+	c.streamMu.Lock()
+	c.stopStreamTimerLocked()
+	buf := c.streamBuf
+	c.streamBuf = nil
+	c.streamState = streamStateClosed
+	c.streamMu.Unlock()
+	if buf != nil {
+		putStreamBuf(buf)
+	}
+}
+
+func (c *decoySniConn) armStreamTimerLocked() {
+	if c.streamTimer != nil {
+		return
+	}
+	d := c.streamTimeout
+	if d <= 0 {
+		d = dpiStreamCollectTimeout
+	}
+	after := c.streamAfterFn
+	if after == nil {
+		after = func(dur time.Duration, fn func()) streamTimer {
+			return time.AfterFunc(dur, fn)
+		}
+	}
+	c.streamTimer = after(d, c.onStreamCollectTimeout)
+}
+
+func (c *decoySniConn) onStreamCollectTimeout() {
+	c.streamWriteMu.Lock()
+	defer c.streamWriteMu.Unlock()
+
+	c.streamMu.Lock()
+	if c.streamState != streamStateCollecting || c.closed.Load() || c.streamBuf == nil || len(*c.streamBuf) == 0 {
+		c.streamMu.Unlock()
+		return
+	}
+	bufPtr := c.streamBuf
+	c.streamBuf = nil
+	c.streamTimer = nil
+	c.streamState = streamStatePassthrough
+	records := c.streamParser.recordCount
+	start := c.streamStart
+	c.streamMu.Unlock()
+
+	defer putStreamBuf(bufPtr)
+	data := *bufPtr
+	var collectMs int64
+	if !start.IsZero() {
+		collectMs = time.Since(start).Milliseconds()
+	}
+	c.logStreamEvent("failopen", len(data), records, collectMs, streamReasonCollectTimeout)
+	if _, err := c.writeAllUnderlying(data); err != nil {
+		c.setStreamStickyErr(err)
+	}
+}
+
+func (c *decoySniConn) setStreamStickyErr(err error) {
+	if err == nil {
+		return
+	}
+	c.streamMu.Lock()
+	if c.streamSticky == nil {
+		c.streamSticky = err
+	}
+	c.streamMu.Unlock()
+}
+
+func (c *decoySniConn) getStreamStickyErr() error {
+	c.streamMu.Lock()
+	err := c.streamSticky
+	c.streamMu.Unlock()
+	return err
+}
+
+func (c *decoySniConn) logStreamEvent(event string, bytes, records int, collectMs int64, reason streamParseReason) {
+	if !c.streamLogged.CompareAndSwap(false, true) {
+		return
+	}
+	logDpiEvasionDiag("stream", "event=%s bytes=%d records=%d collect_ms=%d reason=%s",
+		event, bytes, records, collectMs, reason)
+}
+
+func (c *decoySniConn) writeAllUnderlying(data []byte) (int, error) {
+	total := 0
+	for total < len(data) {
+		if c.closed.Load() {
+			return total, net.ErrClosed
+		}
+		if d := c.currentWriteDeadline(); !d.IsZero() && !time.Now().Before(d) {
+			return total, os.ErrDeadlineExceeded
+		}
+		n, err := c.Conn.Write(data[total:])
+		if n > 0 {
+			total += n
+			c.txBytes.Add(int64(n))
+		}
+		if err != nil {
+			return total, err
+		}
+		if n == 0 {
+			return total, io.ErrShortWrite
+		}
+	}
+	return total, nil
+}
+
+func (c *decoySniConn) writeStream(p []byte) (int, error) {
+	c.streamWriteMu.Lock()
+	defer c.streamWriteMu.Unlock()
+
+	if err := c.getStreamStickyErr(); err != nil {
+		return 0, err
+	}
+
+	c.streamMu.Lock()
+	state := c.streamState
+	if state == streamStateClosed || c.closed.Load() {
+		c.streamMu.Unlock()
+		return 0, net.ErrClosed
+	}
+	if state == streamStatePassthrough {
+		c.streamMu.Unlock()
+		if c.streamFlusher != nil {
+			n, err := c.writeAllUnderlying(p)
+			if err != nil {
+				c.setStreamStickyErr(err)
+			}
+			return n, err
+		}
+		return c.writeDirect(p)
+	}
+
+	// streamStateCollecting
+	if len(p) == 0 {
+		c.streamMu.Unlock()
+		return 0, nil
+	}
+	if c.streamStart.IsZero() {
+		c.streamStart = time.Now()
+		c.armStreamTimerLocked()
+	}
+	curLen := 0
+	if c.streamBuf != nil {
+		curLen = len(*c.streamBuf)
+	}
+	status, reason, consumed, meta := c.streamParser.Feed(p)
+	if status == streamNeedMore {
+		if curLen+len(p) > dpiStreamMaxFlightBytes {
+			bufPtr := c.streamBuf
+			c.streamBuf = nil
+			c.stopStreamTimerLocked()
+			c.streamState = streamStatePassthrough
+			records := c.streamParser.recordCount
+			start := c.streamStart
+			c.streamMu.Unlock()
+
+			return c.failOpenFlush(bufPtr, p, records, start, streamReasonOversize)
+		}
+		if c.streamBuf == nil {
+			c.streamBuf = getStreamBuf()
+		}
+		*c.streamBuf = append(*c.streamBuf, p...)
+		c.streamMu.Unlock()
+		return len(p), nil
+	}
+
+	if status == streamComplete {
+		if curLen+consumed > dpiStreamMaxFlightBytes {
+			bufPtr := c.streamBuf
+			c.streamBuf = nil
+			c.stopStreamTimerLocked()
+			c.streamState = streamStatePassthrough
+			records := c.streamParser.recordCount
+			start := c.streamStart
+			c.streamMu.Unlock()
+
+			return c.failOpenFlush(bufPtr, p, records, start, streamReasonOversize)
+		}
+		if c.streamBuf == nil {
+			c.streamBuf = getStreamBuf()
+		}
+		*c.streamBuf = append(*c.streamBuf, p[:consumed]...)
+		bufPtr := c.streamBuf
+		c.streamBuf = nil
+		c.stopStreamTimerLocked()
+		c.streamState = streamStatePassthrough
+		start := c.streamStart
+		c.streamMu.Unlock()
+
+		defer putStreamBuf(bufPtr)
+		var collectMs int64
+		if !start.IsZero() {
+			collectMs = time.Since(start).Milliseconds()
+		}
+		c.logStreamEvent("complete", meta.streamBytes, meta.recordCount, collectMs, streamReasonOK)
+
+		hello := *bufPtr
+		var ferr error
+		if c.streamFlusher != nil {
+			_, ferr = c.streamFlusher(hello, meta)
+		} else {
+			_, ferr = c.writeDirect(hello)
+		}
+		if ferr != nil {
+			c.setStreamStickyErr(ferr)
+			return 0, ferr
+		}
+		tail := p[consumed:]
+		if len(tail) > 0 {
+			tn, terr := c.writeAllUnderlying(tail)
+			if terr != nil {
+				c.setStreamStickyErr(terr)
+				return consumed + tn, terr
+			}
+		}
+		return len(p), nil
+	}
+
+	// streamNonTLS or streamInvalid (incl. streamReasonOversize)
+	bufPtr := c.streamBuf
+	c.streamBuf = nil
+	c.stopStreamTimerLocked()
+	c.streamState = streamStatePassthrough
+	records := c.streamParser.recordCount
+	start := c.streamStart
+	c.streamMu.Unlock()
+
+	return c.failOpenFlush(bufPtr, p, records, start, reason)
+}
+
+func (c *decoySniConn) failOpenFlush(bufPtr *[]byte, tail []byte, records int, start time.Time, reason streamParseReason) (int, error) {
+	if bufPtr != nil {
+		defer putStreamBuf(bufPtr)
+	}
+	var buffered []byte
+	if bufPtr != nil {
+		buffered = *bufPtr
+	}
+	var collectMs int64
+	if !start.IsZero() {
+		collectMs = time.Since(start).Milliseconds()
+	}
+	c.logStreamEvent("failopen", len(buffered)+len(tail), records, collectMs, reason)
+	if len(buffered) > 0 {
+		if _, err := c.writeAllUnderlying(buffered); err != nil {
+			c.setStreamStickyErr(err)
+			return 0, err
+		}
+	}
+	if len(tail) > 0 {
+		n, err := c.writeAllUnderlying(tail)
+		if err != nil {
+			c.setStreamStickyErr(err)
+			return n, err
+		}
+		return n, nil
+	}
+	return 0, nil
 }
 
 func (c *decoySniConn) SetDeadline(t time.Time) error {
@@ -1225,71 +1524,77 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 
 func (c *decoySniConn) Close() error {
 	c.closed.Store(true)
-	var info *unix.TCPInfo
-	if c.raw != nil && c.closing.Load() == nil {
-		if v := readTcpInfo(c.raw); v != nil {
-			c.closing.Store(v)
-			info = v
-		}
-	} else {
-		info = c.closing.Load()
-	}
 	c.fastPath.Store(true)
 	c.stopVerdictTimer()
-	closeReason := "close"
-	traceStage := "no_attempt_close"
-	traceErr := "clean_close"
-	if att := c.attempt.Load(); att != nil {
-		if att.hasBaseline && !c.verdictDone.Load() {
-			reached, answered, _ := decoyVerdict(info, att, c.answered.Load(), true)
-			c.finishVerdict(att, reached, answered, "tcp_info_close_fin")
-		}
-		if !c.handshakeConfirmed.Load() && !c.reached.Load() && !c.sslFailLogged.Load() {
-			if !c.answered.Load() {
-				closeReason = "no_answer_close"
-			} else {
-				closeReason = "unverified_handshake_close"
+	c.discardStreamCollector()
+	c.closeOnce.Do(func() {
+		var info *unix.TCPInfo
+		if c.raw != nil && c.closing.Load() == nil {
+			if v := readTcpInfo(c.raw); v != nil {
+				c.closing.Store(v)
+				info = v
 			}
-			traceStage = closeReason
-			if info != nil && info.State == bpfTcpClose && c.rxBytes.Load() == 0 {
-				traceErr = "tcp_close_rx0"
-			} else {
-				traceErr = "io.EOF"
-			}
-			c.emitSSLFail(att, io.EOF, info != nil && info.State == bpfTcpClose && c.rxBytes.Load() == 0)
-		} else if c.handshakeConfirmed.Load() {
-			if !c.workedRecorded.Load() && c.hasSustainedProgress() && !c.reached.Load() && !c.sawAlert.Load() {
-				c.maybeRecordWorked(att, "sustained_close")
-				traceStage = "confirmed_close"
-			} else if !c.workedRecorded.Load() && !c.reached.Load() {
-				durMs := int64(0)
-				if !c.openedAt.IsZero() {
-					durMs = time.Since(c.openedAt).Milliseconds()
-				}
-				closeReason = "short_confirmed_close"
-				traceStage = "short_confirmed_close"
-				traceErr = "short_confirmed_close"
-				c.recordShortConfirmedClose(att, durMs, c.rxBytes.Load(), c.txBytes.Load())
-			} else {
-				traceStage = "confirmed_close"
-			}
-		} else if c.reached.Load() {
-			traceStage = "reached_close"
 		} else {
-			traceStage = "close_after_ssl_fail"
+			info = c.closing.Load()
 		}
-	}
-	if currentDpiLogLevel() >= dpiLogDebug {
-		c.emitConnTrace(traceStage, traceErr)
-	}
-	if !c.openedAt.IsZero() {
-		durMs := time.Since(c.openedAt).Milliseconds()
-		unhealthy := !c.handshakeConfirmed.Load() || !c.workedRecorded.Load() || c.sslFailLogged.Load() || c.reached.Load()
-		if (durMs <= dpiEvasionChurnMaxFailDurMs || unhealthy) && c.RemoteAddr() != nil {
-			recordDpiEvasionChurn(c.RemoteAddr().String(), durMs, c.rxBytes.Load(), c.txBytes.Load(), closeReason)
+		closeReason := "close"
+		traceStage := "no_attempt_close"
+		traceErr := "clean_close"
+		if att := c.attempt.Load(); att != nil {
+			if att.hasBaseline && !c.verdictDone.Load() {
+				reached, answered, _ := decoyVerdict(info, att, c.answered.Load(), true)
+				c.finishVerdict(att, reached, answered, "tcp_info_close_fin")
+			}
+			if !c.handshakeConfirmed.Load() && !c.reached.Load() && !c.sslFailLogged.Load() {
+				if !c.answered.Load() {
+					closeReason = "no_answer_close"
+				} else {
+					closeReason = "unverified_handshake_close"
+				}
+				traceStage = closeReason
+				if info != nil && info.State == bpfTcpClose && c.rxBytes.Load() == 0 {
+					traceErr = "tcp_close_rx0"
+				} else {
+					traceErr = "io.EOF"
+				}
+				c.emitSSLFail(att, io.EOF, info != nil && info.State == bpfTcpClose && c.rxBytes.Load() == 0)
+			} else if c.handshakeConfirmed.Load() {
+				if !c.workedRecorded.Load() && c.hasSustainedProgress() && !c.reached.Load() && !c.sawAlert.Load() {
+					c.maybeRecordWorked(att, "sustained_close")
+					traceStage = "confirmed_close"
+				} else if !c.workedRecorded.Load() && !c.reached.Load() {
+					durMs := int64(0)
+					if !c.openedAt.IsZero() {
+						durMs = time.Since(c.openedAt).Milliseconds()
+					}
+					closeReason = "short_confirmed_close"
+					traceStage = "short_confirmed_close"
+					traceErr = "short_confirmed_close"
+					c.recordShortConfirmedClose(att, durMs, c.rxBytes.Load(), c.txBytes.Load())
+				} else {
+					traceStage = "confirmed_close"
+				}
+			} else if c.reached.Load() {
+				traceStage = "reached_close"
+			} else {
+				traceStage = "close_after_ssl_fail"
+			}
 		}
-	}
-	return c.Conn.Close()
+		if currentDpiLogLevel() >= dpiLogDebug {
+			c.emitConnTrace(traceStage, traceErr)
+		}
+		if !c.openedAt.IsZero() {
+			durMs := time.Since(c.openedAt).Milliseconds()
+			unhealthy := !c.handshakeConfirmed.Load() || !c.workedRecorded.Load() || c.sslFailLogged.Load() || c.reached.Load()
+			if (durMs <= dpiEvasionChurnMaxFailDurMs || unhealthy) && c.RemoteAddr() != nil {
+				recordDpiEvasionChurn(c.RemoteAddr().String(), durMs, c.rxBytes.Load(), c.txBytes.Load(), closeReason)
+			}
+		}
+		if c.Conn != nil {
+			c.closeErr = c.Conn.Close()
+		}
+	})
+	return c.closeErr
 }
 
 func (c *decoySniConn) handlePostReadError(err error) {
@@ -1704,6 +2009,13 @@ func (c *decoySniConn) SyscallConn() (syscall.RawConn, error) {
 }
 
 func (c *decoySniConn) Write(p []byte) (int, error) {
+	if c.streamEnabled {
+		return c.writeStream(p)
+	}
+	return c.writeDirect(p)
+}
+
+func (c *decoySniConn) writeDirect(p []byte) (int, error) {
 	if c.fastPath.Load() {
 		n, err := c.Conn.Write(p)
 		if n > 0 {
