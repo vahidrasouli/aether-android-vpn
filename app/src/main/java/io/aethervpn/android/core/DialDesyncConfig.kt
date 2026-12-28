@@ -49,18 +49,39 @@ data class DpiEvasionTuningParams(
     val sustainedRxBytes: Int = DEFAULT_SUSTAINED_RX_BYTES,
     val sustainedTxBytes: Int = DEFAULT_SUSTAINED_TX_BYTES,
     val prewarmMaxPerKey: Int = DEFAULT_PREWARM_MAX_PER_KEY,
-    val prewarmIdleSecs: Int = DEFAULT_PREWARM_IDLE_SECS
+    val prewarmIdleSecs: Int = DEFAULT_PREWARM_IDLE_SECS,
+    val forceStrategy: String = DEFAULT_FORCE_STRATEGY,
+    val shardChunkMin: Int = DEFAULT_SHARD_CHUNK_MIN,
+    val shardChunkMax: Int = DEFAULT_SHARD_CHUNK_MAX,
+    val shardDelayMinMs: Int = DEFAULT_SHARD_DELAY_MIN_MS,
+    val shardDelayMaxMs: Int = DEFAULT_SHARD_DELAY_MAX_MS,
+    val shardBudgetMs: Int = DEFAULT_SHARD_BUDGET_MS,
+    val shardMaxSegments: Int = DEFAULT_SHARD_MAX_SEGMENTS
 ) {
-    fun clamped(): DpiEvasionTuningParams = copy(
-        settleFloorMs = settleFloorMs.coerceIn(SETTLE_FLOOR_MS_RANGE),
-        settleRttPct = settleRttPct.coerceIn(SETTLE_RTT_PCT_RANGE),
-        burstRxBytes = burstRxBytes.coerceIn(BURST_RX_RANGE),
-        burstTxBytes = burstTxBytes.coerceIn(BURST_TX_RANGE),
-        sustainedRxBytes = sustainedRxBytes.coerceIn(SUSTAINED_RX_RANGE),
-        sustainedTxBytes = sustainedTxBytes.coerceIn(SUSTAINED_TX_RANGE),
-        prewarmMaxPerKey = prewarmMaxPerKey.coerceIn(PREWARM_MAX_RANGE),
-        prewarmIdleSecs = prewarmIdleSecs.coerceIn(PREWARM_IDLE_SECS_RANGE)
-    )
+    fun clamped(): DpiEvasionTuningParams {
+        val cMin = shardChunkMin.coerceIn(SHARD_CHUNK_MIN_RANGE)
+        val cMax = shardChunkMax.coerceIn(cMin..SHARD_CHUNK_MAX_HI)
+        val dMin = shardDelayMinMs.coerceIn(SHARD_DELAY_MIN_MS_RANGE)
+        val dMax = shardDelayMaxMs.coerceIn(dMin..SHARD_DELAY_MAX_HI_MS)
+        val strat = normalizeForceStrategy(forceStrategy)
+        return copy(
+            settleFloorMs = settleFloorMs.coerceIn(SETTLE_FLOOR_MS_RANGE),
+            settleRttPct = settleRttPct.coerceIn(SETTLE_RTT_PCT_RANGE),
+            burstRxBytes = burstRxBytes.coerceIn(BURST_RX_RANGE),
+            burstTxBytes = burstTxBytes.coerceIn(BURST_TX_RANGE),
+            sustainedRxBytes = sustainedRxBytes.coerceIn(SUSTAINED_RX_RANGE),
+            sustainedTxBytes = sustainedTxBytes.coerceIn(SUSTAINED_TX_RANGE),
+            prewarmMaxPerKey = prewarmMaxPerKey.coerceIn(PREWARM_MAX_RANGE),
+            prewarmIdleSecs = prewarmIdleSecs.coerceIn(PREWARM_IDLE_SECS_RANGE),
+            forceStrategy = strat,
+            shardChunkMin = cMin,
+            shardChunkMax = cMax,
+            shardDelayMinMs = dMin,
+            shardDelayMaxMs = dMax,
+            shardBudgetMs = shardBudgetMs.coerceIn(SHARD_BUDGET_MS_RANGE),
+            shardMaxSegments = shardMaxSegments.coerceIn(SHARD_MAX_SEGMENTS_RANGE)
+        )
+    }
 
     val isDefault: Boolean
         get() = clamped() == DEFAULT
@@ -77,13 +98,20 @@ data class DpiEvasionTuningParams(
         if (c.sustainedTxBytes != DEFAULT_SUSTAINED_TX_BYTES) parts += "sustained_tx=${c.sustainedTxBytes}"
         if (c.prewarmMaxPerKey != DEFAULT_PREWARM_MAX_PER_KEY) parts += "prewarm_max=${c.prewarmMaxPerKey}"
         if (c.prewarmIdleSecs != DEFAULT_PREWARM_IDLE_SECS) parts += "prewarm_idle_s=${c.prewarmIdleSecs}"
+        if (c.forceStrategy != DEFAULT_FORCE_STRATEGY) parts += "force_strategy=${c.forceStrategy}"
+        if (c.shardChunkMin != DEFAULT_SHARD_CHUNK_MIN) parts += "shard_chunk_min=${c.shardChunkMin}"
+        if (c.shardChunkMax != DEFAULT_SHARD_CHUNK_MAX) parts += "shard_chunk_max=${c.shardChunkMax}"
+        if (c.shardDelayMinMs != DEFAULT_SHARD_DELAY_MIN_MS) parts += "shard_delay_min_ms=${c.shardDelayMinMs}"
+        if (c.shardDelayMaxMs != DEFAULT_SHARD_DELAY_MAX_MS) parts += "shard_delay_max_ms=${c.shardDelayMaxMs}"
+        if (c.shardBudgetMs != DEFAULT_SHARD_BUDGET_MS) parts += "shard_budget_ms=${c.shardBudgetMs}"
+        if (c.shardMaxSegments != DEFAULT_SHARD_MAX_SEGMENTS) parts += "shard_max_segments=${c.shardMaxSegments}"
         return if (parts.isEmpty()) "" else ";" + parts.joinToString(";")
     }
 
     fun summaryLabel(): String {
         val c = clamped()
         val prefix = if (c == DEFAULT) "Default" else "Custom"
-        return "$prefix (settle ${c.settleFloorMs}ms/${c.settleRttPct}%, burst ${c.burstRxBytes}/${c.burstTxBytes}B, sust ${c.sustainedRxBytes}/${c.sustainedTxBytes}B, prewarm ${c.prewarmMaxPerKey}/${c.prewarmIdleSecs}s)"
+        return "$prefix (strategy ${c.forceStrategy}, shard ${c.shardChunkMin}-${c.shardChunkMax}B/${c.shardDelayMinMs}-${c.shardDelayMaxMs}ms/${c.shardBudgetMs}ms, settle ${c.settleFloorMs}ms/${c.settleRttPct}%)"
     }
 
     companion object {
@@ -96,6 +124,14 @@ data class DpiEvasionTuningParams(
         const val DEFAULT_PREWARM_MAX_PER_KEY = 1
         const val DEFAULT_PREWARM_IDLE_SECS = 5
 
+        const val DEFAULT_FORCE_STRATEGY = "auto"
+        const val DEFAULT_SHARD_CHUNK_MIN = 3
+        const val DEFAULT_SHARD_CHUNK_MAX = 8
+        const val DEFAULT_SHARD_DELAY_MIN_MS = 2
+        const val DEFAULT_SHARD_DELAY_MAX_MS = 8
+        const val DEFAULT_SHARD_BUDGET_MS = 100
+        const val DEFAULT_SHARD_MAX_SEGMENTS = 128
+
         val SETTLE_FLOOR_MS_RANGE = 5..50
         val SETTLE_RTT_PCT_RANGE = 10..50
         val BURST_RX_RANGE = 4096..131072
@@ -104,6 +140,19 @@ data class DpiEvasionTuningParams(
         val SUSTAINED_TX_RANGE = 512..32768
         val PREWARM_MAX_RANGE = 0..4
         val PREWARM_IDLE_SECS_RANGE = 1..60
+
+        val SHARD_CHUNK_MIN_RANGE = 1..16
+        const val SHARD_CHUNK_MAX_HI = 32
+        val SHARD_DELAY_MIN_MS_RANGE = 0..20
+        const val SHARD_DELAY_MAX_HI_MS = 50
+        val SHARD_BUDGET_MS_RANGE = 0..300
+        val SHARD_MAX_SEGMENTS_RANGE = 16..512
+
+        fun normalizeForceStrategy(raw: String?): String = when (raw?.trim()?.lowercase()) {
+            "decoy" -> "decoy"
+            "shard" -> "shard"
+            else -> DEFAULT_FORCE_STRATEGY
+        }
 
         val DEFAULT = DpiEvasionTuningParams()
     }

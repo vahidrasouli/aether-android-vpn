@@ -1505,7 +1505,7 @@
                                     android:ellipsize="end"
                                     android:fontFamily="monospace"
                                     android:maxLines="2"
-                                    android:text="Default (settle 10ms/25%, burst 16384/4096B, sust 6144/2560B, prewarm 1/5s)"
+                                    android:text="Default (strategy auto, shard 3-8B/2-8ms/100ms, settle 10ms/25%)"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="11sp" />
                             </LinearLayout>

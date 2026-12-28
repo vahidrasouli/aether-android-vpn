@@ -1247,7 +1247,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 			e.hops = pHops
 			e.ttl = pTTL
 			e.guessed = true
-			// Decoy is the opener: never seed escalation-only frag/frag_tcp as the first strategy on startup.
+			// Decoy is the opener: never seed escalation-only frag/frag_tcp/shard as the first strategy on startup.
 			if pDrop == "ttl" || (pDrop == "ipopt" && !ipv6) || (pDrop == "md5" && md5OK) {
 				e.drop = pDrop
 			}
@@ -1318,6 +1318,8 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 		chosenDrop = "frag"
 	} else if e.drop == "frag_tcp" && !dc.isStruckLocked(e, "frag_tcp") {
 		chosenDrop = "frag_tcp"
+	} else if e.drop == "shard" && !dc.isStruckLocked(e, "shard") {
+		chosenDrop = "shard"
 	} else if !dc.isStruckLocked(e, "ttl") && (e.drop == "" || e.drop == "ttl") {
 		chosenDrop = "ttl"
 	} else if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
@@ -2129,7 +2131,7 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 		return "plain", usedTtl, false, false, false
 	}
 	// Do not let a stale in-flight ttl short close downgrade an already escalated strategy.
-	if curDrop == "ttl" && (e.drop == "ipopt" || e.drop == "frag" || e.drop == "frag_tcp" || e.drop == "md5") {
+	if curDrop == "ttl" && (e.drop == "ipopt" || e.drop == "frag" || e.drop == "frag_tcp" || e.drop == "shard" || e.drop == "md5") {
 		cur := e.drop
 		dc.mu.Unlock()
 		return cur, e.ttl, false, false, false
@@ -2146,6 +2148,11 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 			e.drop = "frag_tcp"
 			dc.mu.Unlock()
 			return "frag_tcp", e.ttl, true, false, false
+		}
+		if !dc.isStruckLocked(e, "shard") {
+			e.drop = "shard"
+			dc.mu.Unlock()
+			return "shard", e.ttl, true, false, false
 		}
 		if md5OK && !dc.isStruckLocked(e, "md5") {
 			e.drop = "md5"
@@ -2164,6 +2171,11 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 			dc.mu.Unlock()
 			return "frag_tcp", e.ttl, true, false, false
 		}
+		if !dc.isStruckLocked(e, "shard") {
+			e.drop = "shard"
+			dc.mu.Unlock()
+			return "shard", e.ttl, true, false, false
+		}
 		if md5OK && !dc.isStruckLocked(e, "md5") {
 			e.drop = "md5"
 			dc.mu.Unlock()
@@ -2176,6 +2188,23 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 	}
 	if curDrop == "frag_tcp" {
 		e.struck["frag_tcp"] = true
+		if !dc.isStruckLocked(e, "shard") {
+			e.drop = "shard"
+			dc.mu.Unlock()
+			return "shard", e.ttl, true, false, false
+		}
+		if md5OK && !dc.isStruckLocked(e, "md5") {
+			e.drop = "md5"
+			dc.mu.Unlock()
+			return "md5", e.ttl, true, false, false
+		}
+		e.ttlVerified = false
+		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)
+		dc.mu.Unlock()
+		return "plain", e.ttl, true, true, false
+	}
+	if curDrop == "shard" {
+		e.struck["shard"] = true
 		if md5OK && !dc.isStruckLocked(e, "md5") {
 			e.drop = "md5"
 			dc.mu.Unlock()
@@ -2197,6 +2226,11 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 			e.drop = "frag_tcp"
 			dc.mu.Unlock()
 			return "frag_tcp", e.ttl, true, false, false
+		}
+		if !dc.isStruckLocked(e, "shard") {
+			e.drop = "shard"
+			dc.mu.Unlock()
+			return "shard", e.ttl, true, false, false
 		}
 		e.ttlVerified = false
 		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)

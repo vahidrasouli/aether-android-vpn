@@ -324,7 +324,14 @@ data class VpnConfig(
     val sbDpiSustainedRxBytes: Int = DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES,
     val sbDpiSustainedTxBytes: Int = DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES,
     val sbDpiPrewarmMaxPerKey: Int = DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY,
-    val sbDpiPrewarmIdleSecs: Int = DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS
+    val sbDpiPrewarmIdleSecs: Int = DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS,
+    val sbDpiForceStrategy: String = DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY,
+    val sbDpiShardChunkMin: Int = DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MIN,
+    val sbDpiShardChunkMax: Int = DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MAX,
+    val sbDpiShardDelayMinMs: Int = DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MIN_MS,
+    val sbDpiShardDelayMaxMs: Int = DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MAX_MS,
+    val sbDpiShardBudgetMs: Int = DpiEvasionTuningParams.DEFAULT_SHARD_BUDGET_MS,
+    val sbDpiShardMaxSegments: Int = DpiEvasionTuningParams.DEFAULT_SHARD_MAX_SEGMENTS
 ) {
     val isSingBoxOnlyActive: Boolean
         get() = singBoxEnabled && chainMode == ChainMode.SINGBOX_ONLY
@@ -572,7 +579,14 @@ data class VpnConfig(
             sbDpiSustainedRxBytes = DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES,
             sbDpiSustainedTxBytes = DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES,
             sbDpiPrewarmMaxPerKey = DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY,
-            sbDpiPrewarmIdleSecs = DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS
+            sbDpiPrewarmIdleSecs = DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS,
+            sbDpiForceStrategy = DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY,
+            sbDpiShardChunkMin = DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MIN,
+            sbDpiShardChunkMax = DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MAX,
+            sbDpiShardDelayMinMs = DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MIN_MS,
+            sbDpiShardDelayMaxMs = DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MAX_MS,
+            sbDpiShardBudgetMs = DpiEvasionTuningParams.DEFAULT_SHARD_BUDGET_MS,
+            sbDpiShardMaxSegments = DpiEvasionTuningParams.DEFAULT_SHARD_MAX_SEGMENTS
         )
 
     fun dpiEvasionTuningParams(): DpiEvasionTuningParams = DpiEvasionTuningParams(
@@ -583,7 +597,14 @@ data class VpnConfig(
         sustainedRxBytes = sbDpiSustainedRxBytes,
         sustainedTxBytes = sbDpiSustainedTxBytes,
         prewarmMaxPerKey = sbDpiPrewarmMaxPerKey,
-        prewarmIdleSecs = sbDpiPrewarmIdleSecs
+        prewarmIdleSecs = sbDpiPrewarmIdleSecs,
+        forceStrategy = sbDpiForceStrategy,
+        shardChunkMin = sbDpiShardChunkMin,
+        shardChunkMax = sbDpiShardChunkMax,
+        shardDelayMinMs = sbDpiShardDelayMinMs,
+        shardDelayMaxMs = sbDpiShardDelayMaxMs,
+        shardBudgetMs = sbDpiShardBudgetMs,
+        shardMaxSegments = sbDpiShardMaxSegments
     ).clamped()
 
     fun effectiveSbSpeedTestUrl(): String =
@@ -738,6 +759,13 @@ data class VpnConfig(
             put("sbDpiSustainedTxBytes", sbDpiSustainedTxBytes)
             put("sbDpiPrewarmMaxPerKey", sbDpiPrewarmMaxPerKey)
             put("sbDpiPrewarmIdleSecs", sbDpiPrewarmIdleSecs)
+            put("sbDpiForceStrategy", DpiEvasionTuningParams.normalizeForceStrategy(sbDpiForceStrategy))
+            put("sbDpiShardChunkMin", sbDpiShardChunkMin)
+            put("sbDpiShardChunkMax", sbDpiShardChunkMax)
+            put("sbDpiShardDelayMinMs", sbDpiShardDelayMinMs)
+            put("sbDpiShardDelayMaxMs", sbDpiShardDelayMaxMs)
+            put("sbDpiShardBudgetMs", sbDpiShardBudgetMs)
+            put("sbDpiShardMaxSegments", sbDpiShardMaxSegments)
         }.toString(2)
     }
 
@@ -948,7 +976,22 @@ data class VpnConfig(
                 sbDpiPrewarmMaxPerKey = o.optInt("sbDpiPrewarmMaxPerKey", DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY)
                     .coerceIn(DpiEvasionTuningParams.PREWARM_MAX_RANGE),
                 sbDpiPrewarmIdleSecs = o.optInt("sbDpiPrewarmIdleSecs", DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS)
-                    .coerceIn(DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE)
+                    .coerceIn(DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE),
+                sbDpiForceStrategy = DpiEvasionTuningParams.normalizeForceStrategy(
+                    o.optString("sbDpiForceStrategy", DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY)
+                ),
+                sbDpiShardChunkMin = o.optInt("sbDpiShardChunkMin", DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MIN)
+                    .coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE),
+                sbDpiShardChunkMax = o.optInt("sbDpiShardChunkMax", DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MAX)
+                    .coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE.first..DpiEvasionTuningParams.SHARD_CHUNK_MAX_HI),
+                sbDpiShardDelayMinMs = o.optInt("sbDpiShardDelayMinMs", DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MIN_MS)
+                    .coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE),
+                sbDpiShardDelayMaxMs = o.optInt("sbDpiShardDelayMaxMs", DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MAX_MS)
+                    .coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE.first..DpiEvasionTuningParams.SHARD_DELAY_MAX_HI_MS),
+                sbDpiShardBudgetMs = o.optInt("sbDpiShardBudgetMs", DpiEvasionTuningParams.DEFAULT_SHARD_BUDGET_MS)
+                    .coerceIn(DpiEvasionTuningParams.SHARD_BUDGET_MS_RANGE),
+                sbDpiShardMaxSegments = o.optInt("sbDpiShardMaxSegments", DpiEvasionTuningParams.DEFAULT_SHARD_MAX_SEGMENTS)
+                    .coerceIn(DpiEvasionTuningParams.SHARD_MAX_SEGMENTS_RANGE)
             )
         }
 
@@ -1055,7 +1098,22 @@ data class VpnConfig(
                 sbDpiPrewarmMaxPerKey = p.getInt("sb_dpi_prewarm_max_per_key", DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY)
                     .coerceIn(DpiEvasionTuningParams.PREWARM_MAX_RANGE),
                 sbDpiPrewarmIdleSecs = p.getInt("sb_dpi_prewarm_idle_secs", DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS)
-                    .coerceIn(DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE)
+                    .coerceIn(DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE),
+                sbDpiForceStrategy = DpiEvasionTuningParams.normalizeForceStrategy(
+                    p.getString("sb_dpi_force_strategy", DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY)
+                ),
+                sbDpiShardChunkMin = p.getInt("sb_dpi_shard_chunk_min", DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MIN)
+                    .coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE),
+                sbDpiShardChunkMax = p.getInt("sb_dpi_shard_chunk_max", DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MAX)
+                    .coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE.first..DpiEvasionTuningParams.SHARD_CHUNK_MAX_HI),
+                sbDpiShardDelayMinMs = p.getInt("sb_dpi_shard_delay_min_ms", DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MIN_MS)
+                    .coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE),
+                sbDpiShardDelayMaxMs = p.getInt("sb_dpi_shard_delay_max_ms", DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MAX_MS)
+                    .coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE.first..DpiEvasionTuningParams.SHARD_DELAY_MAX_HI_MS),
+                sbDpiShardBudgetMs = p.getInt("sb_dpi_shard_budget_ms", DpiEvasionTuningParams.DEFAULT_SHARD_BUDGET_MS)
+                    .coerceIn(DpiEvasionTuningParams.SHARD_BUDGET_MS_RANGE),
+                sbDpiShardMaxSegments = p.getInt("sb_dpi_shard_max_segments", DpiEvasionTuningParams.DEFAULT_SHARD_MAX_SEGMENTS)
+                    .coerceIn(DpiEvasionTuningParams.SHARD_MAX_SEGMENTS_RANGE)
             )
         }
 
@@ -1146,6 +1204,13 @@ data class VpnConfig(
                 .putInt("sb_dpi_sustained_tx_bytes", config.sbDpiSustainedTxBytes.coerceIn(DpiEvasionTuningParams.SUSTAINED_TX_RANGE))
                 .putInt("sb_dpi_prewarm_max_per_key", config.sbDpiPrewarmMaxPerKey.coerceIn(DpiEvasionTuningParams.PREWARM_MAX_RANGE))
                 .putInt("sb_dpi_prewarm_idle_secs", config.sbDpiPrewarmIdleSecs.coerceIn(DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE))
+                .putString("sb_dpi_force_strategy", DpiEvasionTuningParams.normalizeForceStrategy(config.sbDpiForceStrategy))
+                .putInt("sb_dpi_shard_chunk_min", config.sbDpiShardChunkMin.coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE))
+                .putInt("sb_dpi_shard_chunk_max", config.sbDpiShardChunkMax.coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE.first..DpiEvasionTuningParams.SHARD_CHUNK_MAX_HI))
+                .putInt("sb_dpi_shard_delay_min_ms", config.sbDpiShardDelayMinMs.coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE))
+                .putInt("sb_dpi_shard_delay_max_ms", config.sbDpiShardDelayMaxMs.coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE.first..DpiEvasionTuningParams.SHARD_DELAY_MAX_HI_MS))
+                .putInt("sb_dpi_shard_budget_ms", config.sbDpiShardBudgetMs.coerceIn(DpiEvasionTuningParams.SHARD_BUDGET_MS_RANGE))
+                .putInt("sb_dpi_shard_max_segments", config.sbDpiShardMaxSegments.coerceIn(DpiEvasionTuningParams.SHARD_MAX_SEGMENTS_RANGE))
                 .apply()
         }
 

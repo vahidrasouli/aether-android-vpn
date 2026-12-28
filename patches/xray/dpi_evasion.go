@@ -311,6 +311,13 @@ type dpiEvasionTuning struct {
 	sustainedTx      int64
 	prewarmMaxPerKey int
 	prewarmIdleTTL   time.Duration
+	forceStrategy    string
+	shardChunkMin    int
+	shardChunkMax    int
+	shardDelayMinMs  int
+	shardDelayMaxMs  int
+	shardBudgetMs    int
+	shardMaxSegments int
 }
 
 func defaultDpiEvasionTuning() dpiEvasionTuning {
@@ -323,6 +330,13 @@ func defaultDpiEvasionTuning() dpiEvasionTuning {
 		sustainedTx:      dpiEvasionConfirmedLowTxBytes,
 		prewarmMaxPerKey: dpiEvasionPrewarmMaxPerKey,
 		prewarmIdleTTL:   dpiEvasionPrewarmIdleTTL,
+		forceStrategy:    dpiForceStrategyAuto,
+		shardChunkMin:    dpiShardChunkMinDef,
+		shardChunkMax:    dpiShardChunkMaxDef,
+		shardDelayMinMs:  dpiShardDelayMinDefMs,
+		shardDelayMaxMs:  dpiShardDelayMaxDefMs,
+		shardBudgetMs:    dpiShardBudgetDefMs,
+		shardMaxSegments: dpiShardMaxSegsDef,
 	}
 }
 
@@ -380,6 +394,31 @@ func clampDpiEvasionTuning(t dpiEvasionTuning) dpiEvasionTuning {
 		time.Duration(dpiEvasionPrewarmIdleMinSec)*time.Second,
 		time.Duration(dpiEvasionPrewarmIdleMaxSec)*time.Second,
 	)
+	t.forceStrategy = normalizeForceStrategy(t.forceStrategy)
+	if t.shardChunkMin <= 0 {
+		t.shardChunkMin = dpiShardChunkMinDef
+	}
+	t.shardChunkMin = clampInt(t.shardChunkMin, dpiShardChunkMinLo, dpiShardChunkMinHi)
+	if t.shardChunkMax <= 0 {
+		t.shardChunkMax = dpiShardChunkMaxDef
+	}
+	t.shardChunkMax = clampInt(t.shardChunkMax, t.shardChunkMin, dpiShardChunkMaxHi)
+	if t.shardDelayMinMs < 0 {
+		t.shardDelayMinMs = dpiShardDelayMinDefMs
+	}
+	t.shardDelayMinMs = clampInt(t.shardDelayMinMs, dpiShardDelayMinLoMs, dpiShardDelayMinHiMs)
+	if t.shardDelayMaxMs < 0 {
+		t.shardDelayMaxMs = dpiShardDelayMaxDefMs
+	}
+	t.shardDelayMaxMs = clampInt(t.shardDelayMaxMs, t.shardDelayMinMs, dpiShardDelayMaxHiMs)
+	if t.shardBudgetMs < 0 {
+		t.shardBudgetMs = dpiShardBudgetDefMs
+	}
+	t.shardBudgetMs = clampInt(t.shardBudgetMs, dpiShardBudgetLoMs, dpiShardBudgetHiMs)
+	if t.shardMaxSegments <= 0 {
+		t.shardMaxSegments = dpiShardMaxSegsDef
+	}
+	t.shardMaxSegments = clampInt(t.shardMaxSegments, dpiShardMaxSegsLo, dpiShardMaxSegsHi)
 	return t
 }
 
@@ -419,13 +458,34 @@ func applyDpiEvasionTuningKV(t dpiEvasionTuning, kv map[string]string) dpiEvasio
 	if n, ok := parseInt("prewarm_idle_s"); ok {
 		t.prewarmIdleTTL = time.Duration(clampInt(n, dpiEvasionPrewarmIdleMinSec, dpiEvasionPrewarmIdleMaxSec)) * time.Second
 	}
+	if raw, ok := kv["force_strategy"]; ok && raw != "" {
+		t.forceStrategy = normalizeForceStrategy(strings.ToLower(strings.TrimSpace(raw)))
+	}
+	if n, ok := parseInt("shard_chunk_min"); ok {
+		t.shardChunkMin = clampInt(n, dpiShardChunkMinLo, dpiShardChunkMinHi)
+	}
+	if n, ok := parseInt("shard_chunk_max"); ok {
+		t.shardChunkMax = clampInt(n, dpiShardChunkMinLo, dpiShardChunkMaxHi)
+	}
+	if n, ok := parseInt("shard_delay_min_ms"); ok {
+		t.shardDelayMinMs = clampInt(n, dpiShardDelayMinLoMs, dpiShardDelayMinHiMs)
+	}
+	if n, ok := parseInt("shard_delay_max_ms"); ok {
+		t.shardDelayMaxMs = clampInt(n, dpiShardDelayMinLoMs, dpiShardDelayMaxHiMs)
+	}
+	if n, ok := parseInt("shard_budget_ms"); ok {
+		t.shardBudgetMs = clampInt(n, dpiShardBudgetLoMs, dpiShardBudgetHiMs)
+	}
+	if n, ok := parseInt("shard_max_segments"); ok {
+		t.shardMaxSegments = clampInt(n, dpiShardMaxSegsLo, dpiShardMaxSegsHi)
+	}
 	return clampDpiEvasionTuning(t)
 }
 
 func formatEffectiveDpiTuning(cid uint64, t dpiEvasionTuning) string {
 	ct := clampDpiEvasionTuning(t)
 	return fmt.Sprintf(
-		"cid=%d settle_floor_ms=%d settle_rtt_pct=%d burst_rx=%d burst_tx=%d sustained_rx=%d sustained_tx=%d prewarm_max=%d prewarm_idle_s=%d",
+		"cid=%d settle_floor_ms=%d settle_rtt_pct=%d burst_rx=%d burst_tx=%d sustained_rx=%d sustained_tx=%d prewarm_max=%d prewarm_idle_s=%d force_strategy=%s shard_chunk_min=%d shard_chunk_max=%d shard_delay_min_ms=%d shard_delay_max_ms=%d shard_budget_ms=%d shard_max_segments=%d",
 		cid,
 		int(ct.settleFloor/time.Millisecond),
 		ct.settleRttPct,
@@ -435,6 +495,13 @@ func formatEffectiveDpiTuning(cid uint64, t dpiEvasionTuning) string {
 		ct.sustainedTx,
 		ct.prewarmMaxPerKey,
 		int(ct.prewarmIdleTTL/time.Second),
+		ct.forceStrategy,
+		ct.shardChunkMin,
+		ct.shardChunkMax,
+		ct.shardDelayMinMs,
+		ct.shardDelayMaxMs,
+		ct.shardBudgetMs,
+		ct.shardMaxSegments,
 	)
 }
 

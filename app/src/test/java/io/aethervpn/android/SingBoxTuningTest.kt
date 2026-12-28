@@ -1326,5 +1326,40 @@ class SingBoxTuningTest {
         val spec = built.getJSONArray("outbounds").getJSONObject(0)
             .getJSONObject("streamSettings").getJSONObject("sockopt").getString("dpiEvasion")
         assertEquals("dns.auto.chatgpt.com;settle_floor_ms=20;prewarm_idle_s=12", spec)
+
+        // Phase B: force_strategy and shard params round-trip, default omission, and clamps.
+        val shardParams = DpiEvasionTuningParams(
+            forceStrategy = "SHARD",
+            shardChunkMin = 0,
+            shardChunkMax = 999,
+            shardDelayMinMs = 99,
+            shardDelayMaxMs = 1,
+            shardBudgetMs = 999,
+            shardMaxSegments = 4
+        ).clamped()
+        assertEquals("shard", shardParams.forceStrategy)
+        assertEquals(1, shardParams.shardChunkMin)
+        assertEquals(32, shardParams.shardChunkMax)
+        assertEquals(20, shardParams.shardDelayMinMs)
+        assertEquals(20, shardParams.shardDelayMaxMs)
+        assertEquals(300, shardParams.shardBudgetMs)
+        assertEquals(16, shardParams.shardMaxSegments)
+        assertEquals(
+            "dns.auto.chatgpt.com;force_strategy=shard;shard_chunk_min=1;shard_chunk_max=32;shard_delay_min_ms=20;shard_delay_max_ms=20;shard_budget_ms=300;shard_max_segments=16",
+            active.toDpiEvasionSpec(shardParams)
+        )
+        assertEquals("auto", DpiEvasionTuningParams.normalizeForceStrategy("invalid"))
+        val shardCfg = VpnConfig(
+            sbDpiForceStrategy = "shard",
+            sbDpiShardChunkMin = 4,
+            sbDpiShardChunkMax = 10,
+            sbDpiShardDelayMinMs = 3,
+            sbDpiShardDelayMaxMs = 9,
+            sbDpiShardBudgetMs = 150,
+            sbDpiShardMaxSegments = 64
+        )
+        val shardRestored = VpnConfig.fromBackupJson(shardCfg.toSafeBackupJson()).getOrThrow()
+        assertEquals(shardCfg.dpiEvasionTuningParams(), shardRestored.dpiEvasionTuningParams())
+        assertEquals(DpiEvasionTuningParams.DEFAULT, shardRestored.resetSingBoxTuningDefaults().dpiEvasionTuningParams())
     }
 }

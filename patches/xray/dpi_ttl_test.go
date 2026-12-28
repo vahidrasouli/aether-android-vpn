@@ -1626,11 +1626,20 @@ func TestDpiEvasionShortConfirmedCloseEscalationAndNoPoison(t *testing.T) {
 	if bypass, _ := dc.shouldBypassPlain(ipoptHost, "auto"); bypass {
 		t.Fatalf("frag_tcp escalation must be tried before plain fallback")
 	}
-	// 2c. Repeated short confirmed close on frag_tcp (md5 unsupported) escalates to plain with short TTL.
+	// 2c. Repeated short confirmed close on frag_tcp escalates to shard before md5/plain.
 	dc.recordShortConfirmedCloseFailure(ipoptHost, "frag_tcp", 10, 14, false, false)
 	d, _, fb, plain, _ = dc.recordShortConfirmedCloseFailure(ipoptHost, "frag_tcp", 10, 14, false, false)
+	if d != "shard" || !fb || plain {
+		t.Fatalf("expected repeated short close on frag_tcp -> shard, got drop=%s fb=%t plain=%t", d, fb, plain)
+	}
+	if bypass, _ := dc.shouldBypassPlain(ipoptHost, "auto"); bypass {
+		t.Fatalf("shard escalation must be tried before plain fallback")
+	}
+	// 2d. Repeated short confirmed close on shard (md5 unsupported) escalates to plain with short TTL.
+	dc.recordShortConfirmedCloseFailure(ipoptHost, "shard", 10, 14, false, false)
+	d, _, fb, plain, _ = dc.recordShortConfirmedCloseFailure(ipoptHost, "shard", 10, 14, false, false)
 	if d != "plain" || !fb || !plain {
-		t.Fatalf("expected repeated short close on frag_tcp -> plain fallback, got drop=%s fb=%t plain=%t", d, fb, plain)
+		t.Fatalf("expected repeated short close on shard -> plain fallback, got drop=%s fb=%t plain=%t", d, fb, plain)
 	}
 	if bypass, reason := dc.shouldBypassPlain(ipoptHost, "auto"); !bypass || reason != "short_confirmed_close" {
 		t.Fatalf("expected shouldBypassPlain=true reason=short_confirmed_close, got %t %q", bypass, reason)

@@ -403,6 +403,35 @@ class SingBoxTuningActivity : AppCompatActivity() {
         val etPrewarmMax = addIntField("Prewarm max per key", current.prewarmMaxPerKey, DpiEvasionTuningParams.PREWARM_MAX_RANGE)
         val etPrewarmIdle = addIntField("Prewarm idle TTL (s)", current.prewarmIdleSecs, DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE)
 
+        val strategyLabel = android.widget.TextView(this).apply {
+            text = "Force strategy (debug)"
+            setPadding(0, (10 * density).toInt(), 0, (4 * density).toInt())
+        }
+        container.addView(strategyLabel)
+        val strategyGroup = com.google.android.material.chip.ChipGroup(this).apply {
+            isSingleSelection = true
+            isSelectionRequired = true
+        }
+        val strategyChips = listOf("auto" to "Auto", "decoy" to "Decoy", "shard" to "Shard").map { (valKey, label) ->
+            val chip = com.google.android.material.chip.Chip(this).apply {
+                id = android.view.View.generateViewId()
+                text = label
+                tag = valKey
+                isCheckable = true
+                isChecked = current.forceStrategy == valKey
+            }
+            strategyGroup.addView(chip)
+            chip
+        }
+        container.addView(strategyGroup)
+
+        val etShardChunkMin = addIntField("Shard chunk min (B)", current.shardChunkMin, DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE)
+        val etShardChunkMax = addIntField("Shard chunk max (B)", current.shardChunkMax, DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE.first..DpiEvasionTuningParams.SHARD_CHUNK_MAX_HI)
+        val etShardDelayMin = addIntField("Shard delay min (ms)", current.shardDelayMinMs, DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE)
+        val etShardDelayMax = addIntField("Shard delay max (ms)", current.shardDelayMaxMs, DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE.first..DpiEvasionTuningParams.SHARD_DELAY_MAX_HI_MS)
+        val etShardBudget = addIntField("Shard pacing budget (ms)", current.shardBudgetMs, DpiEvasionTuningParams.SHARD_BUDGET_MS_RANGE)
+        val etShardMaxSegs = addIntField("Shard max segments", current.shardMaxSegments, DpiEvasionTuningParams.SHARD_MAX_SEGMENTS_RANGE)
+
         fun readOr(et: TextInputEditText, fallback: Int): Int =
             et.text?.toString()?.trim()?.toIntOrNull() ?: fallback
 
@@ -422,12 +451,21 @@ class SingBoxTuningActivity : AppCompatActivity() {
                         sbDpiSustainedRxBytes = d.sustainedRxBytes,
                         sbDpiSustainedTxBytes = d.sustainedTxBytes,
                         sbDpiPrewarmMaxPerKey = d.prewarmMaxPerKey,
-                        sbDpiPrewarmIdleSecs = d.prewarmIdleSecs
+                        sbDpiPrewarmIdleSecs = d.prewarmIdleSecs,
+                        sbDpiForceStrategy = d.forceStrategy,
+                        sbDpiShardChunkMin = d.shardChunkMin,
+                        sbDpiShardChunkMax = d.shardChunkMax,
+                        sbDpiShardDelayMinMs = d.shardDelayMinMs,
+                        sbDpiShardDelayMaxMs = d.shardDelayMaxMs,
+                        sbDpiShardBudgetMs = d.shardBudgetMs,
+                        sbDpiShardMaxSegments = d.shardMaxSegments
                     )
                 }
                 binding.tvSbDpiDebugTuningSummary.text = d.summaryLabel()
             }
             .setPositiveButton(R.string.action_save) { _, _ ->
+                val chosenStrategy = strategyChips.firstOrNull { it.isChecked }?.tag as? String
+                    ?: current.forceStrategy
                 val updated = DpiEvasionTuningParams(
                     settleFloorMs = readOr(etSettleFloor, current.settleFloorMs),
                     settleRttPct = readOr(etSettleRttPct, current.settleRttPct),
@@ -436,7 +474,14 @@ class SingBoxTuningActivity : AppCompatActivity() {
                     sustainedRxBytes = readOr(etSustRx, current.sustainedRxBytes),
                     sustainedTxBytes = readOr(etSustTx, current.sustainedTxBytes),
                     prewarmMaxPerKey = readOr(etPrewarmMax, current.prewarmMaxPerKey),
-                    prewarmIdleSecs = readOr(etPrewarmIdle, current.prewarmIdleSecs)
+                    prewarmIdleSecs = readOr(etPrewarmIdle, current.prewarmIdleSecs),
+                    forceStrategy = chosenStrategy,
+                    shardChunkMin = readOr(etShardChunkMin, current.shardChunkMin),
+                    shardChunkMax = readOr(etShardChunkMax, current.shardChunkMax),
+                    shardDelayMinMs = readOr(etShardDelayMin, current.shardDelayMinMs),
+                    shardDelayMaxMs = readOr(etShardDelayMax, current.shardDelayMaxMs),
+                    shardBudgetMs = readOr(etShardBudget, current.shardBudgetMs),
+                    shardMaxSegments = readOr(etShardMaxSegs, current.shardMaxSegments)
                 ).clamped()
                 updateConfig {
                     it.copy(
@@ -447,7 +492,14 @@ class SingBoxTuningActivity : AppCompatActivity() {
                         sbDpiSustainedRxBytes = updated.sustainedRxBytes,
                         sbDpiSustainedTxBytes = updated.sustainedTxBytes,
                         sbDpiPrewarmMaxPerKey = updated.prewarmMaxPerKey,
-                        sbDpiPrewarmIdleSecs = updated.prewarmIdleSecs
+                        sbDpiPrewarmIdleSecs = updated.prewarmIdleSecs,
+                        sbDpiForceStrategy = updated.forceStrategy,
+                        sbDpiShardChunkMin = updated.shardChunkMin,
+                        sbDpiShardChunkMax = updated.shardChunkMax,
+                        sbDpiShardDelayMinMs = updated.shardDelayMinMs,
+                        sbDpiShardDelayMaxMs = updated.shardDelayMaxMs,
+                        sbDpiShardBudgetMs = updated.shardBudgetMs,
+                        sbDpiShardMaxSegments = updated.shardMaxSegments
                     )
                 }
                 binding.tvSbDpiDebugTuningSummary.text = updated.summaryLabel()

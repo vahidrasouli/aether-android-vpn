@@ -1,0 +1,306 @@
+//go:build linux
+
+package internet
+
+import (
+	"bytes"
+	"errors"
+	"math/rand"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type shardRecordConn struct {
+	*streamFakeConn
+	mu        sync.Mutex
+	writes    [][]byte
+	failAfter int // if > 0, fail after this many total bytes
+	failErr   error
+}
+
+func newShardRecordConn() *shardRecordConn {
+	return &shardRecordConn{streamFakeConn: newStreamFakeConn()}
+}
+
+func (s *shardRecordConn) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	if s.failAfter > 0 && s.buf.Len() >= s.failAfter {
+		err := s.failErr
+		s.mu.Unlock()
+		return 0, err
+	}
+	if s.failAfter > 0 && s.buf.Len()+len(p) > s.failAfter {
+		take := s.failAfter - s.buf.Len()
+		cp := append([]byte(nil), p[:take]...)
+		s.writes = append(s.writes, cp)
+		s.buf.Write(cp)
+		err := s.failErr
+		s.mu.Unlock()
+		return take, err
+	}
+	cp := append([]byte(nil), p...)
+	s.writes = append(s.writes, cp)
+	s.buf.Write(cp)
+	s.mu.Unlock()
+	return len(p), nil
+}
+
+func (s *shardRecordConn) writtenSlices() [][]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([][]byte, len(s.writes))
+	copy(out, s.writes)
+	return out
+}
+
+func TestDpiEvasionShardPlanBoundsBudgetAndMaxSegments(t *testing.T) {
+	rng := rand.New(rand.NewSource(12345))
+	hooks := shardHooks{randIntn: rng.Intn}
+
+	// Normal bounds: chunk_min..chunk_max and delay_min..delay_max within budget.
+	tu := defaultDpiEvasionTuning()
+	tu.shardChunkMin = 3
+	tu.shardChunkMax = 8
+	tu.shardDelayMinMs = 2
+	tu.shardDelayMaxMs = 8
+	tu.shardBudgetMs = 100
+	tu.shardMaxSegments = 128
+
+	prefixLen := 45
+	sizes, delays := planShardSegments(prefixLen, tu, hooks)
+	total := 0
+	for _, sz := range sizes {
+		if sz < 3 || sz > 8 {
+			t.Fatalf("segment size %d out of [3,8]", sz)
+		}
+		total += sz
+	}
+	if total != prefixLen {
+		t.Fatalf("sum(sizes)=%d want %d", total, prefixLen)
+	}
+	if len(delays) != len(sizes)-1 {
+		t.Fatalf("delays=%d want %d", len(delays), len(sizes)-1)
+	}
+	var sumDelay time.Duration
+	for _, d := range delays {
+		if d < 2*time.Millisecond || d > 8*time.Millisecond {
+			t.Fatalf("delay %v out of [2ms,8ms]", d)
+		}
+		sumDelay += d
+	}
+	if sumDelay > 100*time.Millisecond {
+		t.Fatalf("sumDelay=%v exceeded budget 100ms", sumDelay)
+	}
+
+	// Budget cap scaling: total delay must scale down proportionally <= budget.
+	tuTight := tu
+	tuTight.shardBudgetMs = 20
+	tuTight.shardDelayMinMs = 10
+	tuTight.shardDelayMaxMs = 10
+	_, scaledDelays := planShardSegments(80, tuTight, hooks)
+	var scaledSum time.Duration
+	for _, d := range scaledDelays {
+		scaledSum += d
+	}
+	if scaledSum > 20*time.Millisecond {
+		t.Fatalf("scaledSum=%v exceeded tight budget 20ms", scaledSum)
+	}
+
+	// Max segments hard cap: grows chunk size to fit instead of failing.
+	tuCap := tu
+	tuCap.shardChunkMin = 1
+	tuCap.shardChunkMax = 2
+	tuCap.shardMaxSegments = 16
+	capSizes, _ := planShardSegments(200, tuCap, hooks)
+	if len(capSizes) > 16 {
+		t.Fatalf("capSizes len=%d exceeded max_segments=16", len(capSizes))
+	}
+	capSum := 0
+	for _, sz := range capSizes {
+		capSum += sz
+	}
+	if capSum != 200 {
+		t.Fatalf("capSum=%d want 200", capSum)
+	}
+}
+
+func TestDpiEvasionShardByteExactRemainderAndECHOuterBound(t *testing.T) {
+	hello := wrapTLSRecord(0x03, buildSyntheticClientHelloBody("shard.example.test", true, true, 256))
+	var p clientHelloStreamParser
+	st, rsn, consumed, meta := p.Feed(hello)
+	if st != streamComplete || rsn != streamReasonOK || consumed != len(hello) {
+		t.Fatalf("parse failed: st=%v rsn=%v consumed=%d/%d", st, rsn, consumed, len(hello))
+	}
+	wantPrefix := meta.sniEnd + dpiShardAfterSNIPad
+	if wantPrefix > meta.streamBytes {
+		wantPrefix = meta.streamBytes
+	}
+
+	fakeNow := time.Unix(1700000000, 0)
+	var sleeps []time.Duration
+	hooks := shardHooks{
+		nowFn: func() time.Time { return fakeNow },
+		sleepFn: func(d time.Duration, deadline time.Time, isClosed func() bool) error {
+			sleeps = append(sleeps, d)
+			fakeNow = fakeNow.Add(d)
+			return nil
+		},
+		randIntn: func(n int) int { return 0 }, // deterministic min chunk & delay
+	}
+
+	base := newShardRecordConn()
+	c := &decoySniConn{
+		Conn:          base,
+		host:          "198.51.100.30",
+		sni:           "shard.example.test",
+		openedAt:      fakeNow,
+		streamEnabled: true,
+		streamTimeout: dpiStreamCollectTimeout,
+	}
+	n, err := c.sendShardedClientHelloWithHooks(hello, meta, 10, true, hooks)
+	if err != nil || n != len(hello) {
+		t.Fatalf("sendShardedClientHelloWithHooks: n=%d err=%v", n, err)
+	}
+	slices := base.writtenSlices()
+	if len(slices) < 2 {
+		t.Fatalf("expected sharded prefix + remainder writes, got %d", len(slices))
+	}
+	// Last write must be the entire untouched remainder after prefixEnd.
+	wantRemainder := hello[wantPrefix:]
+	if !bytes.Equal(slices[len(slices)-1], wantRemainder) {
+		t.Fatalf("remainder write mismatch: got %d want %d bytes", len(slices[len(slices)-1]), len(wantRemainder))
+	}
+	if !bytes.Equal(base.written(), hello) {
+		t.Fatalf("reassembled output mismatch")
+	}
+	if c.txBytes.Load() != int64(len(hello)) {
+		t.Fatalf("txBytes=%d want %d", c.txBytes.Load(), len(hello))
+	}
+	if att := c.attempt.Load(); att == nil || att.drop != "shard" {
+		t.Fatalf("expected attempt.drop=shard, got %+v", att)
+	}
+	if len(sleeps) == 0 {
+		t.Fatalf("expected pacing sleeps recorded")
+	}
+}
+
+func TestDpiEvasionShardNoSNIPassthroughStickyErrAndDeadline(t *testing.T) {
+	// No-SNI passthrough: no sharding, no attempt, exact tx.
+	noSNI := wrapTLSRecord(0x03, buildSyntheticClientHelloBody("", false, false, 0))
+	var p clientHelloStreamParser
+	_, _, _, metaNoSNI := p.Feed(noSNI)
+	base := newShardRecordConn()
+	c := &decoySniConn{Conn: base, openedAt: time.Now()}
+	if n, err := c.sendShardedClientHelloWithHooks(noSNI, metaNoSNI, 0, true, defaultShardHooks()); err != nil || n != len(noSNI) {
+		t.Fatalf("no-SNI shard passthrough: n=%d err=%v", n, err)
+	}
+	if len(base.writtenSlices()) != 1 || !bytes.Equal(base.written(), noSNI) || c.attempt.Load() != nil {
+		t.Fatalf("expected single untouched passthrough write without attempt")
+	}
+
+	// Mid-shard write error is sticky and txBytes == exact wire bytes.
+	hello := wrapTLSRecord(0x03, buildSyntheticClientHelloBody("err.example.test", true, false, 64))
+	var p2 clientHelloStreamParser
+	_, _, _, meta := p2.Feed(hello)
+	errBoom := errors.New("shard-boom")
+	errBase := newShardRecordConn()
+	errBase.failAfter = 11
+	errBase.failErr = errBoom
+	ce := &decoySniConn{Conn: errBase, openedAt: time.Now(), streamEnabled: true}
+	ce.streamState = streamStatePassthrough
+	noSleep := shardHooks{
+		nowFn:    time.Now,
+		sleepFn:  func(time.Duration, time.Time, func() bool) error { return nil },
+		randIntn: func(int) int { return 0 },
+	}
+	if _, err := ce.sendShardedClientHelloWithHooks(hello, meta, 0, true, noSleep); !errors.Is(err, errBoom) {
+		t.Fatalf("expected shard-boom, got %v", err)
+	}
+	if ce.txBytes.Load() != 11 || len(errBase.written()) != 11 {
+		t.Fatalf("txBytes=%d wire=%d want 11", ce.txBytes.Load(), len(errBase.written()))
+	}
+	if _, err := ce.Write([]byte("next")); !errors.Is(err, errBoom) {
+		t.Fatalf("expected sticky shard-boom on next Write, got %v", err)
+	}
+
+	// Deadline / Close during pacing cancels immediately.
+	dlBase := newShardRecordConn()
+	cd := &decoySniConn{Conn: dlBase, openedAt: time.Now()}
+	_ = cd.SetWriteDeadline(time.Now().Add(-time.Second))
+	if _, err := cd.sendShardedClientHelloWithHooks(hello, meta, 0, true, noSleep); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("expected ErrDeadlineExceeded on expired deadline, got %v", err)
+	}
+
+	clBase := newShardRecordConn()
+	cc := &decoySniConn{Conn: clBase, openedAt: time.Now()}
+	cancelSleep := shardHooks{
+		nowFn: time.Now,
+		sleepFn: func(time.Duration, time.Time, func() bool) error {
+			cc.closed.Store(true)
+			return net.ErrClosed
+		},
+		randIntn: func(int) int { return 0 },
+	}
+	if _, err := cc.sendShardedClientHelloWithHooks(hello, meta, 0, true, cancelSleep); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("expected ErrClosed when Close cancels pacing, got %v", err)
+	}
+}
+
+func TestDpiEvasionShardTuningParseClampAndNeverSeededFirst(t *testing.T) {
+	// Parse & clamp force_strategy and shard numeric params.
+	kv := map[string]string{
+		"force_strategy":     "SHARD",
+		"shard_chunk_min":    "0",
+		"shard_chunk_max":    "999",
+		"shard_delay_min_ms": "99",
+		"shard_delay_max_ms": "1",
+		"shard_budget_ms":    "999",
+		"shard_max_segments": "4",
+	}
+	got := applyDpiEvasionTuningKV(defaultDpiEvasionTuning(), kv)
+	if got.forceStrategy != "shard" {
+		t.Fatalf("forceStrategy=%q want shard", got.forceStrategy)
+	}
+	if got.shardChunkMin != 1 || got.shardChunkMax != 32 {
+		t.Fatalf("chunk=[%d,%d] want [1,32]", got.shardChunkMin, got.shardChunkMax)
+	}
+	if got.shardDelayMinMs != 20 || got.shardDelayMaxMs != 20 {
+		t.Fatalf("delay=[%d,%d] want [20,20] (max clamped >= min)", got.shardDelayMinMs, got.shardDelayMaxMs)
+	}
+	if got.shardBudgetMs != 300 || got.shardMaxSegments != 16 {
+		t.Fatalf("budget=%d maxSegs=%d want 300,16", got.shardBudgetMs, got.shardMaxSegments)
+	}
+	if formatted := formatEffectiveDpiTuning(7, got); !strings.Contains(formatted, "force_strategy=shard") || !strings.Contains(formatted, "shard_max_segments=16") {
+		t.Fatalf("formatEffectiveDpiTuning missing shard fields: %s", formatted)
+	}
+
+	// Never seeded first: shard in lastGood profile must NOT become cold-start opener.
+	origCache := dpiEvasionDropCache
+	dpiEvasionDropCache = newTTLCache(16)
+	defer func() { dpiEvasionDropCache = origCache }()
+
+	dpiEvasionDropCache.mu.Lock()
+	_, _ = dpiEvasionDropCache.recordGoodProfileLocked("wlan0", "wifi", 12, 9, "shard")
+	dpiEvasionDropCache.mu.Unlock()
+
+	dpiEvasionNetMu.Lock()
+	origIface, origNetType := dpiEvasionLastIface, dpiEvasionLastNetType
+	dpiEvasionLastIface = "wlan0"
+	dpiEvasionLastNetType = "wifi"
+	dpiEvasionNetMu.Unlock()
+	defer func() {
+		dpiEvasionNetMu.Lock()
+		dpiEvasionLastIface = origIface
+		dpiEvasionLastNetType = origNetType
+		dpiEvasionNetMu.Unlock()
+	}()
+
+	drop, _, _ := dpiEvasionDropCache.pickDropWithHopsForSNI("198.51.100.77", "seed.example.test", "auto", 10, false, false)
+	if drop == "shard" {
+		t.Fatalf("shard must never be seeded as cold-start opener")
+	}
+}
