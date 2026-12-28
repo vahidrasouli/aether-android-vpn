@@ -88,6 +88,7 @@ object XrayConfigBuilder {
             return Result.failure(proxyOutboundResult.exceptionOrNull()!!)
         }
         val proxyOutbound = proxyOutboundResult.getOrThrow()
+        applyConservativeTransportDefaults(proxyOutbound)
 
         val outbounds = JSONArray().apply {
             put(proxyOutbound)
@@ -529,10 +530,52 @@ object XrayConfigBuilder {
                         }
                     }
                 }
+                applyConservativeTransportDefaults(primary)
             }
         }
         root.toString(2)
     }
+
+    private fun applyConservativeTransportDefaults(outbound: JSONObject) {
+        val streamSettings = outbound.optJSONObject("streamSettings") ?: return
+        val network = streamSettings.optString("network").trim().lowercase(Locale.US)
+        when (network) {
+            "xhttp", "splithttp" -> {
+                val xhttpSettings = streamSettings.optJSONObject("xhttpSettings") ?: JSONObject().also {
+                    streamSettings.put("xhttpSettings", it)
+                }
+                val hasExtraXmux = xhttpSettings.optJSONObject("extra")?.has("xmux") == true
+                if (!xhttpSettings.has("xmux") && !hasExtraXmux) {
+                    xhttpSettings.put("xmux", defaultXhttpXmux())
+                }
+            }
+            "ws" -> {
+                if (!outbound.has("mux")) {
+                    outbound.put("mux", defaultWsMux())
+                }
+            }
+        }
+    }
+
+    private fun defaultXhttpXmux(): JSONObject = JSONObject().apply {
+        put("maxConnections", DEFAULT_XMUX_MAX_CONNECTIONS)
+        put("cMaxReuseTimes", DEFAULT_XMUX_C_MAX_REUSE_TIMES)
+        put("hMaxRequestTimes", DEFAULT_XMUX_H_MAX_REQUEST_TIMES)
+        put("hMaxReusableSecs", DEFAULT_XMUX_H_MAX_REUSABLE_SECS)
+        put("hKeepAlivePeriod", DEFAULT_XMUX_H_KEEP_ALIVE_PERIOD)
+    }
+
+    private fun defaultWsMux(): JSONObject = JSONObject().apply {
+        put("enabled", true)
+        put("concurrency", DEFAULT_WS_MUX_CONCURRENCY)
+    }
+
+    const val DEFAULT_XMUX_MAX_CONNECTIONS = 4
+    const val DEFAULT_XMUX_C_MAX_REUSE_TIMES = 32
+    const val DEFAULT_XMUX_H_MAX_REQUEST_TIMES = "600-900"
+    const val DEFAULT_XMUX_H_MAX_REUSABLE_SECS = "1800-3000"
+    const val DEFAULT_XMUX_H_KEEP_ALIVE_PERIOD = 30
+    const val DEFAULT_WS_MUX_CONCURRENCY = 8
 
     private fun normalizeLogLevel(raw: String): String = when (raw.trim().lowercase(Locale.US)) {
         "trace", "debug" -> "debug"

@@ -1512,4 +1512,66 @@ class SingBoxTuningTest {
         val comboBundle = buf.buildBundle(baseMeta.copy(dpiMode = "off", dpiForceStrategy = "combo"))
         assertTrue("summary.md must include force_strategy=combo", comboBundle.summaryMarkdown.contains("force_strategy=`combo`"))
     }
+
+    @Test
+    fun xrayConfigBuilderAppliesConservativeReuseDefaultsAndPreservesOverrides() {
+        // Prewarm defaults to disabled (0) and omits prewarm_max from spec suffix.
+        assertEquals(0, DpiEvasionTuningParams.DEFAULT.prewarmMaxPerKey)
+        assertEquals("", DpiEvasionTuningParams.DEFAULT.toSpecSuffix())
+        assertEquals(";prewarm_max=1", DpiEvasionTuningParams(prewarmMaxPerKey = 1).toSpecSuffix())
+
+        // splithttp / xhttp URI gets bounded xmux defaults.
+        val xhttpUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=splithttp&security=tls&sni=example.com&path=/api&mode=packet-up"
+        val xhttpOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(xhttpUri).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0)
+        val xmux = xhttpOut.getJSONObject("streamSettings").getJSONObject("xhttpSettings").getJSONObject("xmux")
+        assertEquals(4, xmux.getInt("maxConnections"))
+        assertEquals(32, xmux.getInt("cMaxReuseTimes"))
+        assertEquals("600-900", xmux.getString("hMaxRequestTimes"))
+        assertEquals("1800-3000", xmux.getString("hMaxReusableSecs"))
+        assertEquals(30, xmux.getInt("hKeepAlivePeriod"))
+        assertFalse("xhttp should use xmux, not outbound mux", xhttpOut.has("mux"))
+
+        // ws URI gets conservative outbound mux defaults.
+        val wsUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=ws&security=tls&sni=example.com&path=/ws"
+        val wsOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(wsUri).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0)
+        val wsMux = wsOut.getJSONObject("mux")
+        assertTrue(wsMux.getBoolean("enabled"))
+        assertEquals(8, wsMux.getInt("concurrency"))
+
+        // plain tcp URI gets neither mux nor xmux.
+        val tcpUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls&sni=example.com"
+        val tcpOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(tcpUri).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0)
+        assertFalse(tcpOut.has("mux"))
+
+        // URI extra.xmux override wins (default xmux must not be added).
+        val customExtra = java.net.URLEncoder.encode("""{"xmux":{"maxConnections":1,"cMaxReuseTimes":4}}""", "UTF-8")
+        val xhttpOverrideUri = "$xhttpUri&extra=$customExtra"
+        val xhttpOverrideSettings = JSONObject(XrayConfigBuilder.buildRuntimeConfig(xhttpOverrideUri).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("xhttpSettings")
+        assertFalse("must not inject xmux when extra.xmux is set", xhttpOverrideSettings.has("xmux"))
+        assertEquals(1, xhttpOverrideSettings.getJSONObject("extra").getJSONObject("xmux").getInt("maxConnections"))
+
+        // Raw JSON explicit mux=false on ws wins over default.
+        val rawWsJson = """
+            {
+              "outbounds": [
+                {
+                  "tag": "proxy",
+                  "protocol": "vless",
+                  "settings": {"address": "example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555"},
+                  "streamSettings": {"network": "ws", "security": "tls"},
+                  "mux": {"enabled": false, "concurrency": -1}
+                }
+              ]
+            }
+        """.trimIndent()
+        val rawWsOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(rawWsJson).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0)
+        assertFalse("raw JSON explicit mux.enabled=false must win", rawWsOut.getJSONObject("mux").getBoolean("enabled"))
+        assertEquals(-1, rawWsOut.getJSONObject("mux").getInt("concurrency"))
+    }
 }

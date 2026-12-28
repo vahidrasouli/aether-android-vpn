@@ -1056,15 +1056,32 @@ func TestDpiEvasionIdleWsWorkedAndProgressExtendsVerdict(t *testing.T) {
 }
 
 func TestDpiEvasionPrewarmPoolCapTTLNetChangeAndNoLeak(t *testing.T) {
-	if dpiEvasionPrewarmMaxPerKey != 1 {
-		t.Fatalf("expected dpiEvasionPrewarmMaxPerKey=1, got %d", dpiEvasionPrewarmMaxPerKey)
+	if dpiEvasionPrewarmMaxPerKey != 0 {
+		t.Fatalf("expected dpiEvasionPrewarmMaxPerKey=0 (disabled by default), got %d", dpiEvasionPrewarmMaxPerKey)
 	}
 	if dpiEvasionPrewarmIdleTTL != 5*time.Second {
 		t.Fatalf("expected dpiEvasionPrewarmIdleTTL=5s, got %v", dpiEvasionPrewarmIdleTTL)
 	}
 
+	// Default pool (maxPerKey=0) must never prewarm speculatively.
+	defaultPool := newPrewarmConnPool()
+	var defaultDials atomic.Int32
+	defaultDialFn := func(ctx context.Context, addr string) (net.Conn, error) {
+		defaultDials.Add(1)
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+	defaultPool.registerDialer("wlan0|wifi", "198.51.100.10", "198.51.100.10:443", "dns.auto.chatgpt.com", dpiEvasionNetEpoch.Load(), defaultDialFn)
+	defaultPool.markWorkedAndSchedule("wlan0|wifi", "198.51.100.10", "ttl", 10)
+	time.Sleep(20 * time.Millisecond)
+	if defaultDials.Load() != 0 {
+		t.Fatalf("default prewarm pool must not dial when maxPerKey=0, got %d", defaultDials.Load())
+	}
+
 	baseGoroutines := runtime.NumGoroutine()
 	pool := newPrewarmConnPool()
+	pool.maxPerKey = 1
 	pool.idleTTL = 60 * time.Millisecond
 	pool.wrapFn = func(c net.Conn, spec string) net.Conn { return c }
 	var aliveFlag atomic.Bool

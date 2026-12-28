@@ -543,7 +543,7 @@ func TestDpiEvasionTuningSettleHelpersAndEffectiveLog(t *testing.T) {
 		"burst_tx=4096",
 		"sustained_rx=4096",
 		"sustained_tx=2048",
-		"prewarm_max=1",
+		"prewarm_max=0",
 		"prewarm_idle_s=5",
 	} {
 		if !strings.Contains(line, want) {

@@ -99,7 +99,10 @@ const (
 	dpiEvasionDnsCacheMax       = 256
 	dpiEvasionDnsRefreshMax     = 4
 	dpiEvasionMaxHopProbes      = 2
-	dpiEvasionPrewarmMaxPerKey  = 1
+	// Prewarm disabled by default: b276 device logs showed hit_rate=0.11, discard_ttl=3
+	// and xmux/mux reuse handles connection pooling without speculative idle dials.
+	// Manual/debug opt-in via ;prewarm_max=1..4 remains supported.
+	dpiEvasionPrewarmMaxPerKey  = 0
 	dpiEvasionPrewarmMaxPerKeyMin = 0
 	dpiEvasionPrewarmMaxPerKeyMax = 4
 	dpiEvasionPrewarmMaxKeys    = 32
