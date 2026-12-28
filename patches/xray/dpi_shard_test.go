@@ -420,7 +420,7 @@ func TestDpiEvasionComboOrderingECHNoSNIAndStallTimer(t *testing.T) {
 	cs.attempt.Store(attStall)
 	cs.startStallVerdictTimer(attStall, 20*time.Millisecond)
 	deadline := time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) && !cs.sslFailLogged.Load() {
+	for time.Now().Before(deadline) && !(cs.sslFailLogged.Load() && cs.verdictDone.Load() && sb.closed.Load()) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if !cs.sslFailLogged.Load() || !cs.verdictDone.Load() || !sb.closed.Load() {
