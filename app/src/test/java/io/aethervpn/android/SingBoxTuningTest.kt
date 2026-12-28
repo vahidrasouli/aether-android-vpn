@@ -973,7 +973,9 @@ class SingBoxTuningTest {
         val offStream = offProxy.getJSONObject("streamSettings")
         assertEquals("xhttp", offStream.getString("network"))
         assertEquals("tls", offStream.getString("security"))
-        assertFalse(offStream.has("sockopt"))
+        val offSockopt = offStream.getJSONObject("sockopt")
+        assertFalse(offSockopt.has("dpiEvasion"))
+        assertEquals(30, offSockopt.getInt("tcpKeepAliveInterval"))
 
         val offXhttp = offStream.getJSONObject("xhttpSettings")
         assertEquals("packet-up", offXhttp.getString("mode"))
@@ -1267,7 +1269,9 @@ class SingBoxTuningTest {
             XrayConfigBuilder.buildRuntimeConfig(rawJson, dpiEvasion = active, upstreamSocksPort = 10808).getOrThrow()
         )
         val rawStream = rawChain.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
-        assertFalse(rawStream.has("sockopt"))
+        val rawSockopt = rawStream.getJSONObject("sockopt")
+        assertFalse(rawSockopt.has("dpiEvasion"))
+        assertEquals(30, rawSockopt.getInt("tcpKeepAliveInterval"))
     }
 
     @Test
