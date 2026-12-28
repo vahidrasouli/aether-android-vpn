@@ -1310,7 +1310,7 @@ class SingBoxTuningTest {
             sbDpiPrewarmMaxPerKey = 0,
             sbDpiPrewarmIdleSecs = 15
         )
-        val restored = VpnConfig.fromJson(customCfg.toJson())
+        val restored = VpnConfig.fromBackupJson(customCfg.toSafeBackupJson()).getOrThrow()
         assertEquals(customCfg.dpiEvasionTuningParams(), restored.dpiEvasionTuningParams())
         assertEquals(DpiEvasionTuningParams.DEFAULT, restored.resetSingBoxTuningDefaults().dpiEvasionTuningParams())
 
