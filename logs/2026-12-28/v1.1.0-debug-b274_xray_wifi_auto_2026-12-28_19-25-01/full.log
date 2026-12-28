@@ -1,0 +1,190 @@
+20:20:58.063 [HYBRID][TUNNEL] [Chain] TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (tcp+tls)
+20:20:58.098 [XRAY][DPI_EVASION] [Xray] Starting xray-core on 127.0.0.1:1825 [dpiEvasion=Decoy SNI (chatgpt.com, swap, TTL 10)] [iface=wlan0 netType=wifi epoch=1]
+20:20:58.459 [XRAY][XRAY] [Xray] Xray 26.12.22 (Xray, Penetrates Everything.) 26.12.22 (go1.27.5 android/arm64)
+20:20:58.460 [XRAY][XRAY] [Xray] A unified platform for anti-censorship.
+20:20:58.469 [XRAY][XRAY] [Xray] 2026/12/28 19:20:58.469058 [Info] infra/conf/serial: Reading config: &{Name:/data/user/0/io.aethervpn.android/files/xray/xray-config.json Format:json}
+20:20:58.491 [XRAY][XRAY] [Xray] 2026/12/28 19:20:58.489985 [Debug] app/log: Logger started
+20:20:58.511 [XRAY][XRAY] [Xray] 2026/12/28 19:20:58.511141 [Info] transport/internet/raw: listening tcp on 127.0.0.1:1825
+20:20:58.516 [XRAY][XRAY] [Xray] 2026/12/28 19:20:58.513073 [Warning] core: Xray 26.12.22 started
+20:20:58.575 [XRAY][XRAY] [Xray] Ready on 127.0.0.1:1825
+20:20:58.575 [XRAY][ERROR] [Xray] 2026/12/28 19:20:58.574289 [Info] [1187426491] app/proxyman/inbound: connection ends > proxy/socks: failed to read request > proxy/socks: failed to read request > EOF
+20:20:58.593 [APP][TUNNEL] [Tunnel] HEV mapdns active (198.18.0.2:53)
+20:20:58.593 [XRAY][ERROR] [Xray] 2026/12/28 19:20:58.574838 from tcp:127.0.0.1:51828 rejected  proxy/socks: failed to read request > EOF
+20:20:58.604 [APP][TUNNEL] [Tunnel] Per-app routing before establish(): mode=ALL_APPS, selfExcluded=true
+20:20:58.606 [APP][TUNNEL] [Tunnel] Split tunnel: All apps (self io.aethervpn.android excluded)
+20:20:58.859 [APP][TUNNEL] [Tunnel] HEV config (Xray Only): mtu=1500 (cellular=false), tcpBuf=131072, socks=127.0.0.1:1825, mapdns=true
+20:20:58.946 [XRAY][XRAY] [Xray] 2026/12/28 19:20:58.945495 [Info] [3787128003] proxy/socks: TCP Connect request to tcp:1.1.1.1:443
+20:20:58.959 [XRAY][XRAY] [Xray] 2026/12/28 19:20:58.958343 [Info] [3787128003] app/dispatcher: sniffed domain: cloudflare.com
+20:20:58.971 [XRAY][XRAY] [Xray] 2026/12/28 19:20:58.958507 [Info] [3787128003] app/dispatcher: default route for tcp:cloudflare.com:443
+20:20:58.975 [XRAY][XRAY] [Xray] 2026/12/28 19:20:58.958537 from tcp:127.0.0.1:51830 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+20:20:58.982 [XRAY][XRAY] [Xray] 2026/12/28 19:20:58.960542 [Debug] [3787128003] transport/internet/splithttp: XMUX: creating xmuxClient because xmuxClients is empty
+20:20:58.998 [XRAY][XRAY] [Xray] 2026/12/28 19:20:58.990928 [Info] [3787128003] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:20:59.001 [XRAY][XRAY] [Xray] 2026/12/28 19:20:58.996280 [Debug] [3787128003] transport/internet: dialing to tcp:188.114.99.0:443
+20:20:59.024 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=loaded-spec epoch=0 iface=wlan0 loaded mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=auto strict=false dns_redirect=false
+20:20:59.027 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.019373 [Info] [707244046] proxy/socks: TCP Connect request to tcp:googleads.g.doubleclick.net:443
+20:20:59.034 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.024249 [Info] [707244046] app/dispatcher: sniffed domain: googleads.g.doubleclick.net
+20:20:59.036 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.024352 [Info] [707244046] app/dispatcher: default route for tcp:googleads.g.doubleclick.net:443
+20:20:59.088 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.024430 from tcp:127.0.0.1:51836 accepted tcp:googleads.g.doubleclick.net:443 [socks-in >> proxy]
+20:20:59.089 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.024621 [Debug] [707244046] transport/internet/splithttp: XMUX: creating xmuxClient because maxConnections was not hit, xmuxClients = 1
+20:20:59.090 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.025025 [Info] [707244046] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:20:59.122 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.026173 [Debug] [707244046] transport/internet: dialing to tcp:188.114.99.0:443
+20:20:59.124 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=planner epoch=0 iface=wlan0 key=ab7b683b chosen=decoy reason=cold_start cooldowns=0
+20:20:59.125 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+20:20:59.126 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=wlan0 cid=1 ip=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl cfg_drop=auto
+20:20:59.150 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=tuning epoch=0 iface=wlan0 cid=1 settle_floor_ms=10 settle_rtt_pct=25 burst_rx=16384 burst_tx=4096 sustained_rx=6144 sustained_tx=2560 prewarm_max=1 prewarm_idle_s=5 force_strategy=auto shard_chunk_min=3 shard_chunk_max=32 shard_delay_min_ms=2 shard_delay_max_ms=8 shard_budget_ms=100 shard_max_segments=128
+20:20:59.153 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=planner epoch=0 iface=wlan0 key=ab7b683b chosen=decoy reason=cold_start cooldowns=0
+20:20:59.154 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+20:20:59.155 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=wlan0 cid=2 ip=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl cfg_drop=auto
+20:20:59.157 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=tuning epoch=0 iface=wlan0 cid=2 settle_floor_ms=10 settle_rtt_pct=25 burst_rx=16384 burst_tx=4096 sustained_rx=6144 sustained_tx=2560 prewarm_max=1 prewarm_idle_s=5 force_strategy=auto shard_chunk_min=3 shard_chunk_max=32 shard_delay_min_ms=2 shard_delay_max_ms=8 shard_budget_ms=100 shard_max_segments=128
+20:20:59.195 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=stream epoch=0 iface=wlan0 event=complete bytes=1596 records=1 collect_ms=0 reason=ok
+20:20:59.198 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=stream epoch=0 iface=wlan0 event=complete bytes=1596 records=1 collect_ms=0 reason=ok
+20:20:59.199 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=unrelated-target epoch=0 iface=wlan0 warning target=188.114.99.0 looks unrelated to decoy sni=chatgpt.com (dns_redirect=off)
+20:20:59.234 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=wlan0 swap_ms=36 settle_ms=34 settle_capped=false rtt_ms=137 pre_ms=0 post_ms=35 wmem_ms=0
+20:20:59.236 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=wlan0 fired cid=1 tcp=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl path=memfd+ttl real_bytes=1596 swap_ms=36 settle_ms=34
+20:20:59.247 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=wlan0 swap_ms=40 settle_ms=39 settle_capped=false rtt_ms=157 pre_ms=0 post_ms=39 wmem_ms=0
+20:20:59.252 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=wlan0 fired cid=2 tcp=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl path=memfd+ttl real_bytes=1596 swap_ms=40 settle_ms=39
+20:20:59.352 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.351544 [Info] [16920064] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+20:20:59.355 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.352666 [Info] [16920064] app/dispatcher: sniffed domain: mtalk.google.com
+20:20:59.358 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.352775 [Info] [16920064] app/dispatcher: default route for tcp:mtalk.google.com:5228
+20:20:59.360 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.352813 [Debug] [16920064] transport/internet/splithttp: XMUX: creating xmuxClient because maxConnections was not hit, xmuxClients = 2
+20:20:59.365 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.352821 from tcp:127.0.0.1:51854 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+20:20:59.368 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.353294 [Info] [16920064] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:20:59.376 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.354677 [Debug] [16920064] transport/internet: dialing to tcp:188.114.99.0:443
+20:20:59.407 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.407036 [Info] [2333372201] proxy/socks: TCP Connect request to tcp:googleads.g.doubleclick.net:443
+20:20:59.410 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.407574 [Info] [2333372201] app/dispatcher: sniffed domain: googleads.g.doubleclick.net
+20:20:59.412 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.407647 [Info] [2333372201] app/dispatcher: default route for tcp:googleads.g.doubleclick.net:443
+20:20:59.415 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.407671 from tcp:127.0.0.1:51860 accepted tcp:googleads.g.doubleclick.net:443 [socks-in >> proxy]
+20:20:59.418 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.408105 [Info] [2333372201] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:20:59.446 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=unrelated-target epoch=0 iface=wlan0 warning target=188.114.99.0 looks unrelated to decoy sni=chatgpt.com (dns_redirect=off)
+20:20:59.449 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=planner epoch=0 iface=wlan0 key=ab7b683b chosen=decoy reason=cold_start cooldowns=0
+20:20:59.451 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+20:20:59.463 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=wlan0 cid=3 ip=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl cfg_drop=auto
+20:20:59.467 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=tuning epoch=0 iface=wlan0 cid=3 settle_floor_ms=10 settle_rtt_pct=25 burst_rx=16384 burst_tx=4096 sustained_rx=6144 sustained_tx=2560 prewarm_max=1 prewarm_idle_s=5 force_strategy=auto shard_chunk_min=3 shard_chunk_max=32 shard_delay_min_ms=2 shard_delay_max_ms=8 shard_budget_ms=100 shard_max_segments=128
+20:20:59.471 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=stream epoch=0 iface=wlan0 event=complete bytes=1596 records=1 collect_ms=0 reason=ok
+20:20:59.489 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=wlan0 swap_ms=34 settle_ms=33 settle_capped=false rtt_ms=135 pre_ms=0 post_ms=34 wmem_ms=0
+20:20:59.492 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=wlan0 fired cid=3 tcp=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl path=memfd+ttl real_bytes=1596 swap_ms=34 settle_ms=33
+20:20:59.508 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=wlan0 first_rx_ms=309 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+20:20:59.525 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=wlan0 first_rx_ms=325 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+20:20:59.537 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.535492 [Info] [185922489] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+20:20:59.567 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.565962 [Info] [185922489] app/dispatcher: sniffed domain: mtalk.google.com
+20:20:59.572 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.566065 [Info] [185922489] app/dispatcher: default route for tcp:mtalk.google.com:5228
+20:20:59.574 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.566396 from tcp:127.0.0.1:51864 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+20:20:59.580 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.566554 [Info] [3787128003] proxy/vless/outbound: tunneling request to tcp:1.1.1.1:443 via 188.114.99.0:443
+20:20:59.586 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.567582 [Info] [185922489] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:20:59.588 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.568105 [Info] [185922489] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+20:20:59.591 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.569748 [Info] [2333372201] proxy/vless/outbound: tunneling request to tcp:googleads.g.doubleclick.net:443 via 188.114.99.0:443
+20:20:59.595 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.580762 [Info] [707244046] proxy/vless/outbound: tunneling request to tcp:googleads.g.doubleclick.net:443 via 188.114.99.0:443
+20:20:59.722 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=wlan0 first_rx_ms=267 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+20:20:59.761 [XRAY][XRAY] [Xray] 2026/12/28 19:20:59.759723 [Info] [16920064] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+20:21:00.586 [XRAY][ERROR] [Xray] 2026/12/28 19:21:00.583746 [Info] [707244046] transport/internet/splithttp: failed to GET https://proxy.csctvawtfagent.com/vless-sv/ > Get "https://proxy.csctvawtfagent.com/vless-sv/85f7d227-f610-424f-8bcd-6e1426405888": context canceled
+20:21:00.832 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=unrelated-target epoch=0 iface=wlan0 warning target=188.114.99.0 looks unrelated to decoy sni=chatgpt.com (dns_redirect=off)
+20:21:00.838 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=planner epoch=0 iface=wlan0 key=ab7b683b chosen=decoy reason=cold_start cooldowns=0
+20:21:00.843 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=measured
+20:21:00.848 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=wlan0 cid=4 ip=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl cfg_drop=auto
+20:21:00.857 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=tuning epoch=0 iface=wlan0 cid=4 settle_floor_ms=10 settle_rtt_pct=25 burst_rx=16384 burst_tx=4096 sustained_rx=6144 sustained_tx=2560 prewarm_max=1 prewarm_idle_s=5 force_strategy=auto shard_chunk_min=3 shard_chunk_max=32 shard_delay_min_ms=2 shard_delay_max_ms=8 shard_budget_ms=100 shard_max_segments=128
+20:21:00.862 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=prewarm-pool epoch=0 iface=wlan0 event=warm host=188.114.99.0 net=wlan0|wifi warmed=1 pool=1
+20:21:02.811 [XRAY][XRAY] [Xray] Connected (Xray Only • F&F US 🇺🇸 | @Raydikalx | 92B1A9 | 5dbcc3) | IP=107.148.225.155 | WARP=off | Colo=SJC | 3856ms
+20:21:02.905 [XRAY][XRAY] [Xray] 2026/12/28 19:21:02.903997 [Info] [3887613701] proxy/socks: TCP Connect request to tcp:149.154.167.92:5222
+20:21:02.908 [XRAY][XRAY] [Xray] 2026/12/28 19:21:02.904119 [Info] [3887613701] app/dispatcher: default route for tcp:149.154.167.92:5222
+20:21:02.912 [XRAY][XRAY] [Xray] 2026/12/28 19:21:02.904312 from tcp:127.0.0.1:51880 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+20:21:02.917 [XRAY][XRAY] [Xray] 2026/12/28 19:21:02.904916 [Debug] [3887613701] transport/internet/splithttp: XMUX: removing xmuxClient, IsClosed() = true, Running = 0, leftUsage = -1, LeftRequests = 742, UnreusableAt = 2026-12-28 20:01:17.024621945 +0000 UTC m=+2418.808007962
+20:21:02.920 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=prewarm-pool epoch=0 iface=wlan0 event=drain reason=ssl_fail host=188.114.99.0 net=wlan0|wifi closed=1 discard_ttl=0 discard_net=0 discard_state=0 discard_ssl_fail=1 discard_mismatch=0
+20:21:02.928 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=wlan0 conn_id=4 dst_ip=188.114.99.0 real_sni=- drop_mode=ttl cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=0 rx_bytes=0 duration_ms=2074 stage=no_attempt_close err=clean_close
+20:21:02.932 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=ssl-fail epoch=0 iface=wlan0 tcp=188.114.99.0:443 sni=chatgpt.com drop=ttl ttl=10 rx=5983 tx=6052 dur_ms=3773 rtt_ms=0 plain_rem_s=0 ipopt_cd_s=0 ttl_fails=0 ipopt_fails=0 eof_fails=0 redirects_10s=0 reason=short_confirmed_close
+20:21:02.935 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=conn-trace epoch=0 iface=wlan0 conn_id=2 dst_ip=188.114.99.0 real_sni=proxy.csctvawtfagent.com drop_mode=ttl cfg_ttl=10 eff_ttl=10 measured_hops=14 tx_bytes=6052 rx_bytes=5983 duration_ms=3773 stage=short_confirmed_close err=short_confirmed_close
+20:21:02.939 [XRAY][XRAY] [Xray] 2026/12/28 19:21:02.907058 [Debug] [3887613701] transport/internet/splithttp: XMUX: creating xmuxClient because maxConnections was not hit, xmuxClients = 2
+20:21:02.941 [XRAY][XRAY] [Xray] 2026/12/28 19:21:02.907175 [Info] [3887613701] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:21:02.945 [XRAY][XRAY] [Xray] 2026/12/28 19:21:02.907211 [Debug] [3887613701] transport/internet: dialing to tcp:188.114.99.0:443
+20:21:03.010 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=unrelated-target epoch=0 iface=wlan0 warning target=188.114.99.0 looks unrelated to decoy sni=chatgpt.com (dns_redirect=off)
+20:21:03.013 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=planner epoch=0 iface=wlan0 key=ab7b683b chosen=decoy reason=cold_start cooldowns=0
+20:21:03.018 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=measured
+20:21:03.021 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=wlan0 cid=5 ip=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl cfg_drop=auto
+20:21:03.024 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=tuning epoch=0 iface=wlan0 cid=5 settle_floor_ms=10 settle_rtt_pct=25 burst_rx=16384 burst_tx=4096 sustained_rx=6144 sustained_tx=2560 prewarm_max=1 prewarm_idle_s=5 force_strategy=auto shard_chunk_min=3 shard_chunk_max=32 shard_delay_min_ms=2 shard_delay_max_ms=8 shard_budget_ms=100 shard_max_segments=128
+20:21:03.031 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=stream epoch=0 iface=wlan0 event=complete bytes=1596 records=1 collect_ms=0 reason=ok
+20:21:03.055 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=wlan0 swap_ms=38 settle_ms=37 settle_capped=false rtt_ms=151 pre_ms=0 post_ms=38 wmem_ms=0
+20:21:03.058 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=wlan0 fired cid=5 tcp=188.114.99.0:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl path=memfd+ttl real_bytes=1596 swap_ms=38 settle_ms=37
+20:21:03.283 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=wlan0 first_rx_ms=267 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+20:21:03.319 [XRAY][XRAY] [Xray] 2026/12/28 19:21:03.319034 [Info] [3887613701] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:5222 via 188.114.99.0:443
+20:21:04.394 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=WARN comp=unrelated-target epoch=0 iface=wlan0 warning target=188.114.99.0 looks unrelated to decoy sni=chatgpt.com (dns_redirect=off)
+20:21:04.397 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=planner epoch=0 iface=wlan0 key=ab7b683b chosen=decoy reason=cold_start cooldowns=0
+20:21:04.400 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=measured
+20:21:04.403 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=tuning epoch=0 iface=wlan0 cid=6 settle_floor_ms=10 settle_rtt_pct=25 burst_rx=16384 burst_tx=4096 sustained_rx=6144 sustained_tx=2560 prewarm_max=1 prewarm_idle_s=5 force_strategy=auto shard_chunk_min=3 shard_chunk_max=32 shard_delay_min_ms=2 shard_delay_max_ms=8 shard_budget_ms=100 shard_max_segments=128
+20:21:04.406 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=prewarm-pool epoch=0 iface=wlan0 event=warm host=188.114.99.0 net=wlan0|wifi warmed=2 pool=1
+20:21:07.085 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=hops-measured epoch=0 iface=wlan0 host=188.114.99.0 sni=chatgpt.com cfg_ttl=10 measured=14 ceiling=10 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached prev_ttl=10
+20:21:07.092 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=hops-measured epoch=0 iface=wlan0 hops host=188.114.99.0 measured=14 eff_ttl=10 mark=0
+20:21:14.019 [XRAY][XRAY] [Xray] 2026/12/28 19:21:14.018514 [Info] [3400816316] proxy/socks: TCP Connect request to tcp:149.154.167.92:5222
+20:21:14.021 [XRAY][XRAY] [Xray] 2026/12/28 19:21:14.018905 [Info] [3400816316] app/dispatcher: default route for tcp:149.154.167.92:5222
+20:21:14.022 [XRAY][XRAY] [Xray] 2026/12/28 19:21:14.019053 from tcp:127.0.0.1:51896 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+20:21:14.024 [XRAY][XRAY] [Xray] 2026/12/28 19:21:14.020621 [Info] [3400816316] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:21:14.025 [XRAY][XRAY] [Xray] 2026/12/28 19:21:14.021003 [Info] [3400816316] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:5222 via 188.114.99.0:443
+20:22:26.306 [XRAY][XRAY] [Xray] 2026/12/28 19:22:26.305093 [Info] [2116459032] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+20:22:26.309 [XRAY][XRAY] [Xray] 2026/12/28 19:22:26.305356 [Info] [2116459032] app/dispatcher: default route for tcp:149.154.165.136:443
+20:22:26.312 [XRAY][XRAY] [Xray] 2026/12/28 19:22:26.305521 from tcp:127.0.0.1:51912 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+20:22:26.315 [XRAY][XRAY] [Xray] 2026/12/28 19:22:26.306023 [Info] [2116459032] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:22:26.318 [XRAY][XRAY] [Xray] 2026/12/28 19:22:26.306942 [Info] [2116459032] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+20:22:27.293 [XRAY][XRAY] [Xray] 2026/12/28 19:22:27.291732 [Info] [4208640828] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+20:22:27.300 [XRAY][XRAY] [Xray] 2026/12/28 19:22:27.292128 [Info] [4208640828] app/dispatcher: default route for tcp:149.154.165.136:443
+20:22:27.307 [XRAY][XRAY] [Xray] 2026/12/28 19:22:27.292389 from tcp:127.0.0.1:51916 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+20:22:27.313 [XRAY][XRAY] [Xray] 2026/12/28 19:22:27.293529 [Info] [4208640828] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:22:27.319 [XRAY][XRAY] [Xray] 2026/12/28 19:22:27.294327 [Info] [4208640828] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+20:22:35.266 [XRAY][XRAY] [Xray] 2026/12/28 19:22:35.265518 [Info] [2653556215] proxy/socks: TCP Connect request to tcp:149.154.175.56:443
+20:22:35.268 [XRAY][XRAY] [Xray] 2026/12/28 19:22:35.265847 [Info] [2653556215] app/dispatcher: default route for tcp:149.154.175.56:443
+20:22:35.270 [XRAY][XRAY] [Xray] 2026/12/28 19:22:35.265980 from tcp:127.0.0.1:51928 accepted tcp:149.154.175.56:443 [socks-in >> proxy]
+20:22:35.273 [XRAY][XRAY] [Xray] 2026/12/28 19:22:35.266270 [Info] [2653556215] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:22:35.275 [XRAY][XRAY] [Xray] 2026/12/28 19:22:35.266981 [Info] [2653556215] proxy/vless/outbound: tunneling request to tcp:149.154.175.56:443 via 188.114.99.0:443
+20:23:09.017 [XRAY][ERROR] [Xray] 2026/12/28 19:23:09.014566 [Info] [3887613701] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > stream error: stream ID 1; INTERNAL_ERROR; received from peer
+20:23:13.498 [XRAY][XRAY] [Xray] 2026/12/28 19:23:13.496178 [Info] [36584418] proxy/socks: TCP Connect request to tcp:149.154.167.92:5222
+20:23:13.504 [XRAY][XRAY] [Xray] 2026/12/28 19:23:13.496403 [Info] [36584418] app/dispatcher: default route for tcp:149.154.167.92:5222
+20:23:13.510 [XRAY][XRAY] [Xray] 2026/12/28 19:23:13.496816 from tcp:127.0.0.1:51934 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+20:23:13.516 [XRAY][XRAY] [Xray] 2026/12/28 19:23:13.497464 [Info] [36584418] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:23:13.521 [XRAY][XRAY] [Xray] 2026/12/28 19:23:13.498639 [Info] [36584418] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:5222 via 188.114.99.0:443
+20:23:15.235 [XRAY][ERROR] [Xray] 2026/12/28 19:23:15.234088 [Info] [2333372201] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > stream error: stream ID 3; INTERNAL_ERROR; received from peer
+20:23:15.238 [XRAY][ERROR] [Xray] 2026/12/28 19:23:15.234315 [Info] [185922489] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > stream error: stream ID 5; INTERNAL_ERROR; received from peer
+20:23:18.468 [XRAY][XRAY] [Xray] 2026/12/28 19:23:18.467161 [Info] [4227500238] proxy/socks: TCP Connect request to tcp:api.rb.sbixby.com:443
+20:23:18.471 [XRAY][XRAY] [Xray] 2026/12/28 19:23:18.467367 [Info] [4227500238] app/dispatcher: sniffed domain: api.rb.sbixby.com
+20:23:18.474 [XRAY][XRAY] [Xray] 2026/12/28 19:23:18.467431 [Info] [4227500238] app/dispatcher: default route for tcp:api.rb.sbixby.com:443
+20:23:18.475 [XRAY][XRAY] [Xray] 2026/12/28 19:23:18.467606 from tcp:127.0.0.1:51938 accepted tcp:api.rb.sbixby.com:443 [socks-in >> proxy]
+20:23:18.477 [XRAY][XRAY] [Xray] 2026/12/28 19:23:18.467826 [Info] [4227500238] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:23:18.480 [XRAY][XRAY] [Xray] 2026/12/28 19:23:18.469006 [Info] [4227500238] proxy/vless/outbound: tunneling request to tcp:api.rb.sbixby.com:443 via 188.114.99.0:443
+20:23:19.352 [XRAY][XRAY] [Xray] 2026/12/28 19:23:19.351918 [Info] [2282760213] proxy/socks: TCP Connect request to tcp:api.rb.sbixby.com:443
+20:23:19.357 [XRAY][XRAY] [Xray] 2026/12/28 19:23:19.355928 [Info] [2282760213] app/dispatcher: sniffed domain: api.rb.sbixby.com
+20:23:19.359 [XRAY][XRAY] [Xray] 2026/12/28 19:23:19.356031 [Info] [2282760213] app/dispatcher: default route for tcp:api.rb.sbixby.com:443
+20:23:19.361 [XRAY][XRAY] [Xray] 2026/12/28 19:23:19.356031 from tcp:127.0.0.1:51942 accepted tcp:api.rb.sbixby.com:443 [socks-in >> proxy]
+20:23:19.363 [XRAY][XRAY] [Xray] 2026/12/28 19:23:19.356418 [Info] [2282760213] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:23:19.366 [XRAY][XRAY] [Xray] 2026/12/28 19:23:19.357525 [Info] [2282760213] proxy/vless/outbound: tunneling request to tcp:api.rb.sbixby.com:443 via 188.114.99.0:443
+20:23:24.422 [XRAY][XRAY] [Xray] 2026/12/28 19:23:24.421348 [Info] [3492797327] proxy/socks: TCP Connect request to tcp:149.154.167.92:5222
+20:23:24.425 [XRAY][XRAY] [Xray] 2026/12/28 19:23:24.421973 [Info] [3492797327] app/dispatcher: default route for tcp:149.154.167.92:5222
+20:23:24.427 [XRAY][XRAY] [Xray] 2026/12/28 19:23:24.422087 from tcp:127.0.0.1:51946 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+20:23:24.430 [XRAY][XRAY] [Xray] 2026/12/28 19:23:24.422443 [Info] [3492797327] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:23:24.433 [XRAY][XRAY] [Xray] 2026/12/28 19:23:24.423191 [Info] [3492797327] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:5222 via 188.114.99.0:443
+20:23:25.310 [XRAY][ERROR] [Xray] 2026/12/28 19:23:25.308971 [Info] [3400816316] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > write tcp 127.0.0.1:1825->127.0.0.1:51896: write: broken pipe
+20:23:28.954 [XRAY][XRAY] [Xray] 2026/12/28 19:23:28.954053 [Info] [935868531] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+20:23:28.958 [XRAY][XRAY] [Xray] 2026/12/28 19:23:28.954695 [Info] [935868531] app/dispatcher: default route for tcp:149.154.165.136:443
+20:23:28.964 [XRAY][XRAY] [Xray] 2026/12/28 19:23:28.954911 from tcp:127.0.0.1:51950 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+20:23:28.967 [XRAY][XRAY] [Xray] 2026/12/28 19:23:28.956203 [Info] [935868531] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:23:28.969 [XRAY][XRAY] [Xray] 2026/12/28 19:23:28.956798 [Info] [935868531] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+20:23:31.453 [XRAY][XRAY] [Xray] 2026/12/28 19:23:31.451744 [Info] [1745541994] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+20:23:31.463 [XRAY][XRAY] [Xray] 2026/12/28 19:23:31.453105 [Info] [1745541994] app/dispatcher: default route for tcp:149.154.165.136:443
+20:23:31.467 [XRAY][XRAY] [Xray] 2026/12/28 19:23:31.453470 from tcp:127.0.0.1:51954 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+20:23:31.471 [XRAY][XRAY] [Xray] 2026/12/28 19:23:31.453853 [Info] [1745541994] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:23:31.476 [XRAY][XRAY] [Xray] 2026/12/28 19:23:31.455631 [Info] [1745541994] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+20:23:44.636 [XRAY][XRAY] [Xray] 2026/12/28 19:23:44.635533 [Info] [3669462137] proxy/socks: TCP Connect request to tcp:149.154.167.92:5222
+20:23:44.643 [XRAY][XRAY] [Xray] 2026/12/28 19:23:44.640251 [Info] [3669462137] app/dispatcher: default route for tcp:149.154.167.92:5222
+20:23:44.646 [XRAY][XRAY] [Xray] 2026/12/28 19:23:44.640282 from tcp:127.0.0.1:51958 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+20:23:44.649 [XRAY][XRAY] [Xray] 2026/12/28 19:23:44.640581 [Info] [3669462137] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:23:44.652 [XRAY][XRAY] [Xray] 2026/12/28 19:23:44.641584 [Info] [3669462137] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:5222 via 188.114.99.0:443
+20:23:45.375 [XRAY][ERROR] [Xray] 2026/12/28 19:23:45.374128 [Info] [3492797327] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > write tcp 127.0.0.1:1825->127.0.0.1:51946: write: broken pipe
+20:23:54.889 [XRAY][ERROR] [Xray] 2026/12/28 19:23:54.887224 [Info] [3669462137] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > write tcp 127.0.0.1:1825->127.0.0.1:51958: write: broken pipe
+20:24:41.492 [XRAY][XRAY] [Xray] 2026/12/28 19:24:41.490500 [Info] [2293216818] proxy/socks: TCP Connect request to tcp:googleads.g.doubleclick.net:443
+20:24:41.493 [XRAY][XRAY] [Xray] 2026/12/28 19:24:41.490833 [Info] [2293216818] app/dispatcher: sniffed domain: googleads.g.doubleclick.net
+20:24:41.494 [XRAY][XRAY] [Xray] 2026/12/28 19:24:41.490903 [Info] [2293216818] app/dispatcher: default route for tcp:googleads.g.doubleclick.net:443
+20:24:41.495 [XRAY][XRAY] [Xray] 2026/12/28 19:24:41.490921 from tcp:127.0.0.1:51964 accepted tcp:googleads.g.doubleclick.net:443 [socks-in >> proxy]
+20:24:41.496 [XRAY][XRAY] [Xray] 2026/12/28 19:24:41.490938 [Info] [2293216818] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:24:41.497 [XRAY][XRAY] [Xray] 2026/12/28 19:24:41.491201 [Info] [2293216818] proxy/vless/outbound: tunneling request to tcp:googleads.g.doubleclick.net:443 via 188.114.99.0:443
+20:24:41.599 [XRAY][ERROR] [Xray] 2026/12/28 19:24:41.599131 [Info] [16920064] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > stream error: stream ID 1; INTERNAL_ERROR; received from peer
+20:24:47.752 [XRAY][XRAY] [Xray] 2026/12/28 19:24:47.750244 [Info] [408052193] proxy/socks: TCP Connect request to tcp:149.154.167.92:5222
+20:24:47.755 [XRAY][XRAY] [Xray] 2026/12/28 19:24:47.750526 from tcp:127.0.0.1:51970 accepted tcp:149.154.167.92:5222 [socks-in >> proxy]
+20:24:47.757 [XRAY][XRAY] [Xray] 2026/12/28 19:24:47.750522 [Info] [408052193] app/dispatcher: default route for tcp:149.154.167.92:5222
+20:24:47.758 [XRAY][XRAY] [Xray] 2026/12/28 19:24:47.751033 [Info] [408052193] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+20:24:47.760 [XRAY][XRAY] [Xray] 2026/12/28 19:24:47.752159 [Info] [408052193] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:5222 via 188.114.99.0:443
+20:24:52.866 [APP][SYSTEM] [System] User requested disconnect
