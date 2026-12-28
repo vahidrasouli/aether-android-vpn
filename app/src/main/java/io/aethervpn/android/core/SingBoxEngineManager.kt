@@ -116,7 +116,8 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             listenPort = listenPort,
             logLevel = config.sbLogLevel,
             dpiEvasion = effectiveDialDesync,
-            upstreamSocksPort = upstreamSocksPort
+            upstreamSocksPort = upstreamSocksPort,
+            dpiTuning = config.dpiEvasionTuningParams()
         )
         if (runtimeJsonResult.isFailure) {
             return Result.failure(

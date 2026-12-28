@@ -57,7 +57,8 @@ object XrayConfigBuilder {
         listenPort: Int = VpnConfig.SING_BOX_SOCKS_PORT,
         logLevel: String = "warning",
         dpiEvasion: DialDesyncConfig? = null,
-        upstreamSocksPort: Int? = null
+        upstreamSocksPort: Int? = null,
+        dpiTuning: DpiEvasionTuningParams = DpiEvasionTuningParams.DEFAULT
     ): Result<String> {
         val trimmed = rawUriOrJson.trim()
         if (trimmed.isEmpty()) {
@@ -66,7 +67,7 @@ object XrayConfigBuilder {
 
         val isChainMode = upstreamSocksPort != null && upstreamSocksPort in 1..65535
         val effectiveEvasion = if (isChainMode) null else dpiEvasion?.takeIf { it.isActive }
-        val dpiSpec = effectiveEvasion?.let { formatDpiEvasionSpec(it) }
+        val dpiSpec = effectiveEvasion?.let { formatDpiEvasionSpec(it, dpiTuning) }
         val normalizedLog = normalizeLogLevel(logLevel)
 
         if (trimmed.startsWith("{")) {
@@ -239,9 +240,12 @@ object XrayConfigBuilder {
      * Converts [DialDesyncConfig] into the dot-syntax or key=value spec consumed by
      * `patches/xray/dpi_evasion.go`. Returns null when Off or Inherit.
      */
-    fun formatDpiEvasionSpec(config: DialDesyncConfig): String? {
+    fun formatDpiEvasionSpec(
+        config: DialDesyncConfig,
+        tuning: DpiEvasionTuningParams = DpiEvasionTuningParams.DEFAULT
+    ): String? {
         if (!config.isActive) return null
-        return config.toDpiEvasionSpec()
+        return config.toDpiEvasionSpec(tuning)
     }
 
     private fun parseUriToOutbound(uriStr: String, dpiSpec: String?): Result<JSONObject> =

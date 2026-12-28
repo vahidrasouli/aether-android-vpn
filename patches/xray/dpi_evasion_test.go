@@ -469,3 +469,103 @@ func TestDpiEvasionKeyedAdaptiveSettleIsolation(t *testing.T) {
 		t.Fatalf("expected cellKey unchanged at %v, got %v", cellReduced, got)
 	}
 }
+
+func TestDpiEvasionTuningDefaultsClampAndInvalid(t *testing.T) {
+	def := defaultDpiEvasionTuning()
+	cfg, err := parseDpiEvasionSpec("dns.auto.chatgpt.com")
+	if err != nil {
+		t.Fatalf("parse dot spec failed: %v", err)
+	}
+	if cfg.tuning != def {
+		t.Fatalf("expected default tuning %+v, got %+v", def, cfg.tuning)
+	}
+
+	// Out-of-range values clamp cleanly on dot-syntax + semicolon suffix.
+	clampedCfg, err := parseDpiEvasionSpec("dns.auto.chatgpt.com;settle_floor_ms=1;settle_rtt_pct=99;burst_rx=10;burst_tx=999999;sustained_rx=999999;sustained_tx=1;prewarm_max=9;prewarm_idle_s=999")
+	if err != nil {
+		t.Fatalf("parse clamped dot spec failed: %v", err)
+	}
+	ct := clampedCfg.tuning
+	if ct.settleFloor != dpiEvasionSettleFloorMin {
+		t.Fatalf("settleFloor=%v want %v", ct.settleFloor, dpiEvasionSettleFloorMin)
+	}
+	if ct.settleRttPct != dpiEvasionSettleRttPctMax {
+		t.Fatalf("settleRttPct=%d want %d", ct.settleRttPct, dpiEvasionSettleRttPctMax)
+	}
+	if ct.burstRx != dpiEvasionConfirmedMinRxMin || ct.burstTx != dpiEvasionConfirmedMinTxMax {
+		t.Fatalf("burst=(%d,%d) want (%d,%d)", ct.burstRx, ct.burstTx, dpiEvasionConfirmedMinRxMin, dpiEvasionConfirmedMinTxMax)
+	}
+	if ct.sustainedRx != dpiEvasionConfirmedLowRxMax || ct.sustainedTx != dpiEvasionConfirmedLowTxMin {
+		t.Fatalf("sustained=(%d,%d) want (%d,%d)", ct.sustainedRx, ct.sustainedTx, dpiEvasionConfirmedLowRxMax, dpiEvasionConfirmedLowTxMin)
+	}
+	if ct.prewarmMaxPerKey != dpiEvasionPrewarmMaxPerKeyMax || ct.prewarmIdleTTL != time.Duration(dpiEvasionPrewarmIdleMaxSec)*time.Second {
+		t.Fatalf("prewarm=(%d,%v) want (%d,%ds)", ct.prewarmMaxPerKey, ct.prewarmIdleTTL, dpiEvasionPrewarmMaxPerKeyMax, dpiEvasionPrewarmIdleMaxSec)
+	}
+
+	// Invalid / non-numeric tokens are ignored and fall back to defaults.
+	badCfg, err := parseDpiEvasionSpec("mode=decoy_sni;sni=chatgpt.com;settle_floor_ms=abc;burst_rx=bad;prewarm_max=nope;prewarm_idle_s=xyz")
+	if err != nil {
+		t.Fatalf("parse kv spec with invalid tuning failed: %v", err)
+	}
+	if badCfg.tuning != def {
+		t.Fatalf("expected invalid tuning to fall back to defaults %+v, got %+v", def, badCfg.tuning)
+	}
+}
+
+func TestDpiEvasionTuningSettleHelpersAndEffectiveLog(t *testing.T) {
+	dpiEvasionSettleMu.Lock()
+	origTable := dpiEvasionSettleTable
+	dpiEvasionSettleTable = make(map[settleKey]*settleState)
+	dpiEvasionSettleMu.Unlock()
+	defer func() {
+		dpiEvasionSettleMu.Lock()
+		dpiEvasionSettleTable = origTable
+		dpiEvasionSettleMu.Unlock()
+	}()
+
+	key := settleKey{iface: "rmnet0", netType: "cellular", drop: "ttl"}
+	custom := defaultDpiEvasionTuning()
+	custom.settleFloor = 25 * time.Millisecond
+	custom.settleRttPct = 40
+	if got := rttSettleDurationForKeyWithTuning(0, key, custom); got != 25*time.Millisecond {
+		t.Fatalf("zero RTT settle=%v want 25ms", got)
+	}
+	if got := rttSettleDurationForKeyWithTuning(100*time.Millisecond, key, custom); got != 40*time.Millisecond {
+		t.Fatalf("100ms RTT @ 40%% settle=%v want 40ms", got)
+	}
+
+	line := formatEffectiveDpiTuning(7, custom)
+	for _, want := range []string{
+		"cid=7",
+		"settle_floor_ms=25",
+		"settle_rtt_pct=40",
+		"burst_rx=16384",
+		"burst_tx=4096",
+		"sustained_rx=6144",
+		"sustained_tx=2560",
+		"prewarm_max=1",
+		"prewarm_idle_s=5",
+	} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("formatEffectiveDpiTuning missing %q in %q", want, line)
+		}
+	}
+}
+
+func TestDpiEvasionTuningPrewarmApply(t *testing.T) {
+	pool := newPrewarmConnPool()
+	pool.applyTuning(99, 999*time.Second)
+	if pool.maxPerKey != dpiEvasionPrewarmMaxPerKeyMax {
+		t.Fatalf("maxPerKey=%d want %d", pool.maxPerKey, dpiEvasionPrewarmMaxPerKeyMax)
+	}
+	if pool.idleTTL != time.Duration(dpiEvasionPrewarmIdleMaxSec)*time.Second {
+		t.Fatalf("idleTTL=%v want %ds", pool.idleTTL, dpiEvasionPrewarmIdleMaxSec)
+	}
+	pool.applyTuning(-5, 0)
+	if pool.maxPerKey != dpiEvasionPrewarmMaxPerKeyMin {
+		t.Fatalf("maxPerKey=%d want %d", pool.maxPerKey, dpiEvasionPrewarmMaxPerKeyMin)
+	}
+	if pool.idleTTL != dpiEvasionPrewarmIdleTTL {
+		t.Fatalf("idleTTL=%v want default %v", pool.idleTTL, dpiEvasionPrewarmIdleTTL)
+	}
+}

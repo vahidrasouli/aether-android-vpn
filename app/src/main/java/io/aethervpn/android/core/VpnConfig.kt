@@ -315,7 +315,16 @@ data class VpnConfig(
     val sbEchEnabled: Boolean = false,
     val sbEchConfig: String = "",
     val sbLogLevel: String = "warn",
-    val sbSpeedTestUrl: String = DEFAULT_SB_SPEED_TEST_URL
+    val sbSpeedTestUrl: String = DEFAULT_SB_SPEED_TEST_URL,
+    // Debug-tunable DpiEvasion numeric parameters (defaults match Go overlay constants)
+    val sbDpiSettleFloorMs: Int = DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS,
+    val sbDpiSettleRttPct: Int = DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT,
+    val sbDpiBurstRxBytes: Int = DpiEvasionTuningParams.DEFAULT_BURST_RX_BYTES,
+    val sbDpiBurstTxBytes: Int = DpiEvasionTuningParams.DEFAULT_BURST_TX_BYTES,
+    val sbDpiSustainedRxBytes: Int = DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES,
+    val sbDpiSustainedTxBytes: Int = DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES,
+    val sbDpiPrewarmMaxPerKey: Int = DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY,
+    val sbDpiPrewarmIdleSecs: Int = DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS
 ) {
     val isSingBoxOnlyActive: Boolean
         get() = singBoxEnabled && chainMode == ChainMode.SINGBOX_ONLY
@@ -555,8 +564,27 @@ data class VpnConfig(
             sbUtlsFingerprint = "chrome",
             sbEchEnabled = false,
             sbEchConfig = "",
-            sbSpeedTestUrl = DEFAULT_SB_SPEED_TEST_URL
+            sbSpeedTestUrl = DEFAULT_SB_SPEED_TEST_URL,
+            sbDpiSettleFloorMs = DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS,
+            sbDpiSettleRttPct = DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT,
+            sbDpiBurstRxBytes = DpiEvasionTuningParams.DEFAULT_BURST_RX_BYTES,
+            sbDpiBurstTxBytes = DpiEvasionTuningParams.DEFAULT_BURST_TX_BYTES,
+            sbDpiSustainedRxBytes = DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES,
+            sbDpiSustainedTxBytes = DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES,
+            sbDpiPrewarmMaxPerKey = DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY,
+            sbDpiPrewarmIdleSecs = DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS
         )
+
+    fun dpiEvasionTuningParams(): DpiEvasionTuningParams = DpiEvasionTuningParams(
+        settleFloorMs = sbDpiSettleFloorMs,
+        settleRttPct = sbDpiSettleRttPct,
+        burstRxBytes = sbDpiBurstRxBytes,
+        burstTxBytes = sbDpiBurstTxBytes,
+        sustainedRxBytes = sbDpiSustainedRxBytes,
+        sustainedTxBytes = sbDpiSustainedTxBytes,
+        prewarmMaxPerKey = sbDpiPrewarmMaxPerKey,
+        prewarmIdleSecs = sbDpiPrewarmIdleSecs
+    ).clamped()
 
     fun effectiveSbSpeedTestUrl(): String =
         sbSpeedTestUrl.trim().ifBlank { DEFAULT_SB_SPEED_TEST_URL }
@@ -702,6 +730,14 @@ data class VpnConfig(
             put("sbEchConfig", sbEchConfig)
             put("sbLogLevel", sbLogLevel)
             put("sbSpeedTestUrl", effectiveSbSpeedTestUrl())
+            put("sbDpiSettleFloorMs", sbDpiSettleFloorMs)
+            put("sbDpiSettleRttPct", sbDpiSettleRttPct)
+            put("sbDpiBurstRxBytes", sbDpiBurstRxBytes)
+            put("sbDpiBurstTxBytes", sbDpiBurstTxBytes)
+            put("sbDpiSustainedRxBytes", sbDpiSustainedRxBytes)
+            put("sbDpiSustainedTxBytes", sbDpiSustainedTxBytes)
+            put("sbDpiPrewarmMaxPerKey", sbDpiPrewarmMaxPerKey)
+            put("sbDpiPrewarmIdleSecs", sbDpiPrewarmIdleSecs)
         }.toString(2)
     }
 
@@ -896,7 +932,23 @@ data class VpnConfig(
                 sbLogLevel = o.optString("sbLogLevel", "warn").ifBlank { "warn" },
                 sbSpeedTestUrl = o.optString("sbSpeedTestUrl", DEFAULT_SB_SPEED_TEST_URL)
                     .trim()
-                    .ifBlank { DEFAULT_SB_SPEED_TEST_URL }
+                    .ifBlank { DEFAULT_SB_SPEED_TEST_URL },
+                sbDpiSettleFloorMs = o.optInt("sbDpiSettleFloorMs", DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS)
+                    .coerceIn(DpiEvasionTuningParams.SETTLE_FLOOR_MS_RANGE),
+                sbDpiSettleRttPct = o.optInt("sbDpiSettleRttPct", DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT)
+                    .coerceIn(DpiEvasionTuningParams.SETTLE_RTT_PCT_RANGE),
+                sbDpiBurstRxBytes = o.optInt("sbDpiBurstRxBytes", DpiEvasionTuningParams.DEFAULT_BURST_RX_BYTES)
+                    .coerceIn(DpiEvasionTuningParams.BURST_RX_RANGE),
+                sbDpiBurstTxBytes = o.optInt("sbDpiBurstTxBytes", DpiEvasionTuningParams.DEFAULT_BURST_TX_BYTES)
+                    .coerceIn(DpiEvasionTuningParams.BURST_TX_RANGE),
+                sbDpiSustainedRxBytes = o.optInt("sbDpiSustainedRxBytes", DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES)
+                    .coerceIn(DpiEvasionTuningParams.SUSTAINED_RX_RANGE),
+                sbDpiSustainedTxBytes = o.optInt("sbDpiSustainedTxBytes", DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES)
+                    .coerceIn(DpiEvasionTuningParams.SUSTAINED_TX_RANGE),
+                sbDpiPrewarmMaxPerKey = o.optInt("sbDpiPrewarmMaxPerKey", DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY)
+                    .coerceIn(DpiEvasionTuningParams.PREWARM_MAX_RANGE),
+                sbDpiPrewarmIdleSecs = o.optInt("sbDpiPrewarmIdleSecs", DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS)
+                    .coerceIn(DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE)
             )
         }
 
@@ -987,7 +1039,23 @@ data class VpnConfig(
                 sbSpeedTestUrl = p.getString("sb_speed_test_url", DEFAULT_SB_SPEED_TEST_URL)
                     .orEmpty()
                     .trim()
-                    .ifBlank { DEFAULT_SB_SPEED_TEST_URL }
+                    .ifBlank { DEFAULT_SB_SPEED_TEST_URL },
+                sbDpiSettleFloorMs = p.getInt("sb_dpi_settle_floor_ms", DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS)
+                    .coerceIn(DpiEvasionTuningParams.SETTLE_FLOOR_MS_RANGE),
+                sbDpiSettleRttPct = p.getInt("sb_dpi_settle_rtt_pct", DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT)
+                    .coerceIn(DpiEvasionTuningParams.SETTLE_RTT_PCT_RANGE),
+                sbDpiBurstRxBytes = p.getInt("sb_dpi_burst_rx_bytes", DpiEvasionTuningParams.DEFAULT_BURST_RX_BYTES)
+                    .coerceIn(DpiEvasionTuningParams.BURST_RX_RANGE),
+                sbDpiBurstTxBytes = p.getInt("sb_dpi_burst_tx_bytes", DpiEvasionTuningParams.DEFAULT_BURST_TX_BYTES)
+                    .coerceIn(DpiEvasionTuningParams.BURST_TX_RANGE),
+                sbDpiSustainedRxBytes = p.getInt("sb_dpi_sustained_rx_bytes", DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES)
+                    .coerceIn(DpiEvasionTuningParams.SUSTAINED_RX_RANGE),
+                sbDpiSustainedTxBytes = p.getInt("sb_dpi_sustained_tx_bytes", DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES)
+                    .coerceIn(DpiEvasionTuningParams.SUSTAINED_TX_RANGE),
+                sbDpiPrewarmMaxPerKey = p.getInt("sb_dpi_prewarm_max_per_key", DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY)
+                    .coerceIn(DpiEvasionTuningParams.PREWARM_MAX_RANGE),
+                sbDpiPrewarmIdleSecs = p.getInt("sb_dpi_prewarm_idle_secs", DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS)
+                    .coerceIn(DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE)
             )
         }
 
@@ -1070,6 +1138,14 @@ data class VpnConfig(
                 .putString("sb_ech_config", config.sbEchConfig.trim())
                 .putString("sb_log_level", config.sbLogLevel)
                 .putString("sb_speed_test_url", config.effectiveSbSpeedTestUrl())
+                .putInt("sb_dpi_settle_floor_ms", config.sbDpiSettleFloorMs.coerceIn(DpiEvasionTuningParams.SETTLE_FLOOR_MS_RANGE))
+                .putInt("sb_dpi_settle_rtt_pct", config.sbDpiSettleRttPct.coerceIn(DpiEvasionTuningParams.SETTLE_RTT_PCT_RANGE))
+                .putInt("sb_dpi_burst_rx_bytes", config.sbDpiBurstRxBytes.coerceIn(DpiEvasionTuningParams.BURST_RX_RANGE))
+                .putInt("sb_dpi_burst_tx_bytes", config.sbDpiBurstTxBytes.coerceIn(DpiEvasionTuningParams.BURST_TX_RANGE))
+                .putInt("sb_dpi_sustained_rx_bytes", config.sbDpiSustainedRxBytes.coerceIn(DpiEvasionTuningParams.SUSTAINED_RX_RANGE))
+                .putInt("sb_dpi_sustained_tx_bytes", config.sbDpiSustainedTxBytes.coerceIn(DpiEvasionTuningParams.SUSTAINED_TX_RANGE))
+                .putInt("sb_dpi_prewarm_max_per_key", config.sbDpiPrewarmMaxPerKey.coerceIn(DpiEvasionTuningParams.PREWARM_MAX_RANGE))
+                .putInt("sb_dpi_prewarm_idle_secs", config.sbDpiPrewarmIdleSecs.coerceIn(DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE))
                 .apply()
         }
 

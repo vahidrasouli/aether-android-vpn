@@ -37,6 +37,79 @@ data class ParsedDecoySpec(
 )
 
 /**
+ * Debug-tunable DpiEvasion numeric parameters appended as `;key=value` suffixes on
+ * the existing `streamSettings.sockopt.dpiEvasion` spec when non-default.
+ * Defaults match `patches/xray/dpi_evasion.go` constants; Go re-clamps every value.
+ */
+data class DpiEvasionTuningParams(
+    val settleFloorMs: Int = DEFAULT_SETTLE_FLOOR_MS,
+    val settleRttPct: Int = DEFAULT_SETTLE_RTT_PCT,
+    val burstRxBytes: Int = DEFAULT_BURST_RX_BYTES,
+    val burstTxBytes: Int = DEFAULT_BURST_TX_BYTES,
+    val sustainedRxBytes: Int = DEFAULT_SUSTAINED_RX_BYTES,
+    val sustainedTxBytes: Int = DEFAULT_SUSTAINED_TX_BYTES,
+    val prewarmMaxPerKey: Int = DEFAULT_PREWARM_MAX_PER_KEY,
+    val prewarmIdleSecs: Int = DEFAULT_PREWARM_IDLE_SECS
+) {
+    fun clamped(): DpiEvasionTuningParams = copy(
+        settleFloorMs = settleFloorMs.coerceIn(SETTLE_FLOOR_MS_RANGE),
+        settleRttPct = settleRttPct.coerceIn(SETTLE_RTT_PCT_RANGE),
+        burstRxBytes = burstRxBytes.coerceIn(BURST_RX_RANGE),
+        burstTxBytes = burstTxBytes.coerceIn(BURST_TX_RANGE),
+        sustainedRxBytes = sustainedRxBytes.coerceIn(SUSTAINED_RX_RANGE),
+        sustainedTxBytes = sustainedTxBytes.coerceIn(SUSTAINED_TX_RANGE),
+        prewarmMaxPerKey = prewarmMaxPerKey.coerceIn(PREWARM_MAX_RANGE),
+        prewarmIdleSecs = prewarmIdleSecs.coerceIn(PREWARM_IDLE_SECS_RANGE)
+    )
+
+    val isDefault: Boolean
+        get() = clamped() == DEFAULT
+
+    fun toSpecSuffix(): String {
+        val c = clamped()
+        if (c == DEFAULT) return ""
+        val parts = mutableListOf<String>()
+        if (c.settleFloorMs != DEFAULT_SETTLE_FLOOR_MS) parts += "settle_floor_ms=${c.settleFloorMs}"
+        if (c.settleRttPct != DEFAULT_SETTLE_RTT_PCT) parts += "settle_rtt_pct=${c.settleRttPct}"
+        if (c.burstRxBytes != DEFAULT_BURST_RX_BYTES) parts += "burst_rx=${c.burstRxBytes}"
+        if (c.burstTxBytes != DEFAULT_BURST_TX_BYTES) parts += "burst_tx=${c.burstTxBytes}"
+        if (c.sustainedRxBytes != DEFAULT_SUSTAINED_RX_BYTES) parts += "sustained_rx=${c.sustainedRxBytes}"
+        if (c.sustainedTxBytes != DEFAULT_SUSTAINED_TX_BYTES) parts += "sustained_tx=${c.sustainedTxBytes}"
+        if (c.prewarmMaxPerKey != DEFAULT_PREWARM_MAX_PER_KEY) parts += "prewarm_max=${c.prewarmMaxPerKey}"
+        if (c.prewarmIdleSecs != DEFAULT_PREWARM_IDLE_SECS) parts += "prewarm_idle_s=${c.prewarmIdleSecs}"
+        return if (parts.isEmpty()) "" else ";" + parts.joinToString(";")
+    }
+
+    fun summaryLabel(): String {
+        val c = clamped()
+        val prefix = if (c == DEFAULT) "Default" else "Custom"
+        return "$prefix (settle ${c.settleFloorMs}ms/${c.settleRttPct}%, burst ${c.burstRxBytes}/${c.burstTxBytes}B, sust ${c.sustainedRxBytes}/${c.sustainedTxBytes}B, prewarm ${c.prewarmMaxPerKey}/${c.prewarmIdleSecs}s)"
+    }
+
+    companion object {
+        const val DEFAULT_SETTLE_FLOOR_MS = 10
+        const val DEFAULT_SETTLE_RTT_PCT = 25
+        const val DEFAULT_BURST_RX_BYTES = 16384
+        const val DEFAULT_BURST_TX_BYTES = 4096
+        const val DEFAULT_SUSTAINED_RX_BYTES = 6144
+        const val DEFAULT_SUSTAINED_TX_BYTES = 2560
+        const val DEFAULT_PREWARM_MAX_PER_KEY = 1
+        const val DEFAULT_PREWARM_IDLE_SECS = 5
+
+        val SETTLE_FLOOR_MS_RANGE = 5..50
+        val SETTLE_RTT_PCT_RANGE = 10..50
+        val BURST_RX_RANGE = 4096..131072
+        val BURST_TX_RANGE = 1024..65536
+        val SUSTAINED_RX_RANGE = 1024..65536
+        val SUSTAINED_TX_RANGE = 512..32768
+        val PREWARM_MAX_RANGE = 0..4
+        val PREWARM_IDLE_SECS_RANGE = 1..60
+
+        val DEFAULT = DpiEvasionTuningParams()
+    }
+}
+
+/**
  * Modular configuration for DPI Dial Desync applied by the patched `sing-box` dialer hook.
  *
  * Precedence: Config Override > Card Override > Global Default (Off).
@@ -65,42 +138,46 @@ data class DialDesyncConfig(
     /**
      * Formats the spec consumed by `patches/xray/dpi_evasion.go` (`streamSettings.sockopt.dpiEvasion`).
      * Preserves dot-syntax modifiers (`[strict.][dns.][method.][drop|ttl.]<domain>`) and
-     * returns null when mode is Off or Inherit.
+     * returns null when mode is Off or Inherit. Appends `;key=value` tuning overrides only
+     * when [tuning] differs from [DpiEvasionTuningParams.DEFAULT].
      */
-    fun toDpiEvasionSpec(): String? = when (mode) {
-        DialDesyncMode.DECOY_SNI -> {
-            val parsed = parsedDecoySpec()
-            if (parsed.method == "hex" && parsed.rawSpec.trim().lowercase().startsWith("hex.")) {
-                parsed.rawSpec.trim()
-            } else {
-                buildString {
-                    if (parsed.strict) append("strict.")
-                    if (parsed.dnsRedirect) append("dns.")
-                    if (parsed.method != "swap") append(parsed.method).append('.')
-                    when (parsed.drop) {
-                        "ttl" -> append(parsed.ttl).append('.')
-                        "ipopt" -> append("ipopt.")
-                        "md5" -> append("md5.")
-                        else -> {
-                            val explicitLegacyTtl = decoyTtl.trim().toIntOrNull()
-                                ?.takeIf { it in 1..255 }
-                                ?.toString()
-                            if (parsed.rawSpec.contains("auto.", ignoreCase = true)) {
-                                append("auto.")
-                            } else if (explicitLegacyTtl != null && explicitLegacyTtl != DEFAULT_TTL_VALUE) {
-                                append(explicitLegacyTtl).append('.')
-                            } else {
-                                append("auto.")
+    fun toDpiEvasionSpec(tuning: DpiEvasionTuningParams = DpiEvasionTuningParams.DEFAULT): String? {
+        val base = when (mode) {
+            DialDesyncMode.DECOY_SNI -> {
+                val parsed = parsedDecoySpec()
+                if (parsed.method == "hex" && parsed.rawSpec.trim().lowercase().startsWith("hex.")) {
+                    parsed.rawSpec.trim()
+                } else {
+                    buildString {
+                        if (parsed.strict) append("strict.")
+                        if (parsed.dnsRedirect) append("dns.")
+                        if (parsed.method != "swap") append(parsed.method).append('.')
+                        when (parsed.drop) {
+                            "ttl" -> append(parsed.ttl).append('.')
+                            "ipopt" -> append("ipopt.")
+                            "md5" -> append("md5.")
+                            else -> {
+                                val explicitLegacyTtl = decoyTtl.trim().toIntOrNull()
+                                    ?.takeIf { it in 1..255 }
+                                    ?.toString()
+                                if (parsed.rawSpec.contains("auto.", ignoreCase = true)) {
+                                    append("auto.")
+                                } else if (explicitLegacyTtl != null && explicitLegacyTtl != DEFAULT_TTL_VALUE) {
+                                    append(explicitLegacyTtl).append('.')
+                                } else {
+                                    append("auto.")
+                                }
                             }
                         }
+                        append(parsed.sni)
                     }
-                    append(parsed.sni)
                 }
             }
+            DialDesyncMode.TCP_OOB -> "oob.${normalizedParam().removePrefix("oob.")}"
+            DialDesyncMode.TTL_DESYNC -> "ttl.${normalizedParam().removePrefix("ttl.")}"
+            DialDesyncMode.OFF, DialDesyncMode.INHERIT -> return null
         }
-        DialDesyncMode.TCP_OOB -> "oob.${normalizedParam().removePrefix("oob.")}"
-        DialDesyncMode.TTL_DESYNC -> "ttl.${normalizedParam().removePrefix("ttl.")}"
-        DialDesyncMode.OFF, DialDesyncMode.INHERIT -> null
+        return base + tuning.toSpecSuffix()
     }
 
     /**

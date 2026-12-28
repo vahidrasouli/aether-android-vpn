@@ -46,6 +46,11 @@ const (
 	dpiEvasionAckLimit       = 5 * time.Second
 	dpiEvasionSettleMin      = 10 * time.Millisecond
 	dpiEvasionSettleMax      = 50 * time.Millisecond
+	dpiEvasionSettleFloorMin = 5 * time.Millisecond
+	dpiEvasionSettleFloorMax = 50 * time.Millisecond
+	dpiEvasionSettleRttPctDef = 25
+	dpiEvasionSettleRttPctMin = 10
+	dpiEvasionSettleRttPctMax = 50
 	dpiEvasionSettleIPOptMin = 60 * time.Millisecond
 	dpiEvasionSettleIPOptMax = 120 * time.Millisecond
 	dpiEvasionSettleStableAfter = 3
@@ -70,9 +75,17 @@ const (
 	// Stalled cellular handshake flights (b237/b243 evidence: rx ~3.3 KB,
 	// tx ~2.0 KB then stall) stay strictly below both tiers and still escalate.
 	dpiEvasionConfirmedMinRxBytes     = 16384
+	dpiEvasionConfirmedMinRxMin       = 4096
+	dpiEvasionConfirmedMinRxMax       = 131072
 	dpiEvasionConfirmedMinTxBytes     = 4096
+	dpiEvasionConfirmedMinTxMin       = 1024
+	dpiEvasionConfirmedMinTxMax       = 65536
 	dpiEvasionConfirmedLowRxBytes     = 6144
+	dpiEvasionConfirmedLowRxMin       = 1024
+	dpiEvasionConfirmedLowRxMax       = 65536
 	dpiEvasionConfirmedLowTxBytes     = 2560
+	dpiEvasionConfirmedLowTxMin       = 512
+	dpiEvasionConfirmedLowTxMax       = 32768
 	dpiEvasionConfirmedLowMinAge      = 1 * time.Second
 	dpiEvasionConfirmedMaxExtends     = 3
 	// Bounded post-confirmation progress window before proactively recording
@@ -89,8 +102,12 @@ const (
 	dpiEvasionDnsRefreshMax     = 4
 	dpiEvasionMaxHopProbes      = 2
 	dpiEvasionPrewarmMaxPerKey  = 1
+	dpiEvasionPrewarmMaxPerKeyMin = 0
+	dpiEvasionPrewarmMaxPerKeyMax = 4
 	dpiEvasionPrewarmMaxKeys    = 32
 	dpiEvasionPrewarmIdleTTL    = 5 * time.Second
+	dpiEvasionPrewarmIdleMinSec = 1
+	dpiEvasionPrewarmIdleMaxSec = 60
 	dpiEvasionPrewarmDialTimeout = 4 * time.Second
 	dpiEvasionPrewarmMaxInFlight = 2
 	dpiEvasionSNIHintsMax       = 128
@@ -285,6 +302,142 @@ type dpiEvasionStep struct {
 	value       byte
 }
 
+type dpiEvasionTuning struct {
+	settleFloor      time.Duration
+	settleRttPct     int
+	burstRx          int64
+	burstTx          int64
+	sustainedRx      int64
+	sustainedTx      int64
+	prewarmMaxPerKey int
+	prewarmIdleTTL   time.Duration
+}
+
+func defaultDpiEvasionTuning() dpiEvasionTuning {
+	return dpiEvasionTuning{
+		settleFloor:      dpiEvasionSettleMin,
+		settleRttPct:     dpiEvasionSettleRttPctDef,
+		burstRx:          dpiEvasionConfirmedMinRxBytes,
+		burstTx:          dpiEvasionConfirmedMinTxBytes,
+		sustainedRx:      dpiEvasionConfirmedLowRxBytes,
+		sustainedTx:      dpiEvasionConfirmedLowTxBytes,
+		prewarmMaxPerKey: dpiEvasionPrewarmMaxPerKey,
+		prewarmIdleTTL:   dpiEvasionPrewarmIdleTTL,
+	}
+}
+
+func clampInt(v, minV, maxV int) int {
+	if v < minV {
+		return minV
+	}
+	if v > maxV {
+		return maxV
+	}
+	return v
+}
+
+func clampInt64(v, minV, maxV int64) int64 {
+	if v < minV {
+		return minV
+	}
+	if v > maxV {
+		return maxV
+	}
+	return v
+}
+
+func clampDpiEvasionTuning(t dpiEvasionTuning) dpiEvasionTuning {
+	if t.settleFloor <= 0 {
+		t.settleFloor = dpiEvasionSettleMin
+	}
+	t.settleFloor = clampDuration(t.settleFloor, dpiEvasionSettleFloorMin, dpiEvasionSettleFloorMax)
+	if t.settleRttPct <= 0 {
+		t.settleRttPct = dpiEvasionSettleRttPctDef
+	}
+	t.settleRttPct = clampInt(t.settleRttPct, dpiEvasionSettleRttPctMin, dpiEvasionSettleRttPctMax)
+	if t.burstRx <= 0 {
+		t.burstRx = dpiEvasionConfirmedMinRxBytes
+	}
+	t.burstRx = clampInt64(t.burstRx, dpiEvasionConfirmedMinRxMin, dpiEvasionConfirmedMinRxMax)
+	if t.burstTx <= 0 {
+		t.burstTx = dpiEvasionConfirmedMinTxBytes
+	}
+	t.burstTx = clampInt64(t.burstTx, dpiEvasionConfirmedMinTxMin, dpiEvasionConfirmedMinTxMax)
+	if t.sustainedRx <= 0 {
+		t.sustainedRx = dpiEvasionConfirmedLowRxBytes
+	}
+	t.sustainedRx = clampInt64(t.sustainedRx, dpiEvasionConfirmedLowRxMin, dpiEvasionConfirmedLowRxMax)
+	if t.sustainedTx <= 0 {
+		t.sustainedTx = dpiEvasionConfirmedLowTxBytes
+	}
+	t.sustainedTx = clampInt64(t.sustainedTx, dpiEvasionConfirmedLowTxMin, dpiEvasionConfirmedLowTxMax)
+	t.prewarmMaxPerKey = clampInt(t.prewarmMaxPerKey, dpiEvasionPrewarmMaxPerKeyMin, dpiEvasionPrewarmMaxPerKeyMax)
+	if t.prewarmIdleTTL <= 0 {
+		t.prewarmIdleTTL = dpiEvasionPrewarmIdleTTL
+	}
+	t.prewarmIdleTTL = clampDuration(
+		t.prewarmIdleTTL,
+		time.Duration(dpiEvasionPrewarmIdleMinSec)*time.Second,
+		time.Duration(dpiEvasionPrewarmIdleMaxSec)*time.Second,
+	)
+	return t
+}
+
+func applyDpiEvasionTuningKV(t dpiEvasionTuning, kv map[string]string) dpiEvasionTuning {
+	parseInt := func(key string) (int, bool) {
+		raw, ok := kv[key]
+		if !ok || raw == "" {
+			return 0, false
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return 0, false
+		}
+		return n, true
+	}
+	if n, ok := parseInt("settle_floor_ms"); ok {
+		t.settleFloor = time.Duration(clampInt(n, int(dpiEvasionSettleFloorMin/time.Millisecond), int(dpiEvasionSettleFloorMax/time.Millisecond))) * time.Millisecond
+	}
+	if n, ok := parseInt("settle_rtt_pct"); ok {
+		t.settleRttPct = clampInt(n, dpiEvasionSettleRttPctMin, dpiEvasionSettleRttPctMax)
+	}
+	if n, ok := parseInt("burst_rx"); ok {
+		t.burstRx = clampInt64(int64(n), dpiEvasionConfirmedMinRxMin, dpiEvasionConfirmedMinRxMax)
+	}
+	if n, ok := parseInt("burst_tx"); ok {
+		t.burstTx = clampInt64(int64(n), dpiEvasionConfirmedMinTxMin, dpiEvasionConfirmedMinTxMax)
+	}
+	if n, ok := parseInt("sustained_rx"); ok {
+		t.sustainedRx = clampInt64(int64(n), dpiEvasionConfirmedLowRxMin, dpiEvasionConfirmedLowRxMax)
+	}
+	if n, ok := parseInt("sustained_tx"); ok {
+		t.sustainedTx = clampInt64(int64(n), dpiEvasionConfirmedLowTxMin, dpiEvasionConfirmedLowTxMax)
+	}
+	if n, ok := parseInt("prewarm_max"); ok {
+		t.prewarmMaxPerKey = clampInt(n, dpiEvasionPrewarmMaxPerKeyMin, dpiEvasionPrewarmMaxPerKeyMax)
+	}
+	if n, ok := parseInt("prewarm_idle_s"); ok {
+		t.prewarmIdleTTL = time.Duration(clampInt(n, dpiEvasionPrewarmIdleMinSec, dpiEvasionPrewarmIdleMaxSec)) * time.Second
+	}
+	return clampDpiEvasionTuning(t)
+}
+
+func formatEffectiveDpiTuning(cid uint64, t dpiEvasionTuning) string {
+	ct := clampDpiEvasionTuning(t)
+	return fmt.Sprintf(
+		"cid=%d settle_floor_ms=%d settle_rtt_pct=%d burst_rx=%d burst_tx=%d sustained_rx=%d sustained_tx=%d prewarm_max=%d prewarm_idle_s=%d",
+		cid,
+		int(ct.settleFloor/time.Millisecond),
+		ct.settleRttPct,
+		ct.burstRx,
+		ct.burstTx,
+		ct.sustainedRx,
+		ct.sustainedTx,
+		ct.prewarmMaxPerKey,
+		int(ct.prewarmIdleTTL/time.Second),
+	)
+}
+
 type dpiEvasionConfig struct {
 	mode        dpiEvasionMode
 	sni         string
@@ -296,6 +449,7 @@ type dpiEvasionConfig struct {
 	dnsRedirect bool
 	steps       []dpiEvasionStep
 	strict      bool
+	tuning      dpiEvasionTuning
 }
 
 type parsedUpstreamDecoy struct {
@@ -653,29 +807,41 @@ func settleReduceMsForKey(key settleKey) int64 {
 // rttSettleFloorForKey returns the RTT-relative lower bound for adaptive settle
 // reduction so cellular/high-RTT paths never collapse to 10ms while decoy bytes
 // may still be leaving the send queue or traversing early hops.
-func rttSettleFloorForKey(rtt time.Duration, key settleKey) time.Duration {
+func rttSettleFloorForKeyWithTuning(rtt time.Duration, key settleKey, tuning dpiEvasionTuning) time.Duration {
+	minFloor := clampDpiEvasionTuning(tuning).settleFloor
 	if rtt <= 0 {
-		return dpiEvasionSettleMin
+		return minFloor
 	}
 	floor := rtt / 8
 	if key.netType == "cellular" || rtt >= dpiEvasionHighRTTThresh {
 		floor = rtt / 6
 	}
-	return clampDuration(floor, dpiEvasionSettleMin, dpiEvasionSettleMax)
+	return clampDuration(floor, minFloor, dpiEvasionSettleMax)
+}
+
+func rttSettleFloorForKey(rtt time.Duration, key settleKey) time.Duration {
+	return rttSettleFloorForKeyWithTuning(rtt, key, defaultDpiEvasionTuning())
+}
+
+// rttSettleDurationForKeyWithTuning clamps decoy settle time to [floor, dpiEvasionSettleMax]
+// and applies the adaptive reduction learned for key only.
+func rttSettleDurationForKeyWithTuning(rtt time.Duration, key settleKey, tuning dpiEvasionTuning) time.Duration {
+	ct := clampDpiEvasionTuning(tuning)
+	if rtt <= 0 {
+		return ct.settleFloor
+	}
+	floor := rttSettleFloorForKeyWithTuning(rtt, key, ct)
+	base := rtt * time.Duration(ct.settleRttPct) / 100
+	if reduceMs := settleReduceMsForKey(key); reduceMs > 0 {
+		base -= time.Duration(reduceMs) * time.Millisecond
+	}
+	return clampDuration(base, floor, dpiEvasionSettleMax)
 }
 
 // rttSettleDurationForKey clamps decoy settle time to [rttSettleFloorForKey, dpiEvasionSettleMax]
 // and applies the adaptive reduction learned for key only.
 func rttSettleDurationForKey(rtt time.Duration, key settleKey) time.Duration {
-	if rtt <= 0 {
-		return dpiEvasionSettleMin
-	}
-	floor := rttSettleFloorForKey(rtt, key)
-	base := rtt / 4
-	if reduceMs := settleReduceMsForKey(key); reduceMs > 0 {
-		base -= time.Duration(reduceMs) * time.Millisecond
-	}
-	return clampDuration(base, floor, dpiEvasionSettleMax)
+	return rttSettleDurationForKeyWithTuning(rtt, key, defaultDpiEvasionTuning())
 }
 
 // rttSettleDuration clamps decoy settle time to [dpiEvasionSettleMin, dpiEvasionSettleMax]
@@ -724,16 +890,20 @@ func resetAdaptiveSettle() {
 	resetAdaptiveSettleForKey(currentSettleKey("ttl"))
 }
 
-// rttSettleDurationForDrop keeps fast settle timing on ttl while giving ipopt/md5
+// rttSettleDurationForDropWithTuning keeps fast settle timing on ttl while giving ipopt/md5
 // a safer window so middleboxes and socket-option restores do not race.
-func rttSettleDurationForDrop(rtt time.Duration, drop string) (time.Duration, time.Duration) {
+func rttSettleDurationForDropWithTuning(rtt time.Duration, drop string, tuning dpiEvasionTuning) (time.Duration, time.Duration) {
 	if drop == "ipopt" || drop == "md5" {
 		if rtt <= 0 {
 			return dpiEvasionSettleIPOptMin, dpiEvasionSettleIPOptMax
 		}
 		return clampDuration(rtt/2, dpiEvasionSettleIPOptMin, dpiEvasionSettleIPOptMax), dpiEvasionSettleIPOptMax
 	}
-	return rttSettleDurationForKey(rtt, currentSettleKey(drop)), dpiEvasionSettleMax
+	return rttSettleDurationForKeyWithTuning(rtt, currentSettleKey(drop), tuning), dpiEvasionSettleMax
+}
+
+func rttSettleDurationForDrop(rtt time.Duration, drop string) (time.Duration, time.Duration) {
+	return rttSettleDurationForDropWithTuning(rtt, drop, defaultDpiEvasionTuning())
 }
 
 type dpiEvasionLogBucket struct {
@@ -990,14 +1160,14 @@ func parseDpiEvasionSpec(raw string) (*dpiEvasionConfig, error) {
 			if err != nil {
 				return nil, fmt.Errorf("invalid oob spec %q: %w", trimmed, err)
 			}
-			return &dpiEvasionConfig{mode: dpiEvasionTcpOob, steps: steps}, nil
+			return &dpiEvasionConfig{mode: dpiEvasionTcpOob, steps: steps, tuning: defaultDpiEvasionTuning()}, nil
 		}
 		if strings.HasPrefix(lower, "ttl.") {
 			steps, err := parseDpiEvasionSteps(trimmed[4:], 1)
 			if err != nil {
 				return nil, fmt.Errorf("invalid ttl spec %q: %w", trimmed, err)
 			}
-			return &dpiEvasionConfig{mode: dpiEvasionTtl, steps: steps}, nil
+			return &dpiEvasionConfig{mode: dpiEvasionTtl, steps: steps, tuning: defaultDpiEvasionTuning()}, nil
 		}
 		parsed, err := parseUpstreamDecoySpec(trimmed, dpiEvasionDefaultTtl)
 		if err != nil {
@@ -1013,6 +1183,56 @@ func parseDpiEvasionSpec(raw string) (*dpiEvasionConfig, error) {
 			fresh:       parsed.fresh,
 			dnsRedirect: parsed.dnsRedirect,
 			strict:      parsed.strict,
+			tuning:      defaultDpiEvasionTuning(),
+		}, nil
+	}
+	// Support dot-syntax head with optional semicolon-separated tuning overrides
+	// (e.g. "dns.auto.chatgpt.com;settle_floor_ms=15;prewarm_idle_s=8").
+	if head, tail, hasSemi := strings.Cut(trimmed, ";"); hasSemi && !strings.Contains(head, "=") {
+		head = strings.TrimSpace(head)
+		tuningKV := make(map[string]string)
+		for _, part := range strings.Split(tail, ";") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			k, v, ok := strings.Cut(part, "=")
+			if !ok {
+				continue
+			}
+			tuningKV[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+		}
+		tuning := applyDpiEvasionTuningKV(defaultDpiEvasionTuning(), tuningKV)
+		lower := strings.ToLower(head)
+		if strings.HasPrefix(lower, "oob.") {
+			steps, err := parseDpiEvasionSteps(head[4:], 0)
+			if err != nil {
+				return nil, fmt.Errorf("invalid oob spec %q: %w", head, err)
+			}
+			return &dpiEvasionConfig{mode: dpiEvasionTcpOob, steps: steps, tuning: tuning}, nil
+		}
+		if strings.HasPrefix(lower, "ttl.") {
+			steps, err := parseDpiEvasionSteps(head[4:], 1)
+			if err != nil {
+				return nil, fmt.Errorf("invalid ttl spec %q: %w", head, err)
+			}
+			return &dpiEvasionConfig{mode: dpiEvasionTtl, steps: steps, tuning: tuning}, nil
+		}
+		parsed, err := parseUpstreamDecoySpec(head, dpiEvasionDefaultTtl)
+		if err != nil {
+			return nil, err
+		}
+		return &dpiEvasionConfig{
+			mode:        dpiEvasionDecoySni,
+			sni:         parsed.sni,
+			ttl:         parsed.ttl,
+			method:      parsed.method,
+			drop:        parsed.drop,
+			raw:         parsed.raw,
+			fresh:       parsed.fresh,
+			dnsRedirect: parsed.dnsRedirect,
+			strict:      parsed.strict,
+			tuning:      tuning,
 		}, nil
 	}
 	kv := make(map[string]string)
@@ -1027,6 +1247,7 @@ func parseDpiEvasionSpec(raw string) (*dpiEvasionConfig, error) {
 		}
 		kv[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
 	}
+	tuning := applyDpiEvasionTuningKV(defaultDpiEvasionTuning(), kv)
 
 	modeStr := strings.ToLower(kv["mode"])
 	if modeStr == "" || modeStr == "off" {
@@ -1084,6 +1305,7 @@ func parseDpiEvasionSpec(raw string) (*dpiEvasionConfig, error) {
 			fresh:       parsed.fresh,
 			dnsRedirect: parsed.dnsRedirect || dnsFlag,
 			strict:      strict || parsed.strict,
+			tuning:      tuning,
 		}, nil
 
 	case "oob", "tcp_oob":
@@ -1099,6 +1321,7 @@ func parseDpiEvasionSpec(raw string) (*dpiEvasionConfig, error) {
 			mode:   dpiEvasionTcpOob,
 			steps:  steps,
 			strict: strict,
+			tuning: tuning,
 		}, nil
 
 	case "ttl", "ttl_desync":
@@ -1114,6 +1337,7 @@ func parseDpiEvasionSpec(raw string) (*dpiEvasionConfig, error) {
 			mode:   dpiEvasionTtl,
 			steps:  steps,
 			strict: strict,
+			tuning: tuning,
 		}, nil
 
 	default:

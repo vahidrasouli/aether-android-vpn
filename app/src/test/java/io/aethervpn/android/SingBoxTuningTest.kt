@@ -2,6 +2,7 @@ package io.aethervpn.android
 
 import io.aethervpn.android.core.DialDesyncConfig
 import io.aethervpn.android.core.DialDesyncMode
+import io.aethervpn.android.core.DpiEvasionTuningParams
 import io.aethervpn.android.core.SingBoxBlockQuicMode
 import io.aethervpn.android.core.SingBoxConfigParser
 import io.aethervpn.android.core.SingBoxEngineManager
@@ -1265,5 +1266,65 @@ class SingBoxTuningTest {
         )
         val rawStream = rawChain.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
         assertFalse(rawStream.has("sockopt"))
+    }
+
+    @Test
+    fun dpiEvasionTuningSpecRoundTripAndClamp() {
+        val active = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "dns.auto.chatgpt.com")
+        // Default tuning keeps exact dot-syntax spec unchanged.
+        assertEquals("dns.auto.chatgpt.com", active.toDpiEvasionSpec(DpiEvasionTuningParams.DEFAULT))
+        assertEquals("dns.auto.chatgpt.com", XrayConfigBuilder.formatDpiEvasionSpec(active))
+
+        // Only overridden parameters are appended.
+        val partial = DpiEvasionTuningParams(settleFloorMs = 20, prewarmIdleSecs = 12)
+        assertEquals(
+            "dns.auto.chatgpt.com;settle_floor_ms=20;prewarm_idle_s=12",
+            active.toDpiEvasionSpec(partial)
+        )
+
+        // Out-of-range values clamp cleanly.
+        val clamped = DpiEvasionTuningParams(
+            settleFloorMs = 1,
+            settleRttPct = 99,
+            burstRxBytes = 100,
+            burstTxBytes = 999999,
+            sustainedRxBytes = 999999,
+            sustainedTxBytes = 1,
+            prewarmMaxPerKey = 9,
+            prewarmIdleSecs = 999
+        ).clamped()
+        assertEquals(5, clamped.settleFloorMs)
+        assertEquals(50, clamped.settleRttPct)
+        assertEquals(4096, clamped.burstRxBytes)
+        assertEquals(65536, clamped.burstTxBytes)
+        assertEquals(65536, clamped.sustainedRxBytes)
+        assertEquals(512, clamped.sustainedTxBytes)
+        assertEquals(4, clamped.prewarmMaxPerKey)
+        assertEquals(60, clamped.prewarmIdleSecs)
+
+        // VpnConfig JSON round-trip and reset.
+        val customCfg = VpnConfig(
+            sbDpiSettleFloorMs = 18,
+            sbDpiSettleRttPct = 30,
+            sbDpiBurstRxBytes = 20480,
+            sbDpiPrewarmMaxPerKey = 0,
+            sbDpiPrewarmIdleSecs = 15
+        )
+        val restored = VpnConfig.fromJson(customCfg.toJson())
+        assertEquals(customCfg.dpiEvasionTuningParams(), restored.dpiEvasionTuningParams())
+        assertEquals(DpiEvasionTuningParams.DEFAULT, restored.resetSingBoxTuningDefaults().dpiEvasionTuningParams())
+
+        // buildRuntimeConfig embeds tuned spec into sockopt.dpiEvasion.
+        val vlessUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls"
+        val built = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(
+                vlessUri,
+                dpiEvasion = active,
+                dpiTuning = partial
+            ).getOrThrow()
+        )
+        val spec = built.getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("sockopt").getString("dpiEvasion")
+        assertEquals("dns.auto.chatgpt.com;settle_floor_ms=20;prewarm_idle_s=12", spec)
     }
 }

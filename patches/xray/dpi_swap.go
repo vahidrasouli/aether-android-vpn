@@ -20,6 +20,10 @@ func sendDecoyAndSwap(raw syscall.RawConn, realPart, decoyPart []byte, drop stri
 }
 
 func sendDecoyAndSwapCtx(extDeadline time.Time, isClosed func() bool, raw syscall.RawConn, host string, realPart, decoyPart []byte, drop string, ttl int, ipv6 bool) (path string, base tcpBaseline, hasBase bool, queued bool, swapMs int64, settleMs int64, settleCapped bool, err error) {
+	return sendDecoyAndSwapCtxWithTuning(extDeadline, isClosed, raw, host, realPart, decoyPart, drop, ttl, ipv6, defaultDpiEvasionTuning())
+}
+
+func sendDecoyAndSwapCtxWithTuning(extDeadline time.Time, isClosed func() bool, raw syscall.RawConn, host string, realPart, decoyPart []byte, drop string, ttl int, ipv6 bool, tuning dpiEvasionTuning) (path string, base tcpBaseline, hasBase bool, queued bool, swapMs int64, settleMs int64, settleCapped bool, err error) {
 	if len(realPart) != len(decoyPart) || len(realPart) == 0 {
 		return "", base, false, false, 0, 0, false, errors.New("decoy and real payloads must have identical non-zero length")
 	}
@@ -143,7 +147,7 @@ func sendDecoyAndSwapCtx(extDeadline time.Time, isClosed func() bool, raw syscal
 			}
 		}
 	}
-	settle, settleMax := rttSettleDurationForDrop(rtt, drop)
+	settle, settleMax := rttSettleDurationForDropWithTuning(rtt, drop, tuning)
 	settleMs = settle.Milliseconds()
 	if settle >= settleMax {
 		settleCapped = true

@@ -93,6 +93,22 @@ func newPrewarmConnPool() *prewarmConnPool {
 	}
 }
 
+func (p *prewarmConnPool) applyTuning(maxPerKey int, idleTTL time.Duration) {
+	maxPerKey = clampInt(maxPerKey, dpiEvasionPrewarmMaxPerKeyMin, dpiEvasionPrewarmMaxPerKeyMax)
+	if idleTTL <= 0 {
+		idleTTL = dpiEvasionPrewarmIdleTTL
+	}
+	idleTTL = clampDuration(
+		idleTTL,
+		time.Duration(dpiEvasionPrewarmIdleMinSec)*time.Second,
+		time.Duration(dpiEvasionPrewarmIdleMaxSec)*time.Second,
+	)
+	p.mu.Lock()
+	p.maxPerKey = maxPerKey
+	p.idleTTL = idleTTL
+	p.mu.Unlock()
+}
+
 func (p *prewarmConnPool) closeConns(conns []net.Conn) {
 	for _, c := range conns {
 		if c != nil {
@@ -422,6 +438,9 @@ func dialDpiEvasionTCP(ctx context.Context, dialAddr, dpiSpec string, dialFn fun
 		return wrapDpiEvasion(conn, dpiSpec), nil
 	}
 	observeDpiEvasionNetHint()
+	if cfg := loadDpiEvasionConfig(dpiSpec); cfg != nil {
+		dpiEvasionPrewarmPool.applyTuning(cfg.tuning.prewarmMaxPerKey, cfg.tuning.prewarmIdleTTL)
+	}
 	epoch, _, _ := currentNetContext()
 	netKey := currentCacheNetKey()
 	host, _, splitErr := net.SplitHostPort(dialAddr)
@@ -509,6 +528,7 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 		effDrop, effTtl, effHops := dpiEvasionDropCache.pickWithHopsForSNI(host, cfg.sni, cfg.drop, cfg.ttl, ipv6)
 		logDpiEvasionThrottled("wrap-decoy", "cid=%d ip=%v mode=decoy_sni method=%s sni=%s ttl=%d drop=%s cfg_drop=%s",
 			cid, conn.RemoteAddr(), cfg.method, cfg.sni, effTtl, effDrop, cfg.drop)
+		logDpiEvasionDiag("tuning", "%s", formatEffectiveDpiTuning(cid, cfg.tuning))
 		return &decoySniConn{
 			Conn:          conn,
 			sc:            sc,
@@ -526,6 +546,7 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 			rawHex:        cfg.raw,
 			fresh:         cfg.fresh,
 			strict:        cfg.strict,
+			tuning:        cfg.tuning,
 			connID:        cid,
 			openedAt:      time.Now(),
 		}
@@ -763,6 +784,7 @@ type decoySniConn struct {
 	rawHex        []byte
 	fresh         [][2]int
 	strict        bool
+	tuning        dpiEvasionTuning
 	connID        uint64
 	openedAt      time.Time
 	writeDeadline atomic.Int64
@@ -861,13 +883,21 @@ func (c *decoySniConn) recordConfirmationBaseline() {
 	c.lastProgressTx.Store(tx)
 }
 
+func (c *decoySniConn) effectiveTuning() dpiEvasionTuning {
+	if c.tuning.burstRx <= 0 {
+		return defaultDpiEvasionTuning()
+	}
+	return clampDpiEvasionTuning(c.tuning)
+}
+
 func (c *decoySniConn) hasSustainedProgress() bool {
+	t := c.effectiveTuning()
 	rx := c.rxBytes.Load()
 	tx := c.txBytes.Load()
-	if rx >= dpiEvasionConfirmedMinRxBytes && tx >= dpiEvasionConfirmedMinTxBytes {
+	if rx >= t.burstRx && tx >= t.burstTx {
 		return true
 	}
-	if rx >= dpiEvasionConfirmedLowRxBytes && tx >= dpiEvasionConfirmedLowTxBytes {
+	if rx >= t.sustainedRx && tx >= t.sustainedTx {
 		confirmNs := c.confirmAtNano.Load()
 		if confirmNs > 0 {
 			progressed := rx > c.confirmBaseRx.Load() || tx > c.confirmBaseTx.Load()
@@ -1885,7 +1915,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 	}
 	c.attempt.Store(att)
 
-	path, base, hasBase, queued, swapMs, settleMs, settleCapped, err := sendDecoyAndSwapCtx(c.currentWriteDeadline(), c.closed.Load, raw, c.host, plan.real, plan.decoy, curDrop, curTtl, c.ipv6)
+	path, base, hasBase, queued, swapMs, settleMs, settleCapped, err := sendDecoyAndSwapCtxWithTuning(c.currentWriteDeadline(), c.closed.Load, raw, c.host, plan.real, plan.decoy, curDrop, curTtl, c.ipv6, c.effectiveTuning())
 	attDone := *att
 	attDone.path = path
 	attDone.swapMs = swapMs

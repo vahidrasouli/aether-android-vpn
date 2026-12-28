@@ -14,6 +14,7 @@ import com.google.android.material.tabs.TabLayout
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import io.aethervpn.android.R
+import io.aethervpn.android.core.DpiEvasionTuningParams
 import io.aethervpn.android.core.SingBoxBlockQuicMode
 import io.aethervpn.android.core.SingBoxProfileRepository
 import io.aethervpn.android.core.SingBoxRuleSetManager
@@ -356,9 +357,102 @@ class SingBoxTuningActivity : AppCompatActivity() {
             updateConfig { it.copy(sbLogLevel = level) }
         }
 
+        binding.layoutSbDpiDebugTuning.setOnClickListener {
+            showDpiDebugTuningDialog()
+        }
+
         binding.layoutSbSpeedTestUrl.setOnClickListener {
             showSpeedTestUrlDialog()
         }
+    }
+
+    private fun showDpiDebugTuningDialog() {
+        val current = (cachedConfig ?: VpnConfig()).dpiEvasionTuningParams()
+        val density = resources.displayMetrics.density
+        val padH = (20 * density).toInt()
+        val padV = (8 * density).toInt()
+
+        val scroll = android.widget.ScrollView(this)
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, 0)
+        }
+        scroll.addView(container)
+
+        fun addIntField(label: String, value: Int, range: IntRange): TextInputEditText {
+            val til = TextInputLayout(this).apply {
+                hint = "$label (${range.first}..${range.last})"
+                setPadding(0, (4 * density).toInt(), 0, 0)
+            }
+            val et = TextInputEditText(this).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                maxLines = 1
+                setText(value.toString())
+            }
+            til.addView(et)
+            container.addView(til)
+            return et
+        }
+
+        val etSettleFloor = addIntField("Settle floor (ms)", current.settleFloorMs, DpiEvasionTuningParams.SETTLE_FLOOR_MS_RANGE)
+        val etSettleRttPct = addIntField("Settle RTT multiplier (%)", current.settleRttPct, DpiEvasionTuningParams.SETTLE_RTT_PCT_RANGE)
+        val etBurstRx = addIntField("worked() burst RX (bytes)", current.burstRxBytes, DpiEvasionTuningParams.BURST_RX_RANGE)
+        val etBurstTx = addIntField("worked() burst TX (bytes)", current.burstTxBytes, DpiEvasionTuningParams.BURST_TX_RANGE)
+        val etSustRx = addIntField("worked() sustained RX (bytes)", current.sustainedRxBytes, DpiEvasionTuningParams.SUSTAINED_RX_RANGE)
+        val etSustTx = addIntField("worked() sustained TX (bytes)", current.sustainedTxBytes, DpiEvasionTuningParams.SUSTAINED_TX_RANGE)
+        val etPrewarmMax = addIntField("Prewarm max per key", current.prewarmMaxPerKey, DpiEvasionTuningParams.PREWARM_MAX_RANGE)
+        val etPrewarmIdle = addIntField("Prewarm idle TTL (s)", current.prewarmIdleSecs, DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE)
+
+        fun readOr(et: TextInputEditText, fallback: Int): Int =
+            et.text?.toString()?.trim()?.toIntOrNull() ?: fallback
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("DPI Evasion Debug Tuning")
+            .setMessage("No-build numeric tuning sent via sockopt.dpiEvasion. Invalid or blank fields keep their current value; out-of-range values are clamped in Go. Debug logs print effective values once per connection.")
+            .setView(scroll)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setNeutralButton("Reset Defaults") { _, _ ->
+                val d = DpiEvasionTuningParams.DEFAULT
+                updateConfig {
+                    it.copy(
+                        sbDpiSettleFloorMs = d.settleFloorMs,
+                        sbDpiSettleRttPct = d.settleRttPct,
+                        sbDpiBurstRxBytes = d.burstRxBytes,
+                        sbDpiBurstTxBytes = d.burstTxBytes,
+                        sbDpiSustainedRxBytes = d.sustainedRxBytes,
+                        sbDpiSustainedTxBytes = d.sustainedTxBytes,
+                        sbDpiPrewarmMaxPerKey = d.prewarmMaxPerKey,
+                        sbDpiPrewarmIdleSecs = d.prewarmIdleSecs
+                    )
+                }
+                binding.tvSbDpiDebugTuningSummary.text = d.summaryLabel()
+            }
+            .setPositiveButton(R.string.action_save) { _, _ ->
+                val updated = DpiEvasionTuningParams(
+                    settleFloorMs = readOr(etSettleFloor, current.settleFloorMs),
+                    settleRttPct = readOr(etSettleRttPct, current.settleRttPct),
+                    burstRxBytes = readOr(etBurstRx, current.burstRxBytes),
+                    burstTxBytes = readOr(etBurstTx, current.burstTxBytes),
+                    sustainedRxBytes = readOr(etSustRx, current.sustainedRxBytes),
+                    sustainedTxBytes = readOr(etSustTx, current.sustainedTxBytes),
+                    prewarmMaxPerKey = readOr(etPrewarmMax, current.prewarmMaxPerKey),
+                    prewarmIdleSecs = readOr(etPrewarmIdle, current.prewarmIdleSecs)
+                ).clamped()
+                updateConfig {
+                    it.copy(
+                        sbDpiSettleFloorMs = updated.settleFloorMs,
+                        sbDpiSettleRttPct = updated.settleRttPct,
+                        sbDpiBurstRxBytes = updated.burstRxBytes,
+                        sbDpiBurstTxBytes = updated.burstTxBytes,
+                        sbDpiSustainedRxBytes = updated.sustainedRxBytes,
+                        sbDpiSustainedTxBytes = updated.sustainedTxBytes,
+                        sbDpiPrewarmMaxPerKey = updated.prewarmMaxPerKey,
+                        sbDpiPrewarmIdleSecs = updated.prewarmIdleSecs
+                    )
+                }
+                binding.tvSbDpiDebugTuningSummary.text = updated.summaryLabel()
+            }
+            .show()
     }
 
     private fun showSpeedTestUrlDialog() {
@@ -604,6 +698,7 @@ class SingBoxTuningActivity : AppCompatActivity() {
                     else -> R.id.chipSbLogWarn
                 }
             )
+            binding.tvSbDpiDebugTuningSummary.text = cfg.dpiEvasionTuningParams().summaryLabel()
             binding.tvSbSpeedTestUrlSummary.text = cfg.effectiveSbSpeedTestUrl()
         } finally {
             isBindingUi = false
