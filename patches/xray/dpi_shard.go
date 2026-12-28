@@ -407,9 +407,37 @@ func (c *decoySniConn) sendShardedBytesWithHooks(data []byte, prefixLen int, hoo
 
 type comboDecoySendFn func(plan decoyPlan, curDrop string, curTtl int) (path string, base tcpBaseline, hasBase bool, queued bool, swapMs int64, settleMs int64, settleCapped bool, err error)
 
-// sendComboClientHelloWithHooks runs the decoy swap opener first (synchronous
-// ordering and settle unchanged), then shards plan.tail via the Phase B shard
-// engine (reusing planShardSegments). Records one attempt with drop="combo".
+// buildComboSwapPlan constructs a length-preserving decoy/real prefix swap plan
+// through prefixEnd (real sniEnd + 4, capped at len(hello)) with ZERO inserted
+// TLS record headers, so append(plan.real, plan.tail...) == hello byte-for-byte.
+func buildComboSwapPlan(hello []byte, prefixEnd int, decoySni string) (decoyPlan, bool) {
+	start, end, found := findTlsSniSpan(hello)
+	if !found || prefixEnd <= end || prefixEnd > len(hello) {
+		return decoyPlan{why: "combo: ClientHello missing outer SNI or invalid prefix bound"}, false
+	}
+	head, err := buildFakeSniDecoyHead(hello, start, end, decoySni)
+	if err != nil {
+		return decoyPlan{why: "combo: " + err.Error()}, false
+	}
+	decoyPrefix := make([]byte, len(head)+(prefixEnd-end))
+	copy(decoyPrefix, head)
+	copy(decoyPrefix[len(head):], hello[end:prefixEnd])
+	if len(decoyPrefix) != prefixEnd {
+		return decoyPlan{why: "combo: decoy prefix length mismatch"}, false
+	}
+	return decoyPlan{
+		real:  hello[:prefixEnd],
+		decoy: decoyPrefix,
+		tail:  hello[prefixEnd:],
+		how:   "combo",
+	}, true
+}
+
+// sendComboClientHelloWithHooks runs the length-preserving decoy prefix swap
+// first (synchronous ordering and settle unchanged), then shards the real hello
+// prefix window (length prefixEnd, capped at len(plan.tail)) via the Phase B
+// shard engine (reusing planShardSegments) and writes the remainder in one
+// untouched write. Records one attempt with drop="combo".
 func (c *decoySniConn) sendComboClientHelloWithHooks(
 	hello []byte,
 	meta streamHelloMeta,
@@ -448,12 +476,20 @@ func (c *decoySniConn) sendComboClientHelloWithHooks(
 		return c.writeAllUnderlying(hello)
 	}
 
-	plan, ok := buildDecoyPlan(hello, c.method, c.sni, c.rawHex, c.fresh)
+	prefixEnd := shardPrefixEnd(meta)
+	if prefixEnd <= 0 || prefixEnd > len(hello) {
+		c.coveragePassthrough.Store(true)
+		c.fastPath.Store(true)
+		reason := "no_sni"
+		if meta.hasECH {
+			reason = "no_sni_ech"
+		}
+		c.logCoverageEvent(meta.hasECH, meta.hasSNI, reason, "passthrough")
+		return c.writeAllUnderlying(hello)
+	}
+	plan, ok := buildComboSwapPlan(hello, prefixEnd, c.sni)
 	if !ok {
 		return c.fallback(hello, plan.why)
-	}
-	if plan.why != "" && c.strict {
-		return c.fallback(hello, "strict rejected fallback to "+plan.how+": "+plan.why)
 	}
 
 	decoySid, _ := tlsSessionID(plan.decoy, tlsHandshakeClientHello)
@@ -516,8 +552,12 @@ func (c *decoySniConn) sendComboClientHelloWithHooks(
 
 	tailSegs := 0
 	var tailPaceMs int64
+	shardTarget := prefixEnd
+	if shardTarget > len(plan.tail) {
+		shardTarget = len(plan.tail)
+	}
 	if len(plan.tail) > 0 {
-		tn, segs, pMs, terr := c.sendShardedBytesWithHooks(plan.tail, len(plan.tail), hooks)
+		tn, segs, pMs, terr := c.sendShardedBytesWithHooks(plan.tail, shardTarget, hooks)
 		sent += tn
 		tailSegs = segs
 		tailPaceMs = pMs
@@ -530,7 +570,7 @@ func (c *decoySniConn) sendComboClientHelloWithHooks(
 	c.phase.Store(1)
 	c.startStallVerdictTimer(&attDone, dpiEvasionVerdictWindow)
 	logDpiEvasionDiag("shard", "segments=%d prefix_bytes=%d pacing_ms=%d forced=%t",
-		tailSegs, len(plan.tail), tailPaceMs, forced)
+		tailSegs, prefixEnd, tailPaceMs, forced)
 	return sent, nil
 }
 

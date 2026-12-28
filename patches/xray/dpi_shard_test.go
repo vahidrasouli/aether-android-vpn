@@ -306,14 +306,16 @@ func TestDpiEvasionShardTuningParseClampAndNeverSeededFirst(t *testing.T) {
 }
 
 func TestDpiEvasionComboOrderingECHNoSNIAndStallTimer(t *testing.T) {
-	// 1. Combo ordering (decoy strictly before sharded tail), ECH preservation, byte-exact reassembly, exact tx.
-	hello := wrapTLSRecord(0x03, buildSyntheticClientHelloBody("combo.example.test", true, true, 64))
+	// 1. Combo ordering (decoy strictly before sharded tail), different decoy vs real SNI length,
+	// prefix_bytes == real sniEnd+4, byte-exact full wire sequence (real + tail == hello, zero bad MAC).
+	hello := wrapTLSRecord(0x03, buildSyntheticClientHelloBody("long-outer.example.test", true, true, 256))
 	echOrig := findExtSlice(t, hello, dpiStreamExtECH)
 	if len(echOrig) == 0 {
 		t.Fatalf("fixture missing ECH extension")
 	}
 	var p clientHelloStreamParser
 	_, _, _, meta := p.Feed(hello)
+	wantPrefix := shardPrefixEnd(meta)
 
 	base := newShardRecordConn()
 	var events []string
@@ -329,12 +331,13 @@ func TestDpiEvasionComboOrderingECHNoSNIAndStallTimer(t *testing.T) {
 	c := &decoySniConn{
 		Conn:          base,
 		host:          "198.51.100.40",
-		sni:           "decoy.test",
+		sni:           "a.co", // intentionally much shorter than long-outer.example.test
 		method:        "swap",
 		drop:          "ttl",
 		ttl:           10,
 		openedAt:      time.Now(),
 		streamEnabled: true,
+		tuning:        defaultDpiEvasionTuning(),
 	}
 	decoyFn := func(pl decoyPlan, drop string, ttl int) (string, tcpBaseline, bool, bool, int64, int64, bool, error) {
 		events = append(events, "decoy:"+drop)
@@ -352,19 +355,50 @@ func TestDpiEvasionComboOrderingECHNoSNIAndStallTimer(t *testing.T) {
 	if len(events) == 0 || events[0] != "decoy:ttl" {
 		t.Fatalf("expected decoy:ttl first, got %v", events)
 	}
-	if len(decoyPlanUsed.decoy) != len(decoyPlanUsed.real) || !bytes.Contains(decoyPlanUsed.decoy, echOrig) {
-		t.Fatalf("combo decoy plan length mismatch or ECH mutated")
+	if len(decoyPlanUsed.decoy) != wantPrefix || len(decoyPlanUsed.real) != wantPrefix {
+		t.Fatalf("combo prefix len mismatch: decoy=%d real=%d want=%d", len(decoyPlanUsed.decoy), len(decoyPlanUsed.real), wantPrefix)
 	}
-	if !bytes.Equal(base.written(), decoyPlanUsed.tail) {
-		t.Fatalf("combo sharded tail bytes mismatch")
+	if !bytes.Contains(decoyPlanUsed.decoy, []byte("a.co")) {
+		t.Fatalf("combo decoy head missing swapped outer SNI")
 	}
-	wantTotal := len(decoyPlanUsed.real) + len(decoyPlanUsed.tail)
-	if sent != wantTotal || c.txBytes.Load() != int64(wantTotal) {
-		t.Fatalf("combo tx mismatch: sent=%d tx=%d want=%d", sent, c.txBytes.Load(), wantTotal)
+	// Exact full wire sequence: plan.real + sharded tail == hello byte-for-byte (zero inserted headers).
+	reassembled := append(append([]byte(nil), decoyPlanUsed.real...), base.written()...)
+	if !bytes.Equal(reassembled, hello) {
+		t.Fatalf("combo full wire sequence mismatch: got %d want %d", len(reassembled), len(hello))
+	}
+	if !bytes.Contains(reassembled, echOrig) {
+		t.Fatalf("combo real hello lost or mutated ECH extension bytes")
+	}
+	if len(base.writtenSlices()) < 10 {
+		t.Fatalf("expected real shard segment count (>=10) for ~%dB target, got %d", wantPrefix, len(base.writtenSlices()))
+	}
+	if sent != len(hello) || c.txBytes.Load() != int64(len(hello)) {
+		t.Fatalf("combo tx mismatch: sent=%d tx=%d want=%d", sent, c.txBytes.Load(), len(hello))
 	}
 	if att := c.attempt.Load(); att == nil || att.drop != "combo" {
 		t.Fatalf("expected attempt.drop=combo, got %+v", att)
 	}
+
+	// Forced combo must never escalate or activate plain fallback on short_confirmed_close.
+	forcedCache := newTTLCache(16)
+	origCacheForForced := dpiEvasionDropCache
+	dpiEvasionDropCache = forcedCache
+	cf := &decoySniConn{
+		Conn:          newShardRecordConn(),
+		host:          "198.51.100.42",
+		sni:           "a.co",
+		allowFallback: true,
+		openedAt:      time.Now(),
+		tuning:        dpiEvasionTuning{forceStrategy: dpiForceStrategyCombo},
+	}
+	attForced := &decoyAttempt{host: "198.51.100.42", sni: "a.co", drop: "combo", ttl: 10, sentAt: time.Now()}
+	cf.recordShortConfirmedClose(attForced, 200, 5078, 1636)
+	cf.sslFailLogged.Store(false)
+	cf.recordShortConfirmedClose(attForced, 200, 5078, 1636)
+	if bypass, reason := forcedCache.shouldBypassPlain("198.51.100.42", "auto"); bypass {
+		t.Fatalf("forced combo poisoned cache into plain fallback (reason=%q)", reason)
+	}
+	dpiEvasionDropCache = origCacheForForced
 
 	// 2. No-SNI passthrough on combo.
 	noSNI := wrapTLSRecord(0x03, buildSyntheticClientHelloBody("", false, false, 0))

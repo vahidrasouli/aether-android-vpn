@@ -525,7 +525,8 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 		_, sockIface := readConnMarkAndIface(raw)
 		observeDpiEvasionLocalEndpoint(conn.LocalAddr(), sockIface)
 		host, targetIP := remoteHostIP(conn.RemoteAddr())
-		if cfg.drop == "auto" && !ipv6 {
+		isForced := cfg.tuning.forceStrategy != dpiForceStrategyAuto
+		if cfg.drop == "auto" && !ipv6 && !isForced {
 			if bypass, reason := dpiEvasionDropCache.shouldBypassPlain(host, cfg.drop); bypass {
 				if shouldLogHostWindow("wrap_bypass", host, reason) {
 					_, iface, netType := currentNetContext()
@@ -557,10 +558,10 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 			ttl:           effTtl,
 			cfgTtl:        cfg.ttl,
 			cachedHops:    effHops,
-			hasFreshPick:  cfg.drop == "auto" && !ipv6,
+			hasFreshPick:  cfg.drop == "auto" && !ipv6 && !isForced,
 			method:        cfg.method,
 			drop:          effDrop,
-			allowFallback: cfg.drop == "auto" && !ipv6,
+			allowFallback: cfg.drop == "auto" && !ipv6 && !isForced,
 			rawHex:        cfg.raw,
 			fresh:         cfg.fresh,
 			strict:        cfg.strict,
@@ -1337,6 +1338,11 @@ func (c *decoySniConn) startConfirmedProgressTimer(att *decoyAttempt, window tim
 	}
 }
 
+func (c *decoySniConn) isForcedStrategy() bool {
+	fs := c.effectiveTuning().forceStrategy
+	return fs == dpiForceStrategyDecoy || fs == dpiForceStrategyShard || fs == dpiForceStrategyCombo
+}
+
 func (c *decoySniConn) recordShortConfirmedClose(att *decoyAttempt, durMs, rx, tx int64) {
 	if att == nil {
 		return
@@ -1349,7 +1355,7 @@ func (c *decoySniConn) recordShortConfirmedClose(att *decoyAttempt, durMs, rx, t
 			c.RemoteAddr(), att.sni, att.drop, att.ttl, rx, tx, durMs,
 			dpiEvasionDropCache.diagFields(att.host, 0, "short_confirmed_close"))
 	}
-	if !c.allowFallback || !c.failureRecorded.CompareAndSwap(false, true) {
+	if !c.allowFallback || c.isForcedStrategy() || !c.failureRecorded.CompareAndSwap(false, true) {
 		return
 	}
 	nextDrop, nextTtl, fellBack, plainActivated, stepped := dpiEvasionDropCache.recordShortConfirmedCloseFailure(
@@ -1472,7 +1478,7 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 	logDpiEvasionThrottled("ssl-fail",
 		"net_type=%s conn_id=%d dst_ip=%s real_sni=%s decoy_sni=%s path=%s eff_ttl=%d hops=%d swap_ms=%d settle_ms=%d rx_bytes=%d rst=%t match=%s err_class=%s %s",
 		netType, c.connID, att.host, realSni, att.sni, path, att.ttl, att.hops, att.swapMs, att.settleMs, rx, rst, match, errClass, diag)
-	if errClass == "eof" && rx == 0 && !rst && c.allowFallback {
+	if errClass == "eof" && rx == 0 && !rst && c.allowFallback && !c.isForcedStrategy() {
 		switch att.drop {
 		case "ttl":
 			nextTtl, stepped, eofCount := dpiEvasionDropCache.recordEOFForSNI(att.host, att.sni, att.ttl)
@@ -1547,7 +1553,7 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 				}
 			}
 		}
-	} else if c.allowFallback && (errClass == "reset" || errClass == "alert" || errClass == "eof" || errClass == "timeout") {
+	} else if c.allowFallback && !c.isForcedStrategy() && (errClass == "reset" || errClass == "alert" || errClass == "eof" || errClass == "timeout") {
 		if c.failureRecorded.CompareAndSwap(false, true) {
 			if rst && att.drop == "ttl" {
 				nextDrop, fellBack, fbReason := dpiEvasionDropCache.recordTTLResetAfterIPOptCooldown(att.host, true, dpiEvasionMD5Supported())
@@ -1991,6 +1997,9 @@ func (c *decoySniConn) finishVerdict(att *decoyAttempt, reached, answered bool, 
 		logDpiEvasionThrottled("no-answer", "no-answer tcp=%v sni=%s drop=%s ttl=%d window=%v",
 			c.RemoteAddr(), att.sni, att.drop, att.ttl, dpiEvasionVerdictWindow)
 		if !c.failureRecorded.CompareAndSwap(false, true) {
+			return
+		}
+		if c.isForcedStrategy() {
 			return
 		}
 		nextDrop, fellBack, forgiven := dpiEvasionDropCache.failedWithCaps(att.host, att.drop, c.allowFallback, c.ipv6, dpiEvasionMD5Supported())
