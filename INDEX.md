@@ -2,6 +2,7 @@
 
 | Date/Time (UTC) | Build | Core | Net | Outcome | Path |
 |---|---|---|---|---|---|
+| `2026-12-28_19-20-04` | `v1.1.0-debug-b274` | `xray` | `wifi` | 66 err / fallback-plain=19, ssl-fail=49, errors=66 | [`logs/2026-12-28/v1.1.0-debug-b274_xray_wifi_auto_2026-12-28_19-20-04`](logs/2026-12-28/v1.1.0-debug-b274_xray_wifi_auto_2026-12-28_19-20-04/summary.md) |
 | `2026-12-28_15-30-22` | `v1.1.0-debug-b272` | `xray` | `wifi` | 39 err / errors=39 | [`logs/2026-12-28/v1.1.0-debug-b272_xray_wifi_force-combo_2026-12-28_15-30-22`](logs/2026-12-28/v1.1.0-debug-b272_xray_wifi_force-combo_2026-12-28_15-30-22/summary.md) |
 | `2026-12-28_15-16-28` | `v1.1.0-debug-b272` | `xray` | `wifi` | 10 err / errors=10 | [`logs/2026-12-28/v1.1.0-debug-b272_xray_wifi_force-combo_2026-12-28_15-16-28`](logs/2026-12-28/v1.1.0-debug-b272_xray_wifi_force-combo_2026-12-28_15-16-28/summary.md) |
 | `2026-12-28_14-52-30` | `v1.1.0-debug-b270` | `xray` | `wifi` | 48 err / fallback-plain=4, ssl-fail=4, errors=48 | [`logs/2026-12-28/v1.1.0-debug-b270_xray_wifi_force-combo_2026-12-28_14-52-30`](logs/2026-12-28/v1.1.0-debug-b270_xray_wifi_force-combo_2026-12-28_14-52-30/summary.md) |
