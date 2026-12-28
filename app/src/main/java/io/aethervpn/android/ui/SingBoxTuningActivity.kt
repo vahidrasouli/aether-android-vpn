@@ -412,16 +412,34 @@ class SingBoxTuningActivity : AppCompatActivity() {
             isSingleSelection = true
             isSelectionRequired = true
         }
+        var chosenStrategy = DpiEvasionTuningParams.normalizeForceStrategy(current.forceStrategy)
+        val idToStrategy = mutableMapOf<Int, String>()
+        var initialCheckedId = View.NO_ID
         val strategyChips = listOf("auto" to "Auto", "decoy" to "Decoy", "shard" to "Shard").map { (valKey, label) ->
             val chip = com.google.android.material.chip.Chip(this).apply {
-                id = android.view.View.generateViewId()
+                id = View.generateViewId()
                 text = label
                 tag = valKey
                 isCheckable = true
-                isChecked = current.forceStrategy == valKey
+                isClickable = true
+                setOnClickListener { chosenStrategy = valKey }
+            }
+            idToStrategy[chip.id] = valKey
+            if (chosenStrategy == valKey) {
+                initialCheckedId = chip.id
             }
             strategyGroup.addView(chip)
             chip
+        }
+        if (initialCheckedId != View.NO_ID) {
+            strategyGroup.check(initialCheckedId)
+        } else {
+            strategyGroup.check(strategyChips.first().id)
+            chosenStrategy = DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY
+        }
+        strategyGroup.setOnCheckedStateChangeListener { _, checkedIds ->
+            val cid = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
+            idToStrategy[cid]?.let { chosenStrategy = it }
         }
         container.addView(strategyGroup)
 
@@ -442,30 +460,36 @@ class SingBoxTuningActivity : AppCompatActivity() {
             .setNegativeButton(R.string.action_cancel, null)
             .setNeutralButton("Reset Defaults") { _, _ ->
                 val d = DpiEvasionTuningParams.DEFAULT
-                updateConfig {
-                    it.copy(
-                        sbDpiSettleFloorMs = d.settleFloorMs,
-                        sbDpiSettleRttPct = d.settleRttPct,
-                        sbDpiBurstRxBytes = d.burstRxBytes,
-                        sbDpiBurstTxBytes = d.burstTxBytes,
-                        sbDpiSustainedRxBytes = d.sustainedRxBytes,
-                        sbDpiSustainedTxBytes = d.sustainedTxBytes,
-                        sbDpiPrewarmMaxPerKey = d.prewarmMaxPerKey,
-                        sbDpiPrewarmIdleSecs = d.prewarmIdleSecs,
-                        sbDpiForceStrategy = d.forceStrategy,
-                        sbDpiShardChunkMin = d.shardChunkMin,
-                        sbDpiShardChunkMax = d.shardChunkMax,
-                        sbDpiShardDelayMinMs = d.shardDelayMinMs,
-                        sbDpiShardDelayMaxMs = d.shardDelayMaxMs,
-                        sbDpiShardBudgetMs = d.shardBudgetMs,
-                        sbDpiShardMaxSegments = d.shardMaxSegments
-                    )
-                }
+                val base = cachedConfig ?: VpnConfig.load(applicationContext)
+                val next = base.copy(
+                    sbDpiSettleFloorMs = d.settleFloorMs,
+                    sbDpiSettleRttPct = d.settleRttPct,
+                    sbDpiBurstRxBytes = d.burstRxBytes,
+                    sbDpiBurstTxBytes = d.burstTxBytes,
+                    sbDpiSustainedRxBytes = d.sustainedRxBytes,
+                    sbDpiSustainedTxBytes = d.sustainedTxBytes,
+                    sbDpiPrewarmMaxPerKey = d.prewarmMaxPerKey,
+                    sbDpiPrewarmIdleSecs = d.prewarmIdleSecs,
+                    sbDpiForceStrategy = d.forceStrategy,
+                    sbDpiShardChunkMin = d.shardChunkMin,
+                    sbDpiShardChunkMax = d.shardChunkMax,
+                    sbDpiShardDelayMinMs = d.shardDelayMinMs,
+                    sbDpiShardDelayMaxMs = d.shardDelayMaxMs,
+                    sbDpiShardBudgetMs = d.shardBudgetMs,
+                    sbDpiShardMaxSegments = d.shardMaxSegments
+                )
+                cachedConfig = next
+                VpnConfig.save(applicationContext, next)
+                binding.tvSbAutoSaveStatus.text = "Saved"
                 binding.tvSbDpiDebugTuningSummary.text = d.summaryLabel()
+                syncPresetHighlight(next)
+                notifyReconnectIfVpnActive()
             }
             .setPositiveButton(R.string.action_save) { _, _ ->
-                val chosenStrategy = strategyChips.firstOrNull { it.isChecked }?.tag as? String
-                    ?: current.forceStrategy
+                val checkedId = strategyGroup.checkedChipId
+                val finalStrategy = idToStrategy[checkedId]
+                    ?: strategyChips.firstOrNull { it.isChecked }?.tag as? String
+                    ?: chosenStrategy
                 val updated = DpiEvasionTuningParams(
                     settleFloorMs = readOr(etSettleFloor, current.settleFloorMs),
                     settleRttPct = readOr(etSettleRttPct, current.settleRttPct),
@@ -475,7 +499,7 @@ class SingBoxTuningActivity : AppCompatActivity() {
                     sustainedTxBytes = readOr(etSustTx, current.sustainedTxBytes),
                     prewarmMaxPerKey = readOr(etPrewarmMax, current.prewarmMaxPerKey),
                     prewarmIdleSecs = readOr(etPrewarmIdle, current.prewarmIdleSecs),
-                    forceStrategy = chosenStrategy,
+                    forceStrategy = finalStrategy,
                     shardChunkMin = readOr(etShardChunkMin, current.shardChunkMin),
                     shardChunkMax = readOr(etShardChunkMax, current.shardChunkMax),
                     shardDelayMinMs = readOr(etShardDelayMin, current.shardDelayMinMs),
@@ -483,26 +507,30 @@ class SingBoxTuningActivity : AppCompatActivity() {
                     shardBudgetMs = readOr(etShardBudget, current.shardBudgetMs),
                     shardMaxSegments = readOr(etShardMaxSegs, current.shardMaxSegments)
                 ).clamped()
-                updateConfig {
-                    it.copy(
-                        sbDpiSettleFloorMs = updated.settleFloorMs,
-                        sbDpiSettleRttPct = updated.settleRttPct,
-                        sbDpiBurstRxBytes = updated.burstRxBytes,
-                        sbDpiBurstTxBytes = updated.burstTxBytes,
-                        sbDpiSustainedRxBytes = updated.sustainedRxBytes,
-                        sbDpiSustainedTxBytes = updated.sustainedTxBytes,
-                        sbDpiPrewarmMaxPerKey = updated.prewarmMaxPerKey,
-                        sbDpiPrewarmIdleSecs = updated.prewarmIdleSecs,
-                        sbDpiForceStrategy = updated.forceStrategy,
-                        sbDpiShardChunkMin = updated.shardChunkMin,
-                        sbDpiShardChunkMax = updated.shardChunkMax,
-                        sbDpiShardDelayMinMs = updated.shardDelayMinMs,
-                        sbDpiShardDelayMaxMs = updated.shardDelayMaxMs,
-                        sbDpiShardBudgetMs = updated.shardBudgetMs,
-                        sbDpiShardMaxSegments = updated.shardMaxSegments
-                    )
-                }
+                val base = cachedConfig ?: VpnConfig.load(applicationContext)
+                val next = base.copy(
+                    sbDpiSettleFloorMs = updated.settleFloorMs,
+                    sbDpiSettleRttPct = updated.settleRttPct,
+                    sbDpiBurstRxBytes = updated.burstRxBytes,
+                    sbDpiBurstTxBytes = updated.burstTxBytes,
+                    sbDpiSustainedRxBytes = updated.sustainedRxBytes,
+                    sbDpiSustainedTxBytes = updated.sustainedTxBytes,
+                    sbDpiPrewarmMaxPerKey = updated.prewarmMaxPerKey,
+                    sbDpiPrewarmIdleSecs = updated.prewarmIdleSecs,
+                    sbDpiForceStrategy = updated.forceStrategy,
+                    sbDpiShardChunkMin = updated.shardChunkMin,
+                    sbDpiShardChunkMax = updated.shardChunkMax,
+                    sbDpiShardDelayMinMs = updated.shardDelayMinMs,
+                    sbDpiShardDelayMaxMs = updated.shardDelayMaxMs,
+                    sbDpiShardBudgetMs = updated.shardBudgetMs,
+                    sbDpiShardMaxSegments = updated.shardMaxSegments
+                )
+                cachedConfig = next
+                VpnConfig.save(applicationContext, next)
+                binding.tvSbAutoSaveStatus.text = "Saved"
                 binding.tvSbDpiDebugTuningSummary.text = updated.summaryLabel()
+                syncPresetHighlight(next)
+                notifyReconnectIfVpnActive()
             }
             .show()
     }

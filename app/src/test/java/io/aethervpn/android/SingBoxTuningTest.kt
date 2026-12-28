@@ -1362,4 +1362,35 @@ class SingBoxTuningTest {
         assertEquals(shardCfg.dpiEvasionTuningParams(), shardRestored.dpiEvasionTuningParams())
         assertEquals(DpiEvasionTuningParams.DEFAULT, shardRestored.resetSingBoxTuningDefaults().dpiEvasionTuningParams())
     }
+
+    @Test
+    fun forceStrategyPersistenceRoundTripAllValues() {
+        val active = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "dns.auto.chatgpt.com")
+        val vlessUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls"
+        val cases = listOf(
+            "auto" to "dns.auto.chatgpt.com",
+            "decoy" to "dns.auto.chatgpt.com;force_strategy=decoy",
+            "shard" to "dns.auto.chatgpt.com;force_strategy=shard"
+        )
+        for ((strategy, expectedSpec) in cases) {
+            val saved = VpnConfig(sbDpiForceStrategy = strategy)
+            val json = saved.toSafeBackupJson()
+            val reloaded = VpnConfig.fromBackupJson(json).getOrThrow()
+            assertEquals("persisted strategy mismatch for $strategy", strategy, reloaded.sbDpiForceStrategy)
+            assertEquals(strategy, reloaded.dpiEvasionTuningParams().forceStrategy)
+            assertEquals(expectedSpec, active.toDpiEvasionSpec(reloaded.dpiEvasionTuningParams()))
+
+            val built = JSONObject(
+                XrayConfigBuilder.buildRuntimeConfig(
+                    vlessUri,
+                    dpiEvasion = active,
+                    dpiTuning = reloaded.dpiEvasionTuningParams()
+                ).getOrThrow()
+            )
+            val wireSpec = built.getJSONArray("outbounds").getJSONObject(0)
+                .getJSONObject("streamSettings").getJSONObject("sockopt").getString("dpiEvasion")
+            assertEquals("wire spec mismatch for $strategy", expectedSpec, wireSpec)
+            assertEquals("auto", reloaded.resetSingBoxTuningDefaults().sbDpiForceStrategy)
+        }
+    }
 }

@@ -691,7 +691,8 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                         listenPort = ephemeralPort,
                         logLevel = config.sbLogLevel,
                         dpiEvasion = dialDesync,
-                        upstreamSocksPort = upstreamSocksPort
+                        upstreamSocksPort = upstreamSocksPort,
+                        dpiTuning = config.dpiEvasionTuningParams()
                     ).getOrThrow()
                 },
                 timeoutMs = timeoutMs,
