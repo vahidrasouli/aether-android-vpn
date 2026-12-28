@@ -1,0 +1,244 @@
+//go:build linux
+
+package internet
+
+import (
+	"math"
+	"testing"
+	"time"
+)
+
+func TestDpiEvasionPlannerOutcomeClassification(t *testing.T) {
+	const sustRx int64 = 16384
+	const sustTx int64 = 4096
+
+	// Worked always classifies as win.
+	if got := classifyPlannerOutcome("real", sustRx, sustTx, sustRx, sustTx, true, false, false, false); got != plannerOutcomeWin {
+		t.Fatalf("worked -> got %q want %q", got, plannerOutcomeWin)
+	}
+	// match=real with rx below sustained tier at verdict/close -> stall.
+	if got := classifyPlannerOutcome("real", sustRx-1, 1024, sustRx, sustTx, false, false, false, false); got != plannerOutcomeStall {
+		t.Fatalf("match=real low rx no err -> got %q want %q", got, plannerOutcomeStall)
+	}
+	if got := classifyPlannerOutcome("real", 512, 512, sustRx, sustTx, false, false, false, true); got != plannerOutcomeStall {
+		t.Fatalf("match=real low rx with err -> got %q want %q", got, plannerOutcomeStall)
+	}
+	// Alert or reached -> handshake_fail (even if match=real).
+	if got := classifyPlannerOutcome("real", 0, 0, sustRx, sustTx, false, false, true, true); got != plannerOutcomeHandshakeFail {
+		t.Fatalf("alert -> got %q want %q", got, plannerOutcomeHandshakeFail)
+	}
+	if got := classifyPlannerOutcome("decoy", 0, 0, sustRx, sustTx, false, true, false, false); got != plannerOutcomeHandshakeFail {
+		t.Fatalf("reached -> got %q want %q", got, plannerOutcomeHandshakeFail)
+	}
+	// Non-real with error -> handshake_fail.
+	if got := classifyPlannerOutcome("neither", 0, 0, sustRx, sustTx, false, false, false, true); got != plannerOutcomeHandshakeFail {
+		t.Fatalf("non-real err -> got %q want %q", got, plannerOutcomeHandshakeFail)
+	}
+	// Short clean close (no err, no alert, not reached, not a stall) -> not a fail.
+	if got := classifyPlannerOutcome("", 0, 0, sustRx, sustTx, false, false, false, false); got != plannerOutcomeShortCleanClose {
+		t.Fatalf("short clean close -> got %q want %q", got, plannerOutcomeShortCleanClose)
+	}
+	if got := classifyPlannerOutcome("real", sustRx, sustTx, sustRx, sustTx, false, false, false, false); got != plannerOutcomeShortCleanClose {
+		t.Fatalf("match=real sustained rx clean close -> got %q want %q", got, plannerOutcomeShortCleanClose)
+	}
+}
+
+func TestDpiEvasionPlannerShortCleanCloseNotAFail(t *testing.T) {
+	p := newDpiPlanner()
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	p.nowFn = func() time.Time { return now }
+	key := makePlannerKey("wlan0", "wifi", "1.2.3.4", false)
+
+	p.recordOutcome(key, plannerStrategyDecoy, plannerOutcomeWin)
+	p.recordOutcome(key, plannerStrategyDecoy, plannerOutcomeWin)
+	p.recordOutcome(key, plannerStrategyDecoy, plannerOutcomeShortCleanClose)
+	p.recordOutcome(key, plannerStrategyDecoy, plannerOutcomeWin)
+
+	p.mu.Lock()
+	s := p.entries[key].strategies[plannerStrategyDecoy]
+	p.mu.Unlock()
+
+	if s.fails != 0 || s.stallFails != 0 {
+		t.Fatalf("short clean close must not increment fails: fails=%v stallFails=%v", s.fails, s.stallFails)
+	}
+	if s.consecutiveWins != 3 {
+		t.Fatalf("short clean close must preserve consecutive win streak: got %d want 3", s.consecutiveWins)
+	}
+	if _, _, _, ok := p.seedWinner(key, []string{plannerStrategyDecoy}); !ok {
+		t.Fatalf("expected decoy to seed after 3 wins interleaved with short clean close")
+	}
+}
+
+func TestDpiEvasionPlannerCooldownSkipAndExpiry(t *testing.T) {
+	p := newDpiPlanner()
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	p.nowFn = func() time.Time { return now }
+	key := makePlannerKey("wlan0", "wifi", "1.2.3.4", false)
+	otherKey := makePlannerKey("rmnet0", "cellular", "1.2.3.4", false)
+
+	// Stall on shard and combo => long cooldown for that key only.
+	p.recordOutcome(key, plannerStrategyShard, plannerOutcomeStall)
+	p.recordOutcome(key, plannerStrategyCombo, plannerOutcomeStall)
+
+	if !p.isCoolingDown(key, plannerStrategyShard) || !p.isCoolingDown(key, plannerStrategyCombo) {
+		t.Fatalf("expected shard and combo in cooldown after stall")
+	}
+	if p.isCoolingDown(otherKey, plannerStrategyShard) {
+		t.Fatalf("cooldown must be scoped per iface|netType|host|family key")
+	}
+
+	ladder := []string{plannerStrategyShard, plannerStrategyCombo, plannerStrategyMD5}
+	chosen, _, activeCD := p.pickEscalation(key, ladder, ladder)
+	if chosen != plannerStrategyMD5 {
+		t.Fatalf("expected cooled shard/combo skipped -> md5, got %q", chosen)
+	}
+	if activeCD != 2 {
+		t.Fatalf("expected activeCD=2, got %d", activeCD)
+	}
+
+	// Still cooled down before expiry.
+	now = now.Add(plannerStallCooldownLong - time.Second)
+	if !p.isCoolingDown(key, plannerStrategyShard) {
+		t.Fatalf("shard should still be in cooldown 1s before expiry")
+	}
+
+	// Expired after stallCooldownLong.
+	now = now.Add(2 * time.Second)
+	if p.isCoolingDown(key, plannerStrategyShard) || p.isCoolingDown(key, plannerStrategyCombo) {
+		t.Fatalf("expected shard and combo cooldowns expired")
+	}
+	_, _, activeCD = p.pickEscalation(key, ladder, ladder)
+	if activeCD != 0 {
+		t.Fatalf("expected activeCD=0 after expiry, got %d", activeCD)
+	}
+}
+
+func TestDpiEvasionPlannerSeedingGuardrails(t *testing.T) {
+	p := newDpiPlanner()
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	p.nowFn = func() time.Time { return now }
+	key := makePlannerKey("wlan0", "wifi", "5.6.7.8", false)
+	cands := []string{plannerStrategyDecoy, plannerStrategyFrag, plannerStrategyFragTCP, plannerStrategyShard, plannerStrategyCombo}
+
+	// Cold start: < 3 consecutive wins must NOT seed.
+	p.recordOutcome(key, plannerStrategyDecoy, plannerOutcomeWin)
+	p.recordOutcome(key, plannerStrategyDecoy, plannerOutcomeWin)
+	if _, _, _, ok := p.seedWinner(key, cands); ok {
+		t.Fatalf("must not seed with only 2 consecutive wins")
+	}
+
+	// 3rd consecutive win allows decoy to seed.
+	p.recordOutcome(key, plannerStrategyDecoy, plannerOutcomeWin)
+	if got, reason, _, ok := p.seedWinner(key, cands); !ok || got != plannerStrategyDecoy || reason != "seeded_winner" {
+		t.Fatalf("expected decoy seeded_winner after 3 wins, got (%q,%q,%v)", got, reason, ok)
+	}
+
+	// Stall on decoy resets streak, then 3 new consecutive wins allow decoy again (always allowed).
+	p.recordOutcome(key, plannerStrategyDecoy, plannerOutcomeStall)
+	if _, _, _, ok := p.seedWinner(key, []string{plannerStrategyDecoy}); ok {
+		t.Fatalf("stall must reset streak and never immediately seed")
+	}
+	for i := 0; i < 3; i++ {
+		p.recordOutcome(key, plannerStrategyDecoy, plannerOutcomeWin)
+	}
+	if got, _, _, ok := p.seedWinner(key, []string{plannerStrategyDecoy}); !ok || got != plannerStrategyDecoy {
+		t.Fatalf("decoy must be allowed to seed after 3 fresh wins even with recent stall")
+	}
+
+	// Stall on shard/combo/frag prevents seeding even after cooldown expires and 3 consecutive wins within stallSeedGuard.
+	for _, strat := range []string{plannerStrategyFrag, plannerStrategyShard, plannerStrategyCombo} {
+		k := makePlannerKey("wlan0", "wifi", "9.9.9."+strat, false)
+		p.recordOutcome(k, strat, plannerOutcomeStall)
+		now = now.Add(plannerStallCooldownLong + time.Second)
+		for i := 0; i < 3; i++ {
+			p.recordOutcome(k, strat, plannerOutcomeWin)
+		}
+		if _, _, _, ok := p.seedWinner(k, []string{strat}); ok {
+			t.Fatalf("%s must not seed with a recent stall within guard window", strat)
+		}
+	}
+}
+
+func TestDpiEvasionPlannerDecayAndBounds(t *testing.T) {
+	p := newDpiPlanner()
+	p.maxEntries = 4
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	p.nowFn = func() time.Time { return now }
+
+	// Decay test: after one half-life, wins/fails halve.
+	k0 := makePlannerKey("wlan0", "wifi", "10.0.0.0", false)
+	for i := 0; i < 4; i++ {
+		p.recordOutcome(k0, plannerStrategyDecoy, plannerOutcomeWin)
+	}
+	now = now.Add(plannerHalfLife)
+	p.mu.Lock()
+	s := p.entries[k0].strategies[plannerStrategyDecoy]
+	p.decayLocked(s, now)
+	gotWins := s.wins
+	p.mu.Unlock()
+	if math.Abs(gotWins-2.0) > 0.01 {
+		t.Fatalf("expected decayed wins ~2.0 after 1 halfLife, got %v", gotWins)
+	}
+
+	// Bounds test: inserting > maxEntries evicts oldest entries.
+	for i := 1; i <= 6; i++ {
+		now = now.Add(time.Second)
+		k := makePlannerKey("wlan0", "wifi", "10.0.0."+string(rune('0'+i)), false)
+		p.recordOutcome(k, plannerStrategyDecoy, plannerOutcomeWin)
+	}
+	p.mu.Lock()
+	size := len(p.entries)
+	_, hasOldest := p.entries[k0]
+	p.mu.Unlock()
+	if size > p.maxEntries {
+		t.Fatalf("planner exceeded maxEntries: got %d want <= %d", size, p.maxEntries)
+	}
+	if hasOldest {
+		t.Fatalf("expected oldest entry evicted when bounded size exceeded")
+	}
+}
+
+func TestDpiEvasionPlannerLadderTieBreakUnchanged(t *testing.T) {
+	p := newDpiPlanner()
+	key := makePlannerKey("wlan0", "wifi", "2.2.2.2", false)
+	ladder := []string{plannerStrategyFrag, plannerStrategyFragTCP, plannerStrategyShard, plannerStrategyCombo, plannerStrategyMD5}
+
+	chosen, reason, activeCD := p.pickEscalation(key, ladder, ladder)
+	if chosen != plannerStrategyFrag || reason != "ladder_tiebreak" || activeCD != 0 {
+		t.Fatalf("no scores must keep ladder order verbatim: got (%q,%q,%d)", chosen, reason, activeCD)
+	}
+
+	// When a later strategy has a strictly better score, it wins over tie-break.
+	p.recordOutcome(key, plannerStrategyFrag, plannerOutcomeHandshakeFail)
+	p.recordOutcome(key, plannerStrategyMD5, plannerOutcomeWin)
+	chosen, reason, _ = p.pickEscalation(key, ladder, ladder)
+	if chosen != plannerStrategyMD5 || reason != "score_order" {
+		t.Fatalf("expected higher-scoring md5 to win, got (%q,%q)", chosen, reason)
+	}
+}
+
+func TestDpiEvasionPlannerForcedBypass(t *testing.T) {
+	dpiEvasionPlanner.reset()
+	key := currentPlannerKey("1.1.1.1", false)
+	c := &decoySniConn{
+		host:          "1.1.1.1",
+		allowFallback: true,
+		tuning: dpiEvasionTuning{
+			forceStrategy: dpiForceStrategyShard,
+		},
+	}
+	att := &decoyAttempt{host: "1.1.1.1", drop: "shard", path: "shard"}
+	c.lastMatch.Store("real")
+	c.rxBytes.Store(100)
+	c.recordPlannerOutcome(att, true)
+
+	dpiEvasionPlanner.mu.Lock()
+	_, recorded := dpiEvasionPlanner.entries[key]
+	dpiEvasionPlanner.mu.Unlock()
+	if recorded {
+		t.Fatalf("forced strategy must bypass planner recording entirely")
+	}
+	if dpiEvasionPlanner.isCoolingDown(key, plannerStrategyShard) {
+		t.Fatalf("forced strategy must not create planner cooldown")
+	}
+}

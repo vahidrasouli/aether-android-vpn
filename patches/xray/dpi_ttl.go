@@ -1195,6 +1195,10 @@ func (dc *ttlCache) pickDropForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6, 
 // pickDropWithHopsForSNI atomically resolves (drop, ttl, hops) under one lock so callers
 // never pair a stale eff_ttl with a newer hops count from a separate cache lookup.
 func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int, ipv6, md5OK bool) (drop string, ttl int, hops int) {
+	return dc.pickDropWithHopsForSNIMode(host, sni, cfgDrop, cfgTtl, ipv6, md5OK, cfgDrop == "auto" && !ipv6)
+}
+
+func (dc *ttlCache) pickDropWithHopsForSNIMode(host, sni, cfgDrop string, cfgTtl int, ipv6, md5OK, usePlanner bool) (drop string, ttl int, hops int) {
 	if cfgDrop != "auto" {
 		dc.mu.RLock()
 		eofFails := 0
@@ -1250,6 +1254,38 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 			// Decoy is the opener: never seed escalation-only frag/frag_tcp/shard/combo as the first strategy on startup.
 			if pDrop == "ttl" || (pDrop == "ipopt" && !ipv6) || (pDrop == "md5" && md5OK) {
 				e.drop = pDrop
+			}
+		}
+	}
+	plannerKey := ""
+	plannerSeeded := false
+	plannerReason := ""
+	plannerActiveCD := 0
+	if usePlanner {
+		plannerKey = makePlannerKey(iface, netType, host, ipv6)
+		if e.drop == "" && !dc.isStruckLocked(e, "ttl") {
+			seedCands := []string{
+				plannerStrategyDecoy,
+				plannerStrategyFrag,
+				plannerStrategyFragTCP,
+				plannerStrategyShard,
+				plannerStrategyCombo,
+			}
+			if md5OK {
+				seedCands = append(seedCands, plannerStrategyMD5)
+			}
+			if seeded, reason, activeCD, ok := dpiEvasionPlanner.seedWinner(plannerKey, seedCands); ok {
+				plannerSeeded = true
+				plannerReason = reason
+				plannerActiveCD = activeCD
+				if seeded == plannerStrategyDecoy {
+					e.drop = "ttl"
+				} else {
+					e.drop = seeded
+				}
+			} else {
+				plannerReason = reason
+				plannerActiveCD = activeCD
 			}
 		}
 	}
@@ -1314,30 +1350,67 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 		ttlSrc = "cached"
 	}
 	chosenDrop := "ttl"
-	if e.drop == "frag" && !dc.isStruckLocked(e, "frag") {
+	if e.drop == "frag" && !dc.isStruckLocked(e, "frag") && (!usePlanner || !dpiEvasionPlanner.isCoolingDown(plannerKey, "frag")) {
 		chosenDrop = "frag"
-	} else if e.drop == "frag_tcp" && !dc.isStruckLocked(e, "frag_tcp") {
+	} else if e.drop == "frag_tcp" && !dc.isStruckLocked(e, "frag_tcp") && (!usePlanner || !dpiEvasionPlanner.isCoolingDown(plannerKey, "frag_tcp")) {
 		chosenDrop = "frag_tcp"
-	} else if e.drop == "shard" && !dc.isStruckLocked(e, "shard") {
+	} else if e.drop == "shard" && !dc.isStruckLocked(e, "shard") && (!usePlanner || !dpiEvasionPlanner.isCoolingDown(plannerKey, "shard")) {
 		chosenDrop = "shard"
-	} else if e.drop == "combo" && !dc.isStruckLocked(e, "combo") {
+	} else if e.drop == "combo" && !dc.isStruckLocked(e, "combo") && (!usePlanner || !dpiEvasionPlanner.isCoolingDown(plannerKey, "combo")) {
 		chosenDrop = "combo"
 	} else if !dc.isStruckLocked(e, "ttl") && (e.drop == "" || e.drop == "ttl") {
 		chosenDrop = "ttl"
 	} else if !ipv6 && !dc.isStruckLocked(e, "ipopt") && !dc.isIPOptInCooldownLocked(e, now) {
 		chosenDrop = "ipopt"
-	} else if md5OK && !dc.isStruckLocked(e, "md5") {
+	} else if md5OK && !dc.isStruckLocked(e, "md5") && (!usePlanner || !dpiEvasionPlanner.isCoolingDown(plannerKey, "md5")) {
 		chosenDrop = "md5"
+	} else if usePlanner {
+		escCands := make([]string, 0, 6)
+		for _, cand := range []string{"frag", "frag_tcp", "shard", "combo"} {
+			if !dc.isStruckLocked(e, cand) {
+				escCands = append(escCands, cand)
+			}
+		}
+		if md5OK && !dc.isStruckLocked(e, "md5") {
+			escCands = append(escCands, "md5")
+		}
+		if picked, pReason, activeCD := dpiEvasionPlanner.pickEscalation(plannerKey, escCands, escCands); picked != "" {
+			chosenDrop = picked
+			plannerReason = pReason
+			plannerActiveCD = activeCD
+		} else {
+			dc.forgiveLocked(host)
+			chosenDrop = "ttl"
+			hops = e.hops
+			plannerReason = pReason
+			plannerActiveCD = activeCD
+		}
 	} else {
 		// All eligible methods struck: forgive() and restart at ttl.
 		dc.forgiveLocked(host)
 		chosenDrop = "ttl"
 		hops = e.hops
 	}
+	if usePlanner {
+		chosenStrat := plannerStrategyForDrop(chosenDrop)
+		if plannerReason == "" {
+			if plannerSeeded {
+				plannerReason = "seeded_winner"
+			} else {
+				plannerReason = "cold_start"
+			}
+		}
+		dpiEvasionPlanner.logDecision(plannerKey, chosenStrat, plannerReason, plannerActiveCD)
+	}
 	logDpiEvasionDiag("ttl-pick",
 		"host=%s sni=%s drop=%s cfg_ttl=%d measured=%d ceiling=%d cached_ttl=%d eof_fails=%d final_eff_ttl=%d src=%s",
 		host, sni, chosenDrop, cfgTtl, hops, ceiling, cachedTTL, e.eofFails, effTtl, ttlSrc)
 	return chosenDrop, effTtl, hops
+}
+
+// pickWithHopsForSNIMode resolves (drop, ttl, hops) with explicit planner enablement.
+func (dc *ttlCache) pickWithHopsForSNIMode(host, sni, cfgDrop string, cfgTtl int, ipv6, usePlanner bool) (drop string, ttl int, hops int) {
+	return dc.pickDropWithHopsForSNIMode(host, sni, cfgDrop, cfgTtl, ipv6, dpiEvasionMD5Supported(), usePlanner)
 }
 
 // pick preserves the 4-argument helper using live md5Supported probe.
@@ -1853,9 +1926,10 @@ func (dc *ttlCache) reset() {
 	dc.mu.Unlock()
 }
 
-// resetDpiEvasionCaches clears ttl, DNS-redirect, prewarm pool, pinned-IP latency, and foreign-address caches.
+// resetDpiEvasionCaches clears ttl, planner, DNS-redirect, prewarm pool, pinned-IP latency, and foreign-address caches.
 func resetDpiEvasionCaches() {
 	dpiEvasionDropCache.reset()
+	dpiEvasionPlanner.reset()
 	dpiEvasionPrewarmPool.clearAll("net_change")
 	dpiEvasionDnsCacheMu.Lock()
 	clear(dpiEvasionDnsCache)
@@ -2138,28 +2212,35 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 		dc.mu.Unlock()
 		return cur, e.ttl, false, false, false
 	}
+	pKey := currentPlannerKey(host, ipv6)
+	pickFromLadder := func(ladder []string) (string, bool) {
+		var cands []string
+		for _, strat := range ladder {
+			if strat == "md5" && !md5OK {
+				continue
+			}
+			if !dc.isStruckLocked(e, strat) {
+				cands = append(cands, strat)
+			}
+		}
+		if len(cands) == 0 {
+			return "", false
+		}
+		chosen, reason, activeCD := dpiEvasionPlanner.pickEscalation(pKey, cands, cands)
+		if chosen == "" {
+			dpiEvasionPlanner.logDecision(pKey, "plain", reason, activeCD)
+			return "", false
+		}
+		dpiEvasionPlanner.logDecision(pKey, chosen, reason, activeCD)
+		e.drop = chosen
+		return chosen, true
+	}
 	if curDrop == "ipopt" {
 		e.struck["ipopt"] = true
 		dc.setIPOptCooldownLocked(e, now)
-		if !dc.isStruckLocked(e, "frag") {
-			e.drop = "frag"
+		if next, ok := pickFromLadder([]string{"frag", "frag_tcp", "shard", "md5"}); ok {
 			dc.mu.Unlock()
-			return "frag", e.ttl, true, false, false
-		}
-		if !dc.isStruckLocked(e, "frag_tcp") {
-			e.drop = "frag_tcp"
-			dc.mu.Unlock()
-			return "frag_tcp", e.ttl, true, false, false
-		}
-		if !dc.isStruckLocked(e, "shard") {
-			e.drop = "shard"
-			dc.mu.Unlock()
-			return "shard", e.ttl, true, false, false
-		}
-		if md5OK && !dc.isStruckLocked(e, "md5") {
-			e.drop = "md5"
-			dc.mu.Unlock()
-			return "md5", e.ttl, true, false, false
+			return next, e.ttl, true, false, false
 		}
 		e.ttlVerified = false
 		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)
@@ -2168,20 +2249,9 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 	}
 	if curDrop == "frag" {
 		e.struck["frag"] = true
-		if !dc.isStruckLocked(e, "frag_tcp") {
-			e.drop = "frag_tcp"
+		if next, ok := pickFromLadder([]string{"frag_tcp", "shard", "md5"}); ok {
 			dc.mu.Unlock()
-			return "frag_tcp", e.ttl, true, false, false
-		}
-		if !dc.isStruckLocked(e, "shard") {
-			e.drop = "shard"
-			dc.mu.Unlock()
-			return "shard", e.ttl, true, false, false
-		}
-		if md5OK && !dc.isStruckLocked(e, "md5") {
-			e.drop = "md5"
-			dc.mu.Unlock()
-			return "md5", e.ttl, true, false, false
+			return next, e.ttl, true, false, false
 		}
 		e.ttlVerified = false
 		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)
@@ -2190,15 +2260,9 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 	}
 	if curDrop == "frag_tcp" {
 		e.struck["frag_tcp"] = true
-		if !dc.isStruckLocked(e, "shard") {
-			e.drop = "shard"
+		if next, ok := pickFromLadder([]string{"shard", "md5"}); ok {
 			dc.mu.Unlock()
-			return "shard", e.ttl, true, false, false
-		}
-		if md5OK && !dc.isStruckLocked(e, "md5") {
-			e.drop = "md5"
-			dc.mu.Unlock()
-			return "md5", e.ttl, true, false, false
+			return next, e.ttl, true, false, false
 		}
 		e.ttlVerified = false
 		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)
@@ -2207,15 +2271,9 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 	}
 	if curDrop == "shard" {
 		e.struck["shard"] = true
-		if !dc.isStruckLocked(e, "combo") {
-			e.drop = "combo"
+		if next, ok := pickFromLadder([]string{"combo", "md5"}); ok {
 			dc.mu.Unlock()
-			return "combo", e.ttl, true, false, false
-		}
-		if md5OK && !dc.isStruckLocked(e, "md5") {
-			e.drop = "md5"
-			dc.mu.Unlock()
-			return "md5", e.ttl, true, false, false
+			return next, e.ttl, true, false, false
 		}
 		e.ttlVerified = false
 		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)
@@ -2224,10 +2282,9 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 	}
 	if curDrop == "combo" {
 		e.struck["combo"] = true
-		if md5OK && !dc.isStruckLocked(e, "md5") {
-			e.drop = "md5"
+		if next, ok := pickFromLadder([]string{"md5"}); ok {
 			dc.mu.Unlock()
-			return "md5", e.ttl, true, false, false
+			return next, e.ttl, true, false, false
 		}
 		e.ttlVerified = false
 		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)
@@ -2236,20 +2293,9 @@ func (dc *ttlCache) recordShortConfirmedCloseFailure(host, curDrop string, usedT
 	}
 	if curDrop == "md5" {
 		e.struck["md5"] = true
-		if !dc.isStruckLocked(e, "frag") {
-			e.drop = "frag"
+		if next, ok := pickFromLadder([]string{"frag", "frag_tcp", "shard"}); ok {
 			dc.mu.Unlock()
-			return "frag", e.ttl, true, false, false
-		}
-		if !dc.isStruckLocked(e, "frag_tcp") {
-			e.drop = "frag_tcp"
-			dc.mu.Unlock()
-			return "frag_tcp", e.ttl, true, false, false
-		}
-		if !dc.isStruckLocked(e, "shard") {
-			e.drop = "shard"
-			dc.mu.Unlock()
-			return "shard", e.ttl, true, false, false
+			return next, e.ttl, true, false, false
 		}
 		e.ttlVerified = false
 		dc.setPlainFallbackWithTTLLocked(e, now, epoch, "short_confirmed_close", plainFallbackShortTTL)

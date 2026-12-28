@@ -544,7 +544,7 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 			warnIfUnrelatedDecoyTarget(cfg.sni, targetIP)
 		}
 		cid := dpiEvasionConnSeq.Add(1)
-		effDrop, effTtl, effHops := dpiEvasionDropCache.pickWithHopsForSNI(host, cfg.sni, cfg.drop, cfg.ttl, ipv6)
+		effDrop, effTtl, effHops := dpiEvasionDropCache.pickWithHopsForSNIMode(host, cfg.sni, cfg.drop, cfg.ttl, ipv6, cfg.drop == "auto" && !ipv6 && !isForced)
 		logDpiEvasionThrottled("wrap-decoy", "cid=%d ip=%v mode=decoy_sni method=%s sni=%s ttl=%d drop=%s cfg_drop=%s",
 			cid, conn.RemoteAddr(), cfg.method, cfg.sni, effTtl, effDrop, cfg.drop)
 		logDpiEvasionDiag("tuning", "%s", formatEffectiveDpiTuning(cid, cfg.tuning))
@@ -825,6 +825,7 @@ type decoySniConn struct {
 	fromPrewarm     atomic.Bool
 	connTraceLogged atomic.Bool
 	failureRecorded atomic.Bool
+	plannerRecorded atomic.Bool
 	sawAlert      atomic.Bool
 	lastMatch     atomic.Value
 	phase         atomic.Int32
@@ -1282,6 +1283,36 @@ func (c *decoySniConn) hasSustainedProgress() bool {
 	return false
 }
 
+func (c *decoySniConn) recordPlannerOutcome(att *decoyAttempt, hasErr bool) {
+	if att == nil || c.isForcedStrategy() || !c.allowFallback {
+		return
+	}
+	if !c.plannerRecorded.CompareAndSwap(false, true) {
+		return
+	}
+	strat := plannerStrategyForDrop(att.drop)
+	if strat == "" {
+		return
+	}
+	match := ""
+	if v, ok := c.lastMatch.Load().(string); ok {
+		match = v
+	}
+	t := c.effectiveTuning()
+	outcome := classifyPlannerOutcome(
+		match,
+		c.rxBytes.Load(),
+		c.txBytes.Load(),
+		t.sustainedRx,
+		t.sustainedTx,
+		c.workedRecorded.Load(),
+		c.reached.Load(),
+		c.sawAlert.Load(),
+		hasErr,
+	)
+	dpiEvasionPlanner.recordOutcome(currentPlannerKey(att.host, c.ipv6), strat, outcome)
+}
+
 func (c *decoySniConn) maybeRecordWorked(att *decoyAttempt, reason string) bool {
 	if att == nil || c.reached.Load() || c.sawAlert.Load() || !c.hasSustainedProgress() {
 		return false
@@ -1291,6 +1322,7 @@ func (c *decoySniConn) maybeRecordWorked(att *decoyAttempt, reason string) bool 
 	}
 	c.stopVerdictTimer()
 	dpiEvasionDropCache.workedWithReasonSource(att.host, att.drop, att.ttl, reason, c.fromPrewarm.Load())
+	c.recordPlannerOutcome(att, false)
 	return true
 }
 
@@ -1358,6 +1390,7 @@ func (c *decoySniConn) recordShortConfirmedClose(att *decoyAttempt, durMs, rx, t
 	if !c.allowFallback || c.isForcedStrategy() || !c.failureRecorded.CompareAndSwap(false, true) {
 		return
 	}
+	c.recordPlannerOutcome(att, true)
 	nextDrop, nextTtl, fellBack, plainActivated, stepped := dpiEvasionDropCache.recordShortConfirmedCloseFailure(
 		att.host, att.drop, att.ttl, att.hops, c.ipv6, dpiEvasionMD5Supported(),
 	)
@@ -1474,6 +1507,7 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 	}
 	resetAdaptiveSettleForKey(currentSettleKey(att.drop))
 	dpiEvasionPrewarmPool.onSSLFail(currentCacheNetKey(), att.host)
+	c.recordPlannerOutcome(att, true)
 	diag := dpiEvasionDropCache.diagFields(att.host, rttMs, errClass)
 	logDpiEvasionThrottled("ssl-fail",
 		"net_type=%s conn_id=%d dst_ip=%s real_sni=%s decoy_sni=%s path=%s eff_ttl=%d hops=%d swap_ms=%d settle_ms=%d rx_bytes=%d rst=%t match=%s err_class=%s %s",
@@ -1657,6 +1691,7 @@ func (c *decoySniConn) Close() error {
 			} else {
 				traceStage = "close_after_ssl_fail"
 			}
+			c.recordPlannerOutcome(att, false)
 		}
 		if currentDpiLogLevel() >= dpiLogDebug {
 			c.emitConnTrace(traceStage, traceErr)
