@@ -27,6 +27,9 @@ func sendDecoyAndSwapCtxWithTuning(extDeadline time.Time, isClosed func() bool, 
 	if len(realPart) != len(decoyPart) || len(realPart) == 0 {
 		return "", base, false, false, 0, 0, false, errors.New("decoy and real payloads must have identical non-zero length")
 	}
+	if drop == "ipopt" && ipv6 {
+		return "", base, false, false, 0, 0, false, errors.New("ipopt is IPv4-only")
+	}
 	tStart := time.Now()
 	buf, err := newSharedDecoyBuffer(decoyPart)
 	wmemMs := time.Since(tStart).Milliseconds()

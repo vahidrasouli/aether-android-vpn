@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -20,6 +22,22 @@ import (
 type prewarmKey struct {
 	netKey string
 	host   string
+	family string
+}
+
+func prewarmFamilyForAddr(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	host = strings.Trim(host, "[]")
+	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+		if ip.Unmap().Is6() {
+			return "v6"
+		}
+		return "v4"
+	}
+	return "host"
 }
 
 type prewarmConn struct {
@@ -145,7 +163,7 @@ func (p *prewarmConnPool) registerDialer(netKey, host, dialAddr, spec string, ep
 	if host == "" || dialAddr == "" || spec == "" || dialFn == nil {
 		return
 	}
-	k := prewarmKey{netKey: netKey, host: host}
+	k := prewarmKey{netKey: netKey, host: host, family: prewarmFamilyForAddr(dialAddr)}
 	p.mu.Lock()
 	st, ok := p.strategies[k]
 	if !ok {
@@ -176,7 +194,7 @@ func (p *prewarmConnPool) markWorkedAndSchedule(netKey, host, drop string, usedT
 	if host == "" || drop != "ttl" {
 		return
 	}
-	k := prewarmKey{netKey: netKey, host: host}
+	k := prewarmKey{netKey: netKey, host: host, family: prewarmFamilyForAddr(host)}
 	epoch := dpiEvasionNetEpoch.Load()
 	p.mu.Lock()
 	st, ok := p.strategies[k]
@@ -207,7 +225,7 @@ func (p *prewarmConnPool) onSSLFail(netKey, host string) {
 	if host == "" {
 		return
 	}
-	k := prewarmKey{netKey: netKey, host: host}
+	k := prewarmKey{netKey: netKey, host: host, family: prewarmFamilyForAddr(host)}
 	p.mu.Lock()
 	if st, ok := p.strategies[k]; ok {
 		st.worked = false
@@ -232,7 +250,7 @@ func (p *prewarmConnPool) take(netKey, host, dialAddr, spec string, epoch uint64
 	if host == "" || dialAddr == "" || spec == "" {
 		return nil, false
 	}
-	k := prewarmKey{netKey: netKey, host: host}
+	k := prewarmKey{netKey: netKey, host: host, family: prewarmFamilyForAddr(dialAddr)}
 	p.mu.Lock()
 	toClose := p.evictExpiredLocked(now)
 	var picked net.Conn
@@ -312,7 +330,7 @@ func (p *prewarmConnPool) schedulePrewarm(netKey, host, dialAddr, spec string, e
 	if host == "" || dialAddr == "" || spec == "" || dialFn == nil {
 		return
 	}
-	k := prewarmKey{netKey: netKey, host: host}
+	k := prewarmKey{netKey: netKey, host: host, family: prewarmFamilyForAddr(dialAddr)}
 	now := time.Now()
 	p.mu.Lock()
 	toClose := p.evictExpiredLocked(now)
@@ -959,6 +977,14 @@ func (c *decoySniConn) logCoverageEvent(ech, outerSNI bool, reason, action strin
 	}
 	logDpiEvasionDiag("coverage", "ech=%t outer_sni=%t reason=%s action=%s",
 		ech, outerSNI, reason, action)
+}
+
+func (c *decoySniConn) logFamilyCoverage(family, reason, action string) {
+	if !c.coverageLogged.CompareAndSwap(false, true) {
+		return
+	}
+	logDpiEvasionDiag("coverage", "family=%s reason=%s action=%s",
+		family, reason, action)
 }
 
 func (c *decoySniConn) writeAllUnderlying(data []byte) (int, error) {
@@ -2126,7 +2152,10 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 		return c.sendTcpSegmentedClientHello(p, skip, cachedHops, fragTcpSegmentDelay)
 	}
 	if curDrop == "ipopt" && c.ipv6 {
-		return c.fallback(p, "ipopt is IPv4-only")
+		c.coveragePassthrough.Store(true)
+		c.fastPath.Store(true)
+		c.logFamilyCoverage("ipv6", "ipopt_unsupported", "passthrough")
+		return c.writeAllUnderlying(p)
 	}
 	if c.method == "embed" {
 		return c.fallback(p, "embed requires TLS-layer decoy insertion")

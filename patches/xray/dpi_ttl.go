@@ -462,6 +462,14 @@ func sniCacheKey(sni string) string {
 	return sni
 }
 
+func sniCacheKeyForFamily(sni string, ipv6 bool) string {
+	base := sniCacheKey(sni)
+	if base == "" {
+		return ""
+	}
+	return familyKey(base, ipv6)
+}
+
 func neighborCacheKeyFor(pref netip.Prefix) neighborCacheKey {
 	return neighborCacheKey{netKey: currentCacheNetKey(), prefix: pref}
 }
@@ -1083,7 +1091,11 @@ func (dc *ttlCache) recordMeasuredForSNICapped(host, sni string, hops, cfgTtl in
 	e.expiresAt = now.Add(ttlLifetime)
 	dc.recordNeighborLocked(host, e)
 	if sni != "" {
-		sk := sniCacheKey(sni)
+		isV6 := false
+		if ip, err := netip.ParseAddr(host); err == nil {
+			isV6 = ip.Unmap().Is6()
+		}
+		sk := sniCacheKeyForFamily(sni, isV6)
 		if dc.sniHints == nil {
 			dc.sniHints = make(map[string]*dropCacheEntry)
 		}
@@ -1208,7 +1220,7 @@ func (dc *ttlCache) pickDropWithHopsForSNI(host, sni, cfgDrop string, cfgTtl int
 		return "plain", e.ttl, e.hops
 	}
 	if sni != "" && e.ttl == 0 && e.hops == 0 {
-		if h, ok := dc.sniHints[sniCacheKey(sni)]; ok && now.Before(h.expiresAt) {
+		if h, ok := dc.sniHints[sniCacheKeyForFamily(sni, ipv6)]; ok && now.Before(h.expiresAt) {
 			seedTTL := h.ttl
 			differentSubnet := true
 			if ip, err := netip.ParseAddr(host); err == nil && h.srcPrefix.IsValid() {

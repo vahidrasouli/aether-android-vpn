@@ -149,13 +149,28 @@ func resetDpiEvasionRedirectStats() {
 	dpiEvasionStormLastSummaryNs.Store(0)
 }
 
+func familyKey(key string, ipv6 bool) string {
+	if key == "" {
+		return ""
+	}
+	if ipv6 {
+		return key + "|v6"
+	}
+	return key + "|v4"
+}
+
 func getStickyTargetIP(origHost string, now time.Time) (ip netip.Addr, locked bool, recentFailed netip.Addr) {
+	return getStickyTargetIPForFamily(origHost, false, now)
+}
+
+func getStickyTargetIPForFamily(origHost string, preferIPv6 bool, now time.Time) (ip netip.Addr, locked bool, recentFailed netip.Addr) {
 	if origHost == "" {
 		return netip.Addr{}, false, netip.Addr{}
 	}
+	key := familyKey(origHost, preferIPv6)
 	dpiEvasionIPCacheMu.Lock()
 	defer dpiEvasionIPCacheMu.Unlock()
-	e, ok := dpiEvasionStickyTargets[origHost]
+	e, ok := dpiEvasionStickyTargets[key]
 	if !ok {
 		return netip.Addr{}, false, netip.Addr{}
 	}
@@ -169,9 +184,17 @@ func getStickyTargetIP(origHost string, now time.Time) (ip netip.Addr, locked bo
 }
 
 func setStickyTargetIP(origHost string, resolved, failed netip.Addr, now time.Time) {
+	if !resolved.IsValid() {
+		return
+	}
+	setStickyTargetIPForFamily(origHost, resolved.Unmap().Is6(), resolved, failed, now)
+}
+
+func setStickyTargetIPForFamily(origHost string, preferIPv6 bool, resolved, failed netip.Addr, now time.Time) {
 	if origHost == "" || !resolved.IsValid() {
 		return
 	}
+	key := familyKey(origHost, preferIPv6)
 	dpiEvasionIPCacheMu.Lock()
 	defer dpiEvasionIPCacheMu.Unlock()
 	if len(dpiEvasionStickyTargets) >= dpiEvasionDropCacheMax {
@@ -184,10 +207,10 @@ func setStickyTargetIP(origHost string, resolved, failed netip.Addr, now time.Ti
 			clear(dpiEvasionStickyTargets)
 		}
 	}
-	e, ok := dpiEvasionStickyTargets[origHost]
+	e, ok := dpiEvasionStickyTargets[key]
 	if !ok {
 		e = &stickyTargetEntry{}
-		dpiEvasionStickyTargets[origHost] = e
+		dpiEvasionStickyTargets[key] = e
 	}
 	e.resolvedIP = resolved.Unmap()
 	e.lockedUntil = now.Add(dnsRedirectStickyLockTTL)
@@ -211,7 +234,7 @@ func rotateDpiEvasionPinnedIPForTarget(origHost, domain string, failing netip.Ad
 	recordDpiEvasionIPStats(failing.String(), 0, 0, 0, true)
 	recordDpiEvasionIPStats(failing.String(), 0, 0, 0, true)
 
-	_, _, recentFailed := getStickyTargetIP(origHost, now)
+	_, _, recentFailed := getStickyTargetIPForFamily(origHost, preferIPv6, now)
 	alt := make([]netip.Addr, 0, len(addrs))
 	var fallbackAlt []netip.Addr
 	for _, a := range addrs {
@@ -233,7 +256,7 @@ func rotateDpiEvasionPinnedIPForTarget(origHost, domain string, failing netip.Ad
 	}
 	if len(alt) == 0 {
 		dpiEvasionIPCacheMu.Lock()
-		delete(dpiEvasionPinnedIP, domain)
+		delete(dpiEvasionPinnedIP, familyKey(domain, preferIPv6))
 		dpiEvasionIPCacheMu.Unlock()
 		return netip.Addr{}, false
 	}
@@ -241,11 +264,11 @@ func rotateDpiEvasionPinnedIPForTarget(origHost, domain string, failing netip.Ad
 	if ok {
 		if domain != "" {
 			dpiEvasionIPCacheMu.Lock()
-			dpiEvasionPinnedIP[domain] = chosen
+			dpiEvasionPinnedIP[familyKey(domain, preferIPv6)] = chosen
 			dpiEvasionIPCacheMu.Unlock()
 		}
 		if origHost != "" {
-			setStickyTargetIP(origHost, chosen, failing, now)
+			setStickyTargetIPForFamily(origHost, preferIPv6, chosen, failing, now)
 		}
 	}
 	return chosen, ok
@@ -285,7 +308,7 @@ func rotateDpiEvasionCoalesced(origHost, domain string, failing netip.Addr, addr
 		return flight.chosen, false
 	}
 	// Double-check sticky lock under flight coordination before rotating.
-	if sticky, locked, _ := getStickyTargetIP(origHost, now); locked {
+	if sticky, locked, _ := getStickyTargetIPForFamily(origHost, preferIPv6, now); locked {
 		dpiEvasionRotateMu.Unlock()
 		return sticky, false
 	}
@@ -329,7 +352,7 @@ func resolveDpiEvasionTarget(ctx context.Context, origAddr string, preferIPv6 bo
 		port = "0"
 	}
 	now := time.Now()
-	if stickyIP, locked, _ := getStickyTargetIP(origHost, now); locked {
+	if stickyIP, locked, _ := getStickyTargetIPForFamily(origHost, preferIPv6, now); locked {
 		if count10s, _ := recordDpiEvasionRedirect(origHost, now); count10s > dnsRedirectStormThreshold {
 			maybeLogStormSummary(now)
 		}
@@ -351,7 +374,7 @@ func resolveDpiEvasionTarget(ctx context.Context, origAddr string, preferIPv6 bo
 		}
 		// Keep the active pinned IP sticky during volume-only reconnect storms so
 		// persistent sessions (e.g. Telegram/streaming) are not needlessly rotated.
-		setStickyTargetIP(origHost, chosen, netip.Addr{}, now)
+		setStickyTargetIPForFamily(origHost, preferIPv6, chosen, netip.Addr{}, now)
 		logDpiEvasionThrottled("dns-redirect-storm",
 			"net_type=%s host=%s sni=%s resolved=%s redirects_10s=%d rotated=false reason=reconnect_storm",
 			netType, origHost, cfg.sni, net.JoinHostPort(chosen.String(), port), count10s)
@@ -825,7 +848,7 @@ func pickDpiEvasionAddrForDomain(domain string, addrs []netip.Addr, preferIPv6 b
 	if len(candidates) == 1 {
 		if domain != "" {
 			dpiEvasionIPCacheMu.Lock()
-			dpiEvasionPinnedIP[domain] = candidates[0]
+			dpiEvasionPinnedIP[familyKey(domain, preferIPv6)] = candidates[0]
 			dpiEvasionIPCacheMu.Unlock()
 		}
 		return candidates[0], true
@@ -837,8 +860,9 @@ func pickDpiEvasionAddrForDomain(domain string, addrs []netip.Addr, preferIPv6 b
 
 	var pinned netip.Addr
 	var pinnedPresent bool
+	pinKey := familyKey(domain, preferIPv6)
 	if domain != "" {
-		pinned, pinnedPresent = dpiEvasionPinnedIP[domain]
+		pinned, pinnedPresent = dpiEvasionPinnedIP[pinKey]
 		if pinnedPresent {
 			found := false
 			for _, c := range candidates {
@@ -888,7 +912,7 @@ func pickDpiEvasionAddrForDomain(domain string, addrs []netip.Addr, preferIPv6 b
 		}
 	}
 	if domain != "" {
-		dpiEvasionPinnedIP[domain] = chosen
+		dpiEvasionPinnedIP[pinKey] = chosen
 	}
 	return chosen, true
 }
