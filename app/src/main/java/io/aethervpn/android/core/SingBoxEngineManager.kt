@@ -1371,6 +1371,57 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             }
         }
 
+        /**
+         * Time- and byte-capped SOCKS5 download probe for the parallel config tester.
+         * Stops cleanly as soon as [maxBytes] is downloaded or [timeoutMs] elapses;
+         * any positive byte count is returned as success with its measured throughput.
+         */
+        fun runDirectSocks5SpeedProbeCapped(
+            socksPort: Int,
+            speedTestUrl: String = VpnConfig.DEFAULT_SB_SPEED_TEST_URL,
+            timeoutMs: Int = 5_000,
+            maxBytes: Int = 3 * 1024 * 1024
+        ): Result<SpeedProbeResult> {
+            val target = parseSpeedProbeUrl(speedTestUrl)
+            val safeMaxBytes = maxBytes.coerceAtLeast(1)
+            val safeTimeoutMs = timeoutMs.coerceAtLeast(500)
+            val cappedPath = if (target.path.contains("__down") && target.path.contains("bytes=")) {
+                target.path.replace(Regex("bytes=\\d+"), "bytes=$safeMaxBytes")
+            } else {
+                target.path
+            }
+            val result = runDirectSocks5SpeedProbe(
+                socksPort = socksPort,
+                bytesToDownload = safeMaxBytes,
+                timeoutMs = safeTimeoutMs,
+                host = target.host,
+                port = target.port,
+                path = cappedPath,
+                useTls = target.useTls,
+                exactBytesRequired = false
+            )
+            if (result.isSuccess) {
+                return result
+            }
+            val stalled = result.exceptionOrNull() as? SpeedProbeStalledException
+            if (stalled != null && stalled.bytesDownloaded > 0) {
+                val kbPerSec = stalled.partialKbPerSec.coerceAtLeast(0L)
+                val approxElapsed = if (kbPerSec > 0L) {
+                    (stalled.bytesDownloaded.toLong() * 1000L) / (kbPerSec * 1024L)
+                } else {
+                    safeTimeoutMs.toLong()
+                }
+                return Result.success(
+                    SpeedProbeResult(
+                        bytesDownloaded = stalled.bytesDownloaded,
+                        elapsedMs = approxElapsed.coerceAtLeast(1L),
+                        kbPerSec = kbPerSec
+                    )
+                )
+            }
+            return result
+        }
+
         private fun readExactBytes(inStream: InputStream, buffer: ByteArray) {
             var offset = 0
             while (offset < buffer.size) {

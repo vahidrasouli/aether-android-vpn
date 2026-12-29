@@ -1845,6 +1845,50 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             MaterialAlertDialogBuilder(this@SingBoxProfilesActivity)
                 .setTitle("Test Active Card")
                 .setView(container)
+                .setNeutralButton("Find Best (2-Stage)") { _, _ ->
+                    ConfigTesterDialog.show(
+                        context = this@SingBoxProfilesActivity,
+                        scope = lifecycleScope,
+                        cardLabel = cardLabel,
+                        profiles = scopedSnapshot,
+                        storeState = storeState,
+                        config = cfg,
+                        onSelectProfile = { best ->
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                val updated = SingBoxProfileRepository.setActiveProfile(filesDir, best.profileId)
+                                withContext(Dispatchers.Main) {
+                                    storeState = updated
+                                    profileById = updated.profiles.associateBy { it.id }
+                                    submitProfilesList()
+                                    val speedLabel = best.medianSpeedKbps?.let { " • ${SingBoxEngineManager.formatSpeedRate(it)}" }.orEmpty()
+                                    val latLabel = best.latencyMs?.let { "${it} ms" }.orEmpty()
+                                    showSnack("Selected #${best.rank} ${best.name} ($latLabel$speedLabel)")
+                                }
+                            }
+                        },
+                        onCompleted = { results ->
+                            val batch = HashMap<String, Triple<Long?, String?, String?>>()
+                            for (r in results) {
+                                val existing = profileById[r.profileId]
+                                if (r.alive && r.latencyMs != null && r.latencyMs > 0L) {
+                                    batch[r.profileId] = Triple(r.latencyMs, existing?.lastExitIp, existing?.lastCountry)
+                                } else {
+                                    batch[r.profileId] = Triple(SingBoxProfileRepository.FAILED_PING_MS, null, null)
+                                }
+                            }
+                            if (batch.isNotEmpty()) {
+                                lifecycleScope.launch(Dispatchers.IO) {
+                                    val updated = SingBoxProfileRepository.batchUpdateTestResults(filesDir, batch)
+                                    withContext(Dispatchers.Main) {
+                                        storeState = updated
+                                        profileById = updated.profiles.associateBy { it.id }
+                                        submitProfilesList()
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
                 .setNegativeButton(R.string.action_cancel, null)
                 .setPositiveButton("Start Test") { _, _ ->
                     val clamped = SingBoxProfileRepository.clampWorkerCount(chosenWorkers)

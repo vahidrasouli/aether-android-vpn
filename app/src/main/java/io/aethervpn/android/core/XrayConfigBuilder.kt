@@ -259,6 +259,115 @@ object XrayConfigBuilder {
         return config.toDpiEvasionSpec(tuning)
     }
 
+    /**
+     * Builds a single loop-safe outbound JSON object for the in-app parallel config tester.
+     *
+     * Phone adaptations:
+     * - Assigns the caller-supplied unique [outboundTag].
+     * - Carries its own `streamSettings.sockopt.dpiEvasion` when [dpiEvasion] is active.
+     * - Strips forced `frag`/`shard`/`combo` from [dpiTuning] so those modes stay escalation-only.
+     * - Removes any `dialerProxy` pointing to loopback/TUN/upstream-chain and rejects destinations
+     *   inside the app TUN subnets (`198.18.0.0/15`, `172.19.0.0/24`, `fd00:ae7::/64`).
+     */
+    fun buildOutboundForTester(
+        rawUriOrJson: String,
+        outboundTag: String,
+        dpiEvasion: DialDesyncConfig? = null,
+        dpiTuning: DpiEvasionTuningParams = DpiEvasionTuningParams.DEFAULT
+    ): Result<JSONObject> {
+        val trimmed = rawUriOrJson.trim()
+        if (trimmed.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Config is empty"))
+        }
+        val cleanTag = outboundTag.trim()
+        if (cleanTag.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Outbound tag is empty"))
+        }
+
+        // Escalation-only: never force frag/shard/combo on cold tester probes.
+        val clamped = dpiTuning.clamped()
+        val testerTuning = when (clamped.forceStrategy) {
+            "frag", "shard", "combo" -> clamped.copy(forceStrategy = DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY)
+            else -> clamped
+        }
+        val effectiveEvasion = dpiEvasion?.takeIf { it.isActive }
+        val dpiSpec = effectiveEvasion?.let { formatDpiEvasionSpec(it, testerTuning) }
+
+        val outboundResult = if (trimmed.startsWith("{")) {
+            runCatching {
+                val root = JSONObject(trimmed)
+                val outbounds = root.optJSONArray("outbounds")
+                    ?: throw IllegalArgumentException("Raw Xray JSON missing outbounds array")
+                val first = outbounds.optJSONObject(0)
+                    ?: throw IllegalArgumentException("Raw Xray JSON outbounds[0] is missing")
+                val protocol = first.optString("protocol").trim().lowercase(Locale.US)
+                require(protocol in XRAY_JSON_PROTOCOLS) {
+                    "Unsupported Xray outbound protocol: $protocol"
+                }
+                JSONObject(first.toString())
+            }
+        } else {
+            parseUriToOutbound(trimmed, dpiSpec)
+        }
+        if (outboundResult.isFailure) {
+            return outboundResult
+        }
+
+        val outbound = outboundResult.getOrThrow()
+        outbound.put("tag", cleanTag)
+
+        // Loop-safety: validate destination is not an app TUN / loopback address.
+        val destHost = extractOutboundDestinationHost(outbound)
+        if (destHost != null && isLoopbackOrTunAddress(destHost)) {
+            return Result.failure(
+                IllegalArgumentException("TUN loop rejected: destination '$destHost' is loopback or inside TUN subnet")
+            )
+        }
+
+        // Ensure per-outbound sockopt.dpiEvasion and clear unsafe dialerProxy.
+        val streamSettings = outbound.optJSONObject("streamSettings") ?: JSONObject().also {
+            outbound.put("streamSettings", it)
+        }
+        val sockopt = streamSettings.optJSONObject("sockopt") ?: JSONObject().also {
+            streamSettings.put("sockopt", it)
+        }
+        val dialerProxy = sockopt.optString("dialerProxy").trim()
+        if (dialerProxy.equals("upstream-chain", ignoreCase = true) ||
+            dialerProxy.equals("tun", ignoreCase = true) ||
+            dialerProxy.equals("loopback", ignoreCase = true)
+        ) {
+            sockopt.remove("dialerProxy")
+        }
+        if (!dpiSpec.isNullOrBlank()) {
+            sockopt.put(SOCKOPT_DPI_EVASION_KEY, dpiSpec)
+        } else {
+            sockopt.remove(SOCKOPT_DPI_EVASION_KEY)
+        }
+
+        applyConservativeTransportDefaults(outbound)
+        return Result.success(outbound)
+    }
+
+    internal fun extractOutboundDestinationHost(outbound: JSONObject): String? {
+        val settings = outbound.optJSONObject("settings") ?: return null
+        settings.optString("address").trim().takeIf { it.isNotEmpty() }?.let { return it }
+        settings.optJSONArray("vnext")?.optJSONObject(0)
+            ?.optString("address")?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        settings.optJSONArray("servers")?.optJSONObject(0)
+            ?.optString("address")?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        return null
+    }
+
+    internal fun isLoopbackOrTunAddress(host: String): Boolean {
+        val h = host.trim().trim('[', ']').lowercase(Locale.US)
+        if (h.isEmpty()) return false
+        if (h == "localhost" || h == "::1" || h.startsWith("127.")) return true
+        // App TUN IPv4/IPv6 ranges: 198.18.0.0/15, 172.19.0.0/24, fd00:ae7::/64
+        if (h.startsWith("198.18.") || h.startsWith("198.19.") || h.startsWith("172.19.0.")) return true
+        if (h.startsWith("fd00:ae7:") || h.startsWith("fd00:0ae7:")) return true
+        return false
+    }
+
     private fun parseUriToOutbound(uriStr: String, dpiSpec: String?): Result<JSONObject> =
         when {
             uriStr.startsWith("vless://", ignoreCase = true) -> buildVlessOutbound(uriStr, dpiSpec)
