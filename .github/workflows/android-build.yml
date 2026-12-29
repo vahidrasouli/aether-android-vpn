@@ -592,11 +592,14 @@ jobs:
                   from_vc, patch_name, patch_size, patch_sha, from_apk_size, from_apk_sha = line.split("|")
                   patches.append({
                       "fromVersionCode": int(from_vc),
+                      "toVersionCode": to_vc,
                       "patchAssetName": patch_name,
                       "patchSize": int(patch_size),
                       "patchSha256": patch_sha,
                       "fromApkSize": int(from_apk_size),
                       "fromApkSha256": from_apk_sha,
+                      "toApkSize": full_size,
+                      "toApkSha256": target_sha,
                   })
 
           manifest = {
@@ -942,6 +945,9 @@ jobs:
                       "fromApkSize": int(parts[17]),
                       "fromApkSha256": parts[18],
                       "oldXrayRawSha256": parts[19],
+                      "toVersionCode": manifest["toVersionCode"],
+                      "toApkSize": manifest["fullSize"],
+                      "toApkSha256": manifest["targetApkSha256"],
                   })
           manifest["splitPatches"] = split_patches
           with open(manifest_path, "w", encoding="utf-8") as mf:
@@ -1011,6 +1017,91 @@ jobs:
           done
 
           if [ "$RELEASE_EXISTS" = true ]; then
+            # Carry forward up to 20 previous chain-step delta entries so clients skipping builds can chain.
+            PREV_MANIFEST_TMP=$(mktemp)
+            if gh release download "$TAG" -p "delta-manifest.json" -O "$PREV_MANIFEST_TMP" 2>/dev/null; then
+              EXISTING_ASSETS_JSON=$(gh release view "$TAG" --json assets --jq '[.assets[].name]')
+              EXTRA_KEEP_TMP=$(mktemp)
+              python3 - "$MANIFEST_PATH" "$PREV_MANIFEST_TMP" "$EXISTING_ASSETS_JSON" "$EXTRA_KEEP_TMP" <<'CHAINEOF'
+          import json
+          import sys
+
+          curr_path, prev_path, existing_json, extra_keep_path = sys.argv[1:5]
+          with open(curr_path, "r", encoding="utf-8") as f:
+              curr = json.load(f)
+          with open(prev_path, "r", encoding="utf-8") as f:
+              prev = json.load(f)
+          existing = set(json.loads(existing_json))
+          to_vc = int(curr["toVersionCode"])
+          prev_to_vc = int(prev.get("toVersionCode", -1))
+          min_from_vc = max(1, to_vc - 20)
+          keep_extra = set()
+
+          curr_patches = curr.get("patches", [])
+          seen_full = {(p["fromVersionCode"], p.get("toVersionCode", to_vc)) for p in curr_patches}
+          for p in prev.get("patches", []):
+              p_from = int(p.get("fromVersionCode", -1))
+              p_to = int(p.get("toVersionCode", prev_to_vc))
+              if p_from < min_from_vc or p_to <= p_from or p_to >= to_vc:
+                  continue
+              asset = p.get("patchAssetName", "")
+              if asset not in existing:
+                  continue
+              if (p_from, p_to) in seen_full:
+                  continue
+              entry = dict(p)
+              entry["toVersionCode"] = p_to
+              entry.setdefault("toApkSize", int(prev.get("fullSize", -1)) if p_to == prev_to_vc else -1)
+              entry.setdefault("toApkSha256", prev.get("targetApkSha256", "") if p_to == prev_to_vc else "")
+              if entry["toApkSize"] > 0 and entry["toApkSha256"]:
+                  curr_patches.append(entry)
+                  seen_full.add((p_from, p_to))
+                  keep_extra.add(asset)
+          curr["patches"] = curr_patches
+
+          curr_splits = curr.get("splitPatches", [])
+          seen_split = {(s["fromVersionCode"], s.get("toVersionCode", to_vc)) for s in curr_splits}
+          for s in prev.get("splitPatches", []):
+              s_from = int(s.get("fromVersionCode", -1))
+              s_to = int(s.get("toVersionCode", prev_to_vc))
+              if s_from < min_from_vc or s_to <= s_from or s_to >= to_vc:
+                  continue
+              apk_asset = s.get("apkNoXrayPatchAssetName", "")
+              x_unchanged = bool(s.get("xrayUnchanged", False))
+              x_asset = s.get("xrayPatchAssetName", "")
+              if apk_asset not in existing:
+                  continue
+              if not x_unchanged and x_asset not in existing:
+                  continue
+              if (s_from, s_to) in seen_split:
+                  continue
+              entry = dict(s)
+              entry["toVersionCode"] = s_to
+              entry.setdefault("toApkSize", int(prev.get("fullSize", -1)) if s_to == prev_to_vc else -1)
+              entry.setdefault("toApkSha256", prev.get("targetApkSha256", "") if s_to == prev_to_vc else "")
+              if entry["toApkSize"] > 0 and entry["toApkSha256"]:
+                  curr_splits.append(entry)
+                  seen_split.add((s_from, s_to))
+                  keep_extra.add(apk_asset)
+                  if not x_unchanged and x_asset:
+                      keep_extra.add(x_asset)
+          curr["splitPatches"] = curr_splits
+
+          with open(curr_path, "w", encoding="utf-8") as f:
+              json.dump(curr, f, indent=2)
+              f.write("\n")
+          with open(extra_keep_path, "w", encoding="utf-8") as f:
+              for name in sorted(keep_extra):
+                  f.write(name + "\n")
+          print(f"Carried forward {len(keep_extra)} chained delta asset(s) (min_from_vc={min_from_vc}).")
+          CHAINEOF
+              while IFS= read -r kname; do
+                [ -n "$kname" ] && KEEP_ASSETS+=("$kname")
+              done < "$EXTRA_KEEP_TMP"
+              rm -f "$EXTRA_KEEP_TMP"
+            fi
+            rm -f "$PREV_MANIFEST_TMP"
+
             # 1. Upload versioned APK, checksums, and patch assets FIRST
             gh release upload "$TAG" "${ASSET_FILES[@]}" --clobber
             # 2. Publish delta-manifest.json LAST so clients never see references to missing assets

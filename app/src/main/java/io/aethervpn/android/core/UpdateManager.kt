@@ -163,7 +163,10 @@ data class DeltaPatchEntry(
     val patchSha256: String,
     val patchDownloadUrl: String? = null,
     val fromApkSize: Long = -1L,
-    val fromApkSha256: String = ""
+    val fromApkSha256: String = "",
+    val toVersionCode: Int = -1,
+    val toApkSize: Long = -1L,
+    val toApkSha256: String = ""
 )
 
 data class SplitDeltaPatchEntry(
@@ -188,7 +191,29 @@ data class SplitDeltaPatchEntry(
     val xrayDeflateMemLevel: Int = 8,
     val fromApkSize: Long = -1L,
     val fromApkSha256: String = "",
-    val oldXrayRawSha256: String = ""
+    val oldXrayRawSha256: String = "",
+    val toVersionCode: Int = -1,
+    val toApkSize: Long = -1L,
+    val toApkSha256: String = ""
+)
+
+data class DeltaChainStep(
+    val fromVersionCode: Int,
+    val toVersionCode: Int,
+    val toApkSize: Long,
+    val toApkSha256: String,
+    val splitEntry: SplitDeltaPatchEntry? = null,
+    val fullDeltaEntry: DeltaPatchEntry? = null
+) {
+    val isSplit: Boolean get() = splitEntry != null
+    val downloadBytes: Long
+        get() = splitEntry?.combinedSize ?: fullDeltaEntry?.patchSize ?: 0L
+}
+
+data class ChainResolutionResult(
+    val steps: List<DeltaChainStep>,
+    val totalBytes: Long,
+    val reasonCode: String
 )
 
 data class BaseApkIdentity(
@@ -200,6 +225,7 @@ data class BaseApkIdentity(
 enum class UpdatePath {
     SPLIT_DELTA,
     FULL_DELTA,
+    CHAINED_DELTA,
     FULL_APK
 }
 
@@ -212,6 +238,7 @@ data class SelectedUpdatePlan(
     val reasonCode: String,
     val splitEntry: SplitDeltaPatchEntry? = null,
     val fullDeltaEntry: DeltaPatchEntry? = null,
+    val chainSteps: List<DeltaChainStep> = emptyList(),
     val fullAssetName: String,
     val fullDownloadUrl: String? = null
 )
@@ -223,7 +250,9 @@ data class DeltaManifest(
     val fullSize: Long,
     val targetApkSha256: String,
     val matchedPatch: DeltaPatchEntry? = null,
-    val matchedSplitPatch: SplitDeltaPatchEntry? = null
+    val matchedSplitPatch: SplitDeltaPatchEntry? = null,
+    val allPatches: List<DeltaPatchEntry> = emptyList(),
+    val allSplitPatches: List<SplitDeltaPatchEntry> = emptyList()
 )
 
 data class ReleaseInfo(
@@ -362,6 +391,7 @@ object UpdateManager {
         "$GITHUB_DEBUG_CDN_BASE_URL/delta-manifest.json"
     internal const val MAX_APK_SIZE_BYTES = 256L * 1024L * 1024L
     internal const val DELTA_MAX_RATIO_PERCENT = 65L
+    internal const val MAX_DELTA_CHAIN_STEPS = 20
     private const val SPLIT_CACHE_HEADROOM_BYTES = 16L * 1024L * 1024L
     private val SAFE_ASSET_NAME_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
     private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
@@ -776,12 +806,14 @@ object UpdateManager {
         }
 
         var matchedPatch: DeltaPatchEntry? = null
+        val allPatches = mutableListOf<DeltaPatchEntry>()
         val patchesArray = obj.optJSONArray("patches")
         if (patchesArray != null && currentVersionCode in 1 until toCode) {
             for (i in 0 until patchesArray.length()) {
                 val entry = patchesArray.optJSONObject(i) ?: continue
                 val fromCode = entry.optInt("fromVersionCode", -1)
-                if (fromCode != currentVersionCode) continue
+                if (fromCode <= 0) continue
+                val entryToCode = entry.optInt("toVersionCode", toCode).takeIf { it > fromCode && it <= toCode } ?: continue
                 val patchName = entry.optString("patchAssetName", "").trim()
                 val patchSize = entry.optLong("patchSize", -1L)
                 val patchSha256 = normalizeSha256(entry.optString("patchSha256", ""))
@@ -789,32 +821,45 @@ object UpdateManager {
                 val rawFromSize = entry.optLong("fromApkSize", -1L)
                 val fromApkSize = if (rawFromSize in 1L..MAX_APK_SIZE_BYTES) rawFromSize else -1L
                 val fromApkSha256 = normalizeSha256(entry.optString("fromApkSha256", "")) ?: ""
+                val rawToSize = entry.optLong("toApkSize", if (entryToCode == toCode) fullSize else -1L)
+                val toApkSize = if (rawToSize in 1L..MAX_APK_SIZE_BYTES) rawToSize else -1L
+                val toApkSha256 = normalizeSha256(
+                    entry.optString("toApkSha256", if (entryToCode == toCode) sha256 else "")
+                ) ?: ""
                 if (isSafeAssetName(patchName) &&
                     patchSize in 1L until fullSize &&
                     patchSha256 != null &&
                     patchUrl != null
                 ) {
-                    matchedPatch = DeltaPatchEntry(
+                    val parsed = DeltaPatchEntry(
                         fromVersionCode = fromCode,
                         patchAssetName = patchName,
                         patchSize = patchSize,
                         patchSha256 = patchSha256,
                         patchDownloadUrl = patchUrl,
                         fromApkSize = fromApkSize,
-                        fromApkSha256 = fromApkSha256
+                        fromApkSha256 = fromApkSha256,
+                        toVersionCode = entryToCode,
+                        toApkSize = toApkSize,
+                        toApkSha256 = toApkSha256
                     )
-                    break
+                    allPatches.add(parsed)
+                    if (fromCode == currentVersionCode && entryToCode == toCode && matchedPatch == null) {
+                        matchedPatch = parsed
+                    }
                 }
             }
         }
 
         var matchedSplitPatch: SplitDeltaPatchEntry? = null
+        val allSplitPatches = mutableListOf<SplitDeltaPatchEntry>()
         val splitArray = obj.optJSONArray("splitPatches")
         if (splitArray != null && currentVersionCode in 1 until toCode) {
             for (i in 0 until splitArray.length()) {
                 val entry = splitArray.optJSONObject(i) ?: continue
                 val fromCode = entry.optInt("fromVersionCode", -1)
-                if (fromCode != currentVersionCode) continue
+                if (fromCode <= 0) continue
+                val entryToCode = entry.optInt("toVersionCode", toCode).takeIf { it > fromCode && it <= toCode } ?: continue
                 val apkPatchName = entry.optString("apkNoXrayPatchAssetName", "").trim()
                 val apkPatchSize = entry.optLong("apkNoXrayPatchSize", -1L)
                 val apkPatchSha = normalizeSha256(entry.optString("apkNoXrayPatchSha256", ""))
@@ -840,6 +885,11 @@ object UpdateManager {
                 val rawFromSize = entry.optLong("fromApkSize", -1L)
                 val fromApkSize = if (rawFromSize in 1L..MAX_APK_SIZE_BYTES) rawFromSize else -1L
                 val fromApkSha256 = normalizeSha256(entry.optString("fromApkSha256", "")) ?: ""
+                val rawToSize = entry.optLong("toApkSize", if (entryToCode == toCode) fullSize else -1L)
+                val toApkSize = if (rawToSize in 1L..MAX_APK_SIZE_BYTES) rawToSize else -1L
+                val toApkSha256 = normalizeSha256(
+                    entry.optString("toApkSha256", if (entryToCode == toCode) sha256 else "")
+                ) ?: ""
 
                 val recomputedCombined = if (apkPatchSize > 0L && xrayPatchSize >= 0L && apkPatchSize <= Long.MAX_VALUE - xrayPatchSize) {
                     apkPatchSize + xrayPatchSize
@@ -853,10 +903,11 @@ object UpdateManager {
                     oldCompSize >= 0L &&
                     oldOffset <= MAX_APK_SIZE_BYTES - oldCompSize &&
                     (fromApkSize <= 0L || oldOffset + oldCompSize <= fromApkSize)
+                val targetBound = if (toApkSize > 0L) toApkSize else fullSize
                 val newBoundsOk = newOffset >= 0L &&
                     newCompSize > 0L &&
-                    newOffset <= fullSize &&
-                    newCompSize <= fullSize - newOffset
+                    newOffset <= targetBound &&
+                    newCompSize <= targetBound - newOffset
 
                 val xrayOk = xrayUnchanged || (
                     isSafeAssetName(xrayPatchName) &&
@@ -878,7 +929,7 @@ object UpdateManager {
                     deflateMemLevel == 8 &&
                     combinedOk
                 ) {
-                    matchedSplitPatch = SplitDeltaPatchEntry(
+                    val parsed = SplitDeltaPatchEntry(
                         fromVersionCode = fromCode,
                         apkNoXrayPatchAssetName = apkPatchName,
                         apkNoXrayPatchSize = apkPatchSize,
@@ -900,9 +951,15 @@ object UpdateManager {
                         xrayDeflateMemLevel = deflateMemLevel,
                         fromApkSize = fromApkSize,
                         fromApkSha256 = fromApkSha256,
-                        oldXrayRawSha256 = oldXrayRawSha
+                        oldXrayRawSha256 = oldXrayRawSha,
+                        toVersionCode = entryToCode,
+                        toApkSize = toApkSize,
+                        toApkSha256 = toApkSha256
                     )
-                    break
+                    allSplitPatches.add(parsed)
+                    if (fromCode == currentVersionCode && entryToCode == toCode && matchedSplitPatch == null) {
+                        matchedSplitPatch = parsed
+                    }
                 }
             }
         }
@@ -914,7 +971,9 @@ object UpdateManager {
             fullSize = fullSize,
             targetApkSha256 = sha256,
             matchedPatch = matchedPatch,
-            matchedSplitPatch = matchedSplitPatch
+            matchedSplitPatch = matchedSplitPatch,
+            allPatches = allPatches,
+            allSplitPatches = allSplitPatches
         )
     }
 
@@ -1399,9 +1458,293 @@ object UpdateManager {
             return fullPlan(patchReason)
         }
 
+        // 3. Multi-step chained delta (when user skipped 1..MAX_DELTA_CHAIN_STEPS builds)
+        if (delta.allPatches.isNotEmpty() || delta.allSplitPatches.isNotEmpty()) {
+            val chainResult = resolveDeltaChain(
+                delta = delta,
+                currentVersionCode = currentVersionCode,
+                baseIdentity = baseIdentity,
+                hasBaseXray = hasBaseXray,
+                maxSteps = MAX_DELTA_CHAIN_STEPS
+            )
+            if (chainResult.steps.isNotEmpty()) {
+                val totalBytes = chainResult.totalBytes
+                val savedPct = if (fullBytes > 0L) {
+                    (((fullBytes - totalBytes) * 100L) / fullBytes).toInt().coerceIn(0, 99)
+                } else {
+                    0
+                }
+                val parts = chainResult.steps.flatMap { step ->
+                    val sp = step.splitEntry
+                    if (sp != null) {
+                        buildList {
+                            add(sp.apkNoXrayPatchAssetName to true)
+                            if (!sp.xrayUnchanged && sp.xrayPatchAssetName.isNotBlank()) {
+                                add(sp.xrayPatchAssetName to true)
+                            }
+                        }
+                    } else {
+                        listOf(step.fullDeltaEntry!!.patchAssetName to true)
+                    }
+                }
+                return SelectedUpdatePlan(
+                    path = UpdatePath.CHAINED_DELTA,
+                    downloadBytes = totalBytes,
+                    fullBytes = fullBytes,
+                    savedPercent = savedPct,
+                    partFiles = parts,
+                    reasonCode = "ok",
+                    chainSteps = chainResult.steps,
+                    fullAssetName = fullName,
+                    fullDownloadUrl = release.apkDownloadUrl
+                )
+            }
+            if (chainResult.reasonCode != "chain_missing_link") {
+                return fullPlan(chainResult.reasonCode)
+            }
+        }
+
         val fallbackReason = splitFallbackReason ?: if (split == null) "no_split_entry" else "split_skipped"
         return fullPlan(fallbackReason)
     }
+
+    /**
+     * Resolves a contiguous, identity-verified chain of delta patches from [currentVersionCode]
+     * to [delta.toVersionCode], preferring split-delta edges when smaller and capping total
+     * hops at [maxSteps] (default [MAX_DELTA_CHAIN_STEPS] = 20).
+     */
+    internal fun resolveDeltaChain(
+        delta: DeltaManifest,
+        currentVersionCode: Int,
+        baseIdentity: BaseApkIdentity?,
+        hasBaseXray: Boolean = true,
+        maxSteps: Int = MAX_DELTA_CHAIN_STEPS
+    ): ChainResolutionResult {
+        if (currentVersionCode <= 0 || delta.toVersionCode <= currentVersionCode) {
+            return ChainResolutionResult(emptyList(), 0L, "version_not_newer")
+        }
+        val threshold = if (delta.fullSize > 0L) {
+            (delta.fullSize * DELTA_MAX_RATIO_PERCENT) / 100L
+        } else {
+            Long.MAX_VALUE
+        }
+
+        val edgeByPair = HashMap<Pair<Int, Int>, DeltaChainStep>()
+
+        fun considerStep(step: DeltaChainStep) {
+            if (step.fromVersionCode < currentVersionCode || step.toVersionCode <= step.fromVersionCode) return
+            if (step.toVersionCode > delta.toVersionCode) return
+            if (step.toApkSize <= 0L || normalizeSha256(step.toApkSha256) == null) return
+            if (step.downloadBytes <= 0L) return
+
+            val fromSize = step.splitEntry?.fromApkSize ?: step.fullDeltaEntry?.fromApkSize ?: -1L
+            val fromSha = step.splitEntry?.fromApkSha256 ?: step.fullDeltaEntry?.fromApkSha256 ?: ""
+            if (fromSize <= 0L || normalizeSha256(fromSha) == null) return
+
+            if (step.fromVersionCode == currentVersionCode) {
+                if (!matchesBaseIdentity(step.fromVersionCode, fromSize, fromSha, baseIdentity)) return
+                val sp = step.splitEntry
+                if (sp != null && !sp.xrayUnchanged && !hasBaseXray) return
+            }
+
+            val key = step.fromVersionCode to step.toVersionCode
+            val existing = edgeByPair[key]
+            if (existing == null || step.downloadBytes < existing.downloadBytes) {
+                edgeByPair[key] = step
+            }
+        }
+
+        for (sp in delta.allSplitPatches) {
+            val targetVc = if (sp.toVersionCode > 0) sp.toVersionCode else delta.toVersionCode
+            val targetSize = if (sp.toApkSize > 0L) sp.toApkSize else if (targetVc == delta.toVersionCode) delta.fullSize else -1L
+            val targetSha = if (sp.toApkSha256.isNotBlank()) sp.toApkSha256 else if (targetVc == delta.toVersionCode) delta.targetApkSha256 else ""
+            if (sp.apkNoXrayPatchDownloadUrl.isNullOrBlank()) continue
+            if (!sp.xrayUnchanged && (sp.xrayPatchDownloadUrl.isNullOrBlank() || normalizeSha256(sp.oldXrayRawSha256) == null)) continue
+            considerStep(
+                DeltaChainStep(
+                    fromVersionCode = sp.fromVersionCode,
+                    toVersionCode = targetVc,
+                    toApkSize = targetSize,
+                    toApkSha256 = targetSha,
+                    splitEntry = sp
+                )
+            )
+        }
+
+        for (fp in delta.allPatches) {
+            val targetVc = if (fp.toVersionCode > 0) fp.toVersionCode else delta.toVersionCode
+            val targetSize = if (fp.toApkSize > 0L) fp.toApkSize else if (targetVc == delta.toVersionCode) delta.fullSize else -1L
+            val targetSha = if (fp.toApkSha256.isNotBlank()) fp.toApkSha256 else if (targetVc == delta.toVersionCode) delta.targetApkSha256 else ""
+            if (fp.patchDownloadUrl.isNullOrBlank()) continue
+            considerStep(
+                DeltaChainStep(
+                    fromVersionCode = fp.fromVersionCode,
+                    toVersionCode = targetVc,
+                    toApkSize = targetSize,
+                    toApkSha256 = targetSha,
+                    fullDeltaEntry = fp
+                )
+            )
+        }
+
+        val outgoing = edgeByPair.values.groupBy { it.fromVersionCode }
+        data class NodeState(
+            val vc: Int,
+            val steps: List<DeltaChainStep>,
+            val bytes: Long,
+            val apkSize: Long,
+            val apkSha: String
+        )
+
+        val queue = ArrayDeque<NodeState>()
+        val bestByVc = HashMap<Int, Long>()
+        var capExceeded = false
+        var bestTarget: NodeState? = null
+
+        queue.addLast(NodeState(currentVersionCode, emptyList(), 0L, baseIdentity?.size ?: -1L, baseIdentity?.sha256.orEmpty()))
+
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            if (cur.vc == delta.toVersionCode) {
+                if (cur.apkSize == delta.fullSize &&
+                    cur.apkSha.equals(delta.targetApkSha256, ignoreCase = true)
+                ) {
+                    if (bestTarget == null || cur.bytes < bestTarget.bytes) {
+                        bestTarget = cur
+                    }
+                }
+                continue
+            }
+            if (cur.steps.size >= maxSteps) {
+                if (!outgoing[cur.vc].isNullOrEmpty()) {
+                    capExceeded = true
+                }
+                continue
+            }
+            val nextEdges = outgoing[cur.vc] ?: continue
+            for (edge in nextEdges) {
+                val edgeFromSize = edge.splitEntry?.fromApkSize ?: edge.fullDeltaEntry?.fromApkSize ?: -1L
+                val edgeFromSha = edge.splitEntry?.fromApkSha256 ?: edge.fullDeltaEntry?.fromApkSha256 ?: ""
+                if (cur.steps.isNotEmpty()) {
+                    if (cur.apkSize != edgeFromSize || !cur.apkSha.equals(edgeFromSha, ignoreCase = true)) {
+                        continue
+                    }
+                }
+                val newBytes = if (cur.bytes <= Long.MAX_VALUE - edge.downloadBytes) {
+                    cur.bytes + edge.downloadBytes
+                } else {
+                    continue
+                }
+                if (newBytes >= threshold) continue
+                val prevBest = bestByVc[edge.toVersionCode]
+                if (prevBest != null && prevBest <= newBytes) continue
+                bestByVc[edge.toVersionCode] = newBytes
+                queue.addLast(
+                    NodeState(
+                        vc = edge.toVersionCode,
+                        steps = cur.steps + edge,
+                        bytes = newBytes,
+                        apkSize = edge.toApkSize,
+                        apkSha = edge.toApkSha256
+                    )
+                )
+            }
+        }
+
+        val winner = bestTarget ?: return ChainResolutionResult(
+            emptyList(),
+            0L,
+            if (capExceeded) "chain_cap_exceeded" else "chain_missing_link"
+        )
+        if (winner.steps.size > maxSteps) {
+            return ChainResolutionResult(emptyList(), 0L, "chain_cap_exceeded")
+        }
+        if (winner.bytes >= threshold) {
+            return ChainResolutionResult(emptyList(), 0L, "chain_exceeds_65pct")
+        }
+        return ChainResolutionResult(winner.steps, winner.bytes, "ok")
+    }
+
+    internal suspend fun executeDeltaChain(
+        chain: List<DeltaChainStep>,
+        initialBaseApk: File,
+        workDir: File,
+        targetFile: File,
+        expectedFinalSize: Long,
+        expectedFinalSha256: String,
+        applyStep: suspend (step: DeltaChainStep, stepBaseApk: File, stepOutApk: File) -> Result<File>
+    ): Result<File> {
+        if (chain.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Delta chain is empty"))
+        }
+        if (chain.size > MAX_DELTA_CHAIN_STEPS) {
+            return Result.failure(IllegalStateException("chain_cap_exceeded (${chain.size} > $MAX_DELTA_CHAIN_STEPS)"))
+        }
+        workDir.mkdirs()
+        var currentBase = initialBaseApk
+        var ownsCurrentBase = false
+        try {
+            chain.forEachIndexed { idx, step ->
+                val isLast = idx == chain.lastIndex
+                val stepOut = if (isLast) targetFile else File(workDir, "chain-step-${step.toVersionCode}.apk")
+                if (stepOut.exists()) stepOut.delete()
+
+                val res = applyStep(step, currentBase, stepOut)
+                if (res.isFailure) {
+                    runCatching { stepOut.delete() }
+                    return Result.failure(
+                        IllegalStateException(
+                            "chain_step_${idx}_failed (b${step.fromVersionCode}->b${step.toVersionCode}): ${res.exceptionOrNull()?.message}",
+                            res.exceptionOrNull()
+                        )
+                    )
+                }
+                val outFile = res.getOrThrow()
+                val actualSize = outFile.length()
+                val actualSha = BsPatch.sha256Hex(outFile)
+                val expectedSize = if (isLast) expectedFinalSize else step.toApkSize
+                val expectedSha = if (isLast) expectedFinalSha256 else step.toApkSha256
+                if (expectedSize > 0L && actualSize != expectedSize) {
+                    runCatching { outFile.delete() }
+                    return Result.failure(
+                        IllegalStateException(
+                            "chain_step_${idx}_size_mismatch (b${step.fromVersionCode}->b${step.toVersionCode}: expected $expectedSize, got $actualSize)"
+                        )
+                    )
+                }
+                if (expectedSha.isNotBlank() && !actualSha.equals(expectedSha, ignoreCase = true)) {
+                    runCatching { outFile.delete() }
+                    return Result.failure(
+                        IllegalStateException(
+                            "chain_step_${idx}_sha_mismatch (b${step.fromVersionCode}->b${step.toVersionCode})"
+                        )
+                    )
+                }
+
+                if (ownsCurrentBase) {
+                    runCatching { currentBase.delete() }
+                }
+                currentBase = outFile
+                ownsCurrentBase = !isLast
+            }
+            return Result.success(targetFile)
+        } finally {
+            if (ownsCurrentBase) {
+                runCatching { currentBase.delete() }
+            }
+        }
+    }
+
+    private fun extractLibXrayFromApk(apkFile: File, workDir: File): File? = runCatching {
+        java.util.zip.ZipFile(apkFile).use { zip ->
+            val entry = zip.getEntry("lib/arm64-v8a/${XrayConfigBuilder.BINARY_NAME}") ?: return null
+            val outFile = File(workDir, "prev-${XrayConfigBuilder.BINARY_NAME}")
+            zip.getInputStream(entry).use { input ->
+                FileOutputStream(outFile).use { output -> input.copyTo(output) }
+            }
+            outFile
+        }
+    }.getOrNull()
 
     internal fun deflateRaw(inputFile: File, outputFile: File, level: Int): File {
         require(level in 1..9) { "Unsupported deflate level: $level" }
@@ -1643,7 +1986,12 @@ object UpdateManager {
         val baseXrayCandidate = resolveBaseXrayFile(baseApkFile, nativeLibraryDir)
 
         // Hash installed base APK once and reuse for both split and full delta selection.
-        val needsBaseIdentity = delta != null && (matchedSplit != null || matchedPatch != null)
+        val needsBaseIdentity = delta != null && (
+            matchedSplit != null ||
+                matchedPatch != null ||
+                delta.allPatches.isNotEmpty() ||
+                delta.allSplitPatches.isNotEmpty()
+            )
         val baseIdentity = if (needsBaseIdentity) {
             baseIdentityOverride ?: withContext(Dispatchers.IO) {
                 computeBaseApkIdentity(baseApkFile, currentVersionCode)
@@ -1870,6 +2218,179 @@ object UpdateManager {
             }
         } else if (delta != null && fullDelta != null && !fullDeltaIdentityOk) {
             DiagnosticsLog.record("Update", "Full delta skipped (full_delta_base_mismatch)")
+        }
+
+        // 2.5. Multi-step chained delta (when installed build skipped 1..MAX_DELTA_CHAIN_STEPS builds)
+        if (plan.path == UpdatePath.CHAINED_DELTA &&
+            delta != null &&
+            plan.chainSteps.isNotEmpty() &&
+            baseApkFile != null &&
+            baseApkFile.isFile
+        ) {
+            val totalChainBytes = plan.downloadBytes
+            val chainDesc = buildString {
+                append("b").append(plan.chainSteps.first().fromVersionCode)
+                for (st in plan.chainSteps) append("->b").append(st.toVersionCode)
+            }
+            DiagnosticsLog.record(
+                "Update",
+                "Chained delta selected: ${plan.chainSteps.size} steps ($chainDesc), total $totalChainBytes B vs ${delta.fullSize} B full"
+            )
+            onStatus("Downloading chained patch (${plan.chainSteps.size} steps)...")
+            val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+            val chainWorkDir = File(updatesDir, "chain-work-$targetVersionCode").apply { mkdirs() }
+            val safeTargetName = sanitizeFileName(delta.fullAssetName)
+            val targetFile = File(updatesDir, safeTargetName)
+            var bytesCompleted = 0L
+            try {
+                val chainRes = executeDeltaChain(
+                    chain = plan.chainSteps,
+                    initialBaseApk = baseApkFile,
+                    workDir = chainWorkDir,
+                    targetFile = targetFile,
+                    expectedFinalSize = delta.fullSize,
+                    expectedFinalSha256 = delta.targetApkSha256
+                ) { step, stepBaseApk, stepOutApk ->
+                    val sp = step.splitEntry
+                    val fp = step.fullDeltaEntry
+                    if (sp != null) {
+                        val stepWorkDir = File(chainWorkDir, "split-${step.fromVersionCode}-${step.toVersionCode}")
+                        var apkPatchFile: File? = null
+                        var xrayPatchFile: File? = null
+                        try {
+                            val apkPatchUrl = sp.apkNoXrayPatchDownloadUrl
+                                ?: return@executeDeltaChain Result.failure(IllegalStateException("missing apk-no-xray url"))
+                            val apkRes = downloadApk(
+                                downloadUrl = apkPatchUrl,
+                                fileName = sp.apkNoXrayPatchAssetName,
+                                cacheDir = cacheDir,
+                                expectedTotalBytes = sp.apkNoXrayPatchSize,
+                                expectedSha256 = sp.apkNoXrayPatchSha256,
+                                preservePartialOnCancel = false,
+                                protectedFileNames = setOf(safeTargetName),
+                                onProgress = { p ->
+                                    val down = bytesCompleted + p.downloadedBytes
+                                    val pct = if (totalChainBytes > 0L) ((down * 100L) / totalChainBytes).toInt().coerceIn(0, 99) else p.percent
+                                    onProgress(DownloadProgress(down, totalChainBytes, pct, p.speedBytesPerSec))
+                                }
+                            )
+                            if (apkRes.isFailure) return@executeDeltaChain Result.failure(apkRes.exceptionOrNull()!!)
+                            apkPatchFile = apkRes.getOrThrow()
+                            bytesCompleted += sp.apkNoXrayPatchSize
+
+                            if (!sp.xrayUnchanged) {
+                                val xrayUrl = sp.xrayPatchDownloadUrl
+                                    ?: return@executeDeltaChain Result.failure(IllegalStateException("missing xray url"))
+                                val xrayRes = downloadApk(
+                                    downloadUrl = xrayUrl,
+                                    fileName = sp.xrayPatchAssetName,
+                                    cacheDir = cacheDir,
+                                    expectedTotalBytes = sp.xrayPatchSize,
+                                    expectedSha256 = sp.xrayPatchSha256,
+                                    preservePartialOnCancel = false,
+                                    protectedFileNames = setOf(apkPatchFile.name, safeTargetName),
+                                    onProgress = { p ->
+                                        val down = bytesCompleted + p.downloadedBytes
+                                        val pct = if (totalChainBytes > 0L) ((down * 100L) / totalChainBytes).toInt().coerceIn(0, 99) else p.percent
+                                        onProgress(DownloadProgress(down, totalChainBytes, pct, p.speedBytesPerSec))
+                                    }
+                                )
+                                if (xrayRes.isFailure) return@executeDeltaChain Result.failure(xrayRes.exceptionOrNull()!!)
+                                xrayPatchFile = xrayRes.getOrThrow()
+                                bytesCompleted += sp.xrayPatchSize
+                            }
+
+                            val stepXrayBase = if (step.fromVersionCode == currentVersionCode) {
+                                baseXrayCandidate
+                            } else {
+                                extractLibXrayFromApk(stepBaseApk, stepWorkDir)
+                            }
+                            withContext(Dispatchers.IO) {
+                                applySplitDeltaPatch(
+                                    baseApkFile = stepBaseApk,
+                                    baseXrayFile = stepXrayBase,
+                                    apkNoXrayPatchFile = apkPatchFile!!,
+                                    xrayPatchFile = xrayPatchFile,
+                                    split = sp,
+                                    targetApkSha256 = step.toApkSha256,
+                                    outputApkFile = stepOutApk,
+                                    workDir = stepWorkDir
+                                )
+                            }
+                        } finally {
+                            runCatching { apkPatchFile?.delete() }
+                            runCatching { xrayPatchFile?.delete() }
+                            runCatching { stepWorkDir.deleteRecursively() }
+                        }
+                    } else if (fp != null) {
+                        val fpUrl = fp.patchDownloadUrl
+                            ?: return@executeDeltaChain Result.failure(IllegalStateException("missing full delta url"))
+                        val fpRes = downloadApk(
+                            downloadUrl = fpUrl,
+                            fileName = fp.patchAssetName,
+                            cacheDir = cacheDir,
+                            expectedTotalBytes = fp.patchSize,
+                            expectedSha256 = fp.patchSha256,
+                            preservePartialOnCancel = false,
+                            protectedFileNames = setOf(safeTargetName),
+                            onProgress = { p ->
+                                val down = bytesCompleted + p.downloadedBytes
+                                val pct = if (totalChainBytes > 0L) ((down * 100L) / totalChainBytes).toInt().coerceIn(0, 99) else p.percent
+                                onProgress(DownloadProgress(down, totalChainBytes, pct, p.speedBytesPerSec))
+                            }
+                        )
+                        if (fpRes.isFailure) return@executeDeltaChain Result.failure(fpRes.exceptionOrNull()!!)
+                        val fpFile = fpRes.getOrThrow()
+                        bytesCompleted += fp.patchSize
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val actualSha = BsPatch.sha256Hex(fpFile)
+                                if (!actualSha.equals(fp.patchSha256, ignoreCase = true)) {
+                                    throw IllegalStateException("chain patch sha mismatch")
+                                }
+                                BsPatch.patch(
+                                    oldFile = stepBaseApk,
+                                    patchFile = fpFile,
+                                    newFile = stepOutApk,
+                                    expectedNewSize = step.toApkSize.takeIf { it > 0L } ?: -1L,
+                                    maxNewSize = MAX_APK_SIZE_BYTES
+                                )
+                                Result.success(stepOutApk)
+                            }
+                        } catch (e: Exception) {
+                            Result.failure(e)
+                        } finally {
+                            runCatching { fpFile.delete() }
+                        }
+                    } else {
+                        Result.failure(IllegalStateException("invalid chain step"))
+                    }
+                }
+                if (chainRes.isSuccess) {
+                    val outApk = chainRes.getOrThrow()
+                    DiagnosticsLog.record(
+                        "Update",
+                        "Chained delta succeeded: ${plan.chainSteps.size} steps ($chainDesc), $totalChainBytes B downloaded"
+                    )
+                    cleanupUpdatesDir(updatesDir, keepPartFileName = null, protectedFileNames = setOf(outApk.name))
+                    return Result.success(outApk)
+                }
+                DiagnosticsLog.record(
+                    "Update",
+                    "Chained delta failed (${chainRes.exceptionOrNull()?.message}) — falling back to full APK"
+                )
+                onStatus("Chained patch failed, downloading full APK...")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DiagnosticsLog.record(
+                    "Update",
+                    "Chained delta error (${e.message}) — falling back to full APK"
+                )
+                onStatus("Chained patch failed, downloading full APK...")
+            } finally {
+                runCatching { chainWorkDir.deleteRecursively() }
+            }
         }
 
         val fullUrl = release.apkDownloadUrl

@@ -245,10 +245,14 @@ class UpdateActivity : AppCompatActivity() {
                     }
                     binding.tvLatestBuild.visibility = View.VISIBLE
 
-                    if (plan.path == UpdatePath.SPLIT_DELTA || plan.path == UpdatePath.FULL_DELTA) {
+                    if (plan.path == UpdatePath.SPLIT_DELTA || plan.path == UpdatePath.FULL_DELTA || plan.path == UpdatePath.CHAINED_DELTA) {
                         val patchMb = plan.downloadBytes / (1024.0 * 1024.0)
                         val fullMb = if (plan.fullBytes > 0L) plan.fullBytes / (1024.0 * 1024.0) else 0.0
-                        val labelPrefix = if (plan.path == UpdatePath.SPLIT_DELTA) "⚡ Split Delta" else "⚡ Delta Patch"
+                        val labelPrefix = when (plan.path) {
+                            UpdatePath.SPLIT_DELTA -> "⚡ Split Delta"
+                            UpdatePath.CHAINED_DELTA -> "⚡ Chained Delta (${plan.chainSteps.size} steps)"
+                            else -> "⚡ Delta Patch"
+                        }
                         binding.tvUpdateDeltaPill.text = String.format(
                             Locale.US,
                             "%s • %.1f MB (%d%% smaller)",
@@ -265,10 +269,10 @@ class UpdateActivity : AppCompatActivity() {
                             )
                             binding.tvUpdateSizeComparison.visibility = View.VISIBLE
                         }
-                        binding.tvUpdateStatus.text = if (plan.path == UpdatePath.SPLIT_DELTA) {
-                            "Split delta update ready (${rel.tagName})"
-                        } else {
-                            "Delta update ready (${rel.tagName})"
+                        binding.tvUpdateStatus.text = when (plan.path) {
+                            UpdatePath.SPLIT_DELTA -> "Split delta update ready (${rel.tagName})"
+                            UpdatePath.CHAINED_DELTA -> "Chained delta ready (${plan.chainSteps.size} steps, ${rel.tagName})"
+                            else -> "Delta update ready (${rel.tagName})"
                         }
                     } else {
                         binding.tvUpdateDeltaPill.visibility = View.GONE
@@ -344,6 +348,7 @@ class UpdateActivity : AppCompatActivity() {
             binding.tvUpdateStageLabel.text = when {
                 resumingBytes > 0L -> "Resuming download..."
                 plan?.path == UpdatePath.SPLIT_DELTA -> "Downloading split patch..."
+                plan?.path == UpdatePath.CHAINED_DELTA -> "Downloading chained patch (${plan.chainSteps.size} steps)..."
                 plan?.path == UpdatePath.FULL_DELTA -> "Downloading delta patch..."
                 else -> "Downloading..."
             }
