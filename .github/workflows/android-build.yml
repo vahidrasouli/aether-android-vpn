@@ -1019,7 +1019,7 @@ jobs:
           if [ "$RELEASE_EXISTS" = true ]; then
             # Carry forward up to 20 previous chain-step delta entries so clients skipping builds can chain.
             PREV_MANIFEST_TMP=$(mktemp)
-            if gh release download "$TAG" -p "delta-manifest.json" -O "$PREV_MANIFEST_TMP" 2>/dev/null; then
+            if gh release download "$TAG" -p "delta-manifest.json" -O "$PREV_MANIFEST_TMP" --clobber 2>/dev/null; then
               EXISTING_ASSETS_JSON=$(gh release view "$TAG" --json assets --jq '[.assets[].name]')
               EXTRA_KEEP_TMP=$(mktemp)
               python3 - "$MANIFEST_PATH" "$PREV_MANIFEST_TMP" "$EXISTING_ASSETS_JSON" "$EXTRA_KEEP_TMP" <<'CHAINEOF'
