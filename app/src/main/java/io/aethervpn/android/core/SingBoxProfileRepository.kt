@@ -42,6 +42,8 @@ data class SingBoxProfileStoreState(
     val selectedTabId: String = SingBoxProfileRepository.TAB_ALL_ID,
     val manualTabName: String? = null,
     val testAllWorkers: Int = SingBoxProfileRepository.DEFAULT_TEST_ALL_WORKERS,
+    val testerWorkers: Int = ConfigTesterEngine.DEFAULT_WORKERS,
+    val testerGcPercent: Int = ConfigTesterEngine.DEFAULT_GC_PERCENT,
     val manualDialDesync: DialDesyncConfig? = null
 ) {
     val activeProfile: SingBoxProfile?
@@ -207,6 +209,12 @@ object SingBoxProfileRepository {
             val testAllWorkers = clampWorkerCount(
                 root.optInt("testAllWorkers", DEFAULT_TEST_ALL_WORKERS)
             )
+            val testerWorkers = ConfigTesterEngine.clampTesterWorkers(
+                root.optInt("testerWorkers", ConfigTesterEngine.DEFAULT_WORKERS)
+            )
+            val testerGcPercent = ConfigTesterEngine.normalizeGcPercent(
+                root.optInt("testerGcPercent", ConfigTesterEngine.DEFAULT_GC_PERCENT)
+            )
             val manualDialDesync = DialDesyncConfig.fromPersistenceJson(root.optJSONObject("manualDialDesync"))
             SingBoxProfileStoreState(
                 activeProfileId = activeId,
@@ -217,6 +225,8 @@ object SingBoxProfileRepository {
                 selectedTabId = selectedTabId,
                 manualTabName = manualTabName,
                 testAllWorkers = testAllWorkers,
+                testerWorkers = testerWorkers,
+                testerGcPercent = testerGcPercent,
                 manualDialDesync = manualDialDesync
             )
         }.getOrDefault(SingBoxProfileStoreState())
@@ -290,6 +300,12 @@ object SingBoxProfileRepository {
             }
             if (state.testAllWorkers != DEFAULT_TEST_ALL_WORKERS) {
                 put("testAllWorkers", clampWorkerCount(state.testAllWorkers))
+            }
+            if (state.testerWorkers != ConfigTesterEngine.DEFAULT_WORKERS) {
+                put("testerWorkers", ConfigTesterEngine.clampTesterWorkers(state.testerWorkers))
+            }
+            if (state.testerGcPercent != ConfigTesterEngine.DEFAULT_GC_PERCENT) {
+                put("testerGcPercent", ConfigTesterEngine.normalizeGcPercent(state.testerGcPercent))
             }
             state.manualDialDesync?.takeIf { it.mode != DialDesyncMode.INHERIT }?.let {
                 put("manualDialDesync", it.toPersistenceJson())
@@ -677,6 +693,24 @@ object SingBoxProfileRepository {
         val current = load(filesDir)
         if (current.testAllWorkers == clamped) return current
         val updated = current.copy(testAllWorkers = clamped)
+        save(filesDir, updated)
+        return updated
+    }
+
+    fun setTesterWorkers(filesDir: File, workers: Int): SingBoxProfileStoreState {
+        val clamped = ConfigTesterEngine.clampTesterWorkers(workers)
+        val current = load(filesDir)
+        if (current.testerWorkers == clamped) return current
+        val updated = current.copy(testerWorkers = clamped)
+        save(filesDir, updated)
+        return updated
+    }
+
+    fun setTesterGcPercent(filesDir: File, gcPercent: Int): SingBoxProfileStoreState {
+        val normalized = ConfigTesterEngine.normalizeGcPercent(gcPercent)
+        val current = load(filesDir)
+        if (current.testerGcPercent == normalized) return current
+        val updated = current.copy(testerGcPercent = normalized)
         save(filesDir, updated)
         return updated
     }

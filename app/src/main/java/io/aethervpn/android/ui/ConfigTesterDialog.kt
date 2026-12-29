@@ -18,6 +18,7 @@ import io.aethervpn.android.core.DefaultTesterProbeDriver
 import io.aethervpn.android.core.ProcessTesterHostLifecycle
 import io.aethervpn.android.core.SingBoxEngineManager
 import io.aethervpn.android.core.SingBoxProfile
+import io.aethervpn.android.core.SingBoxProfileRepository
 import io.aethervpn.android.core.SingBoxProfileStoreState
 import io.aethervpn.android.core.TesterEstimate
 import io.aethervpn.android.core.TesterOptions
@@ -52,11 +53,12 @@ object ConfigTesterDialog {
         onCompleted: (List<TesterResult>) -> Unit = {}
     ) {
         val dedupe = ConfigTesterEngine.dedupeConfigs(profiles, storeState)
-        val options = TesterOptions(
-            maxWorkers = ConfigTesterEngine.computeAdaptiveWorkers(
-                storeState.testAllWorkers,
-                dedupe.uniqueItems.size
-            ).coerceAtLeast(1),
+        var selectedWorkers = ConfigTesterEngine.clampTesterWorkers(storeState.testerWorkers)
+        var selectedGcPercent = ConfigTesterEngine.normalizeGcPercent(storeState.testerGcPercent)
+
+        fun buildOptions(workers: Int, gcPercent: Int): TesterOptions = TesterOptions(
+            maxWorkers = ConfigTesterEngine.clampTesterWorkers(workers),
+            gcPercent = ConfigTesterEngine.normalizeGcPercent(gcPercent),
             pingTimeoutMs = TesterOptions.DEFAULT_PING_TIMEOUT_MS,
             speedTopK = TesterOptions.DEFAULT_SPEED_TOP_K,
             speedTimeoutMs = TesterOptions.DEFAULT_SPEED_TIMEOUT_MS,
@@ -66,11 +68,6 @@ object ConfigTesterDialog {
             speedTestUrl = config.effectiveSbSpeedTestUrl(),
             logLevel = config.sbLogLevel,
             dpiTuning = config.dpiEvasionTuningParams()
-        )
-        val estimate = ConfigTesterEngine.estimateDataUsage(
-            totalConfigs = profiles.size,
-            uniqueConfigs = dedupe.uniqueItems.size,
-            options = options
         )
 
         val binding = DialogConfigTesterBinding.inflate(LayoutInflater.from(context))
@@ -98,10 +95,58 @@ object ConfigTesterDialog {
         } else {
             ""
         }
-        binding.tvTesterSummary.text =
-            "Card: $cardLabel • ${dedupe.uniqueItems.size} configs$dupNote\n" +
-            "${estimate.workers} workers • Stage 2 top ${estimate.stage2Candidates} (5s / 3MB, median×${options.speedSamples})"
-        binding.tvTesterEstimate.text = estimate.formatLabel()
+        fun refreshSummaryAndEstimate() {
+            val opts = buildOptions(selectedWorkers, selectedGcPercent)
+            val est = ConfigTesterEngine.estimateDataUsage(
+                totalConfigs = profiles.size,
+                uniqueConfigs = dedupe.uniqueItems.size,
+                options = opts
+            )
+            binding.tvTesterWorkersValue.text = "$selectedWorkers worker${if (selectedWorkers == 1) "" else "s"}"
+            binding.tvTesterWorkersWarn.visibility = if (selectedWorkers > ConfigTesterEngine.DEFAULT_WORKERS) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+            binding.tvTesterSummary.text =
+                "Card: $cardLabel • ${dedupe.uniqueItems.size} configs$dupNote\n" +
+                "${est.workers} active workers • GC ${selectedGcPercent}% • Stage 2 top ${est.stage2Candidates} (5s / 3MB, median×${opts.speedSamples})"
+            binding.tvTesterEstimate.text = est.formatLabel()
+        }
+
+        binding.sliderTesterWorkers.value = selectedWorkers.toFloat()
+        binding.sliderTesterWorkers.addOnChangeListener { _, value, fromUser ->
+            val clamped = ConfigTesterEngine.clampTesterWorkers(value.toInt())
+            selectedWorkers = clamped
+            refreshSummaryAndEstimate()
+            if (fromUser) {
+                scope.launch(Dispatchers.IO) {
+                    SingBoxProfileRepository.setTesterWorkers(context.filesDir, clamped)
+                }
+            }
+        }
+
+        val gcChipId = when (selectedGcPercent) {
+            50 -> R.id.chipGc50
+            150 -> R.id.chipGc150
+            200 -> R.id.chipGc200
+            else -> R.id.chipGc100
+        }
+        binding.chipGroupTesterGc.check(gcChipId)
+        binding.chipGroupTesterGc.setOnCheckedStateChangeListener { _, checkedIds ->
+            val nextGc = when (checkedIds.firstOrNull()) {
+                R.id.chipGc50 -> 50
+                R.id.chipGc150 -> 150
+                R.id.chipGc200 -> 200
+                else -> 100
+            }
+            selectedGcPercent = nextGc
+            refreshSummaryAndEstimate()
+            scope.launch(Dispatchers.IO) {
+                SingBoxProfileRepository.setTesterGcPercent(context.filesDir, nextGc)
+            }
+        }
+        refreshSummaryAndEstimate()
 
         if (dedupe.uniqueItems.isEmpty()) {
             binding.tvTesterStageBadge.text = "EMPTY"
@@ -156,6 +201,7 @@ object ConfigTesterDialog {
                     binding.tvTesterProgressDetail.text =
                         "Done: ${p.aliveCount}/${p.total} alive • used $dataStr • $secStr — tap a row to select"
                     binding.btnTesterCancel.text = "Close"
+                    binding.layoutTesterControls.visibility = View.VISIBLE
                     binding.btnTesterStart.visibility = View.VISIBLE
                     binding.btnTesterStart.text = "Re-run"
                     binding.btnTesterStart.isEnabled = true
@@ -166,6 +212,7 @@ object ConfigTesterDialog {
                     binding.tvTesterProgressDetail.text =
                         "Cancelled • ${p.aliveCount} alive • used $dataStr • $secStr"
                     binding.btnTesterCancel.text = "Close"
+                    binding.layoutTesterControls.visibility = View.VISIBLE
                     binding.btnTesterStart.visibility = View.VISIBLE
                     binding.btnTesterStart.text = "Re-run"
                     binding.btnTesterStart.isEnabled = true
@@ -187,6 +234,7 @@ object ConfigTesterDialog {
             binding.btnTesterStart.isEnabled = false
             binding.btnTesterStart.visibility = View.GONE
             binding.btnTesterSelectBest.visibility = View.GONE
+            binding.layoutTesterControls.visibility = View.GONE
             binding.btnTesterCancel.text = "Cancel"
             binding.tvTesterStageBadge.text = "STARTING"
             binding.progressTester.visibility = View.VISIBLE
@@ -205,7 +253,7 @@ object ConfigTesterDialog {
                 try {
                     val outcome = runner.run(
                         items = dedupe.uniqueItems,
-                        options = options,
+                        options = buildOptions(selectedWorkers, selectedGcPercent),
                         duplicatesRemoved = dedupe.duplicatesRemoved,
                         onProgress = { progress ->
                             scope.launch(Dispatchers.Main.immediate) {

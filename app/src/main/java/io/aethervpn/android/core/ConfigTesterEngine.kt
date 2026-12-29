@@ -41,6 +41,7 @@ enum class TesterStage {
 
 data class TesterOptions(
     val maxWorkers: Int = DEFAULT_MAX_WORKERS,
+    val gcPercent: Int = DEFAULT_GC_PERCENT,
     val pingTimeoutMs: Long = DEFAULT_PING_TIMEOUT_MS,
     val speedTopK: Int = DEFAULT_SPEED_TOP_K,
     val speedTimeoutMs: Long = DEFAULT_SPEED_TIMEOUT_MS,
@@ -53,8 +54,12 @@ data class TesterOptions(
     val dpiTuning: DpiEvasionTuningParams = DpiEvasionTuningParams.DEFAULT
 ) {
     companion object {
-        const val HARD_WORKER_CAP = 8
+        const val MIN_WORKERS = 1
+        const val MAX_WORKERS = 16
+        const val HARD_WORKER_CAP = MAX_WORKERS
         const val DEFAULT_MAX_WORKERS = 8
+        const val DEFAULT_GC_PERCENT = 100
+        val GC_PERCENT_OPTIONS = listOf(50, 100, 150, 200)
         const val DEFAULT_PING_TIMEOUT_MS = 6_000L
         const val DEFAULT_SPEED_TOP_K = 10
         const val DEFAULT_SPEED_TIMEOUT_MS = 5_000L
@@ -171,8 +176,52 @@ interface TesterProbeDriver {
 }
 
 interface TesterHostLifecycle {
-    suspend fun startHost(apiPort: Int, workerPorts: List<Int>, logLevel: String): Result<Unit>
+    suspend fun startHost(
+        apiPort: Int,
+        workerPorts: List<Int>,
+        logLevel: String,
+        gcPercent: Int = ConfigTesterEngine.DEFAULT_GC_PERCENT
+    ): Result<Unit>
     fun stopHost()
+}
+
+/**
+ * Scoped GC controller applied ONLY during a tester run and restored on finish/cancel/error.
+ *
+ * NOTE: Go's in-process `runtime/debug.SetGCPercent` is NOT directly reachable from Kotlin
+ * because `libxray.so` runs as a separate subprocess (pinned for APK bsdiff determinism).
+ * [TesterSubprocessGcController] applies `GOGC=<percent>` exclusively on the ephemeral tester
+ * subprocess environment so live VPN and app startup are never affected.
+ */
+interface GcScopeController {
+    val activeGcPercent: Int
+    val previousGcPercent: Int?
+    fun applyForTesterRun(gcPercent: Int)
+    fun restorePrevious()
+}
+
+class TesterSubprocessGcController(
+    private val defaultGcPercent: Int = ConfigTesterEngine.DEFAULT_GC_PERCENT
+) : GcScopeController {
+    @Volatile
+    override var activeGcPercent: Int = ConfigTesterEngine.normalizeGcPercent(defaultGcPercent)
+        private set
+
+    @Volatile
+    override var previousGcPercent: Int? = null
+        private set
+
+    override fun applyForTesterRun(gcPercent: Int) {
+        val prev = activeGcPercent
+        previousGcPercent = prev
+        activeGcPercent = ConfigTesterEngine.normalizeGcPercent(gcPercent)
+    }
+
+    override fun restorePrevious() {
+        val prev = previousGcPercent ?: ConfigTesterEngine.normalizeGcPercent(defaultGcPercent)
+        activeGcPercent = prev
+        previousGcPercent = null
+    }
 }
 
 /**
@@ -301,10 +350,16 @@ class ProcessTesterHostLifecycle(
     private var logJob: Job? = null
     private var configFile: File? = null
 
-    override suspend fun startHost(apiPort: Int, workerPorts: List<Int>, logLevel: String): Result<Unit> =
+    override suspend fun startHost(
+        apiPort: Int,
+        workerPorts: List<Int>,
+        logLevel: String,
+        gcPercent: Int
+    ): Result<Unit> =
         withContext(Dispatchers.IO) {
             stopHost()
             workDir.mkdirs()
+            val normalizedGc = ConfigTesterEngine.normalizeGcPercent(gcPercent)
             val hostJson = ConfigTesterEngine.buildTesterHostConfigJson(apiPort, workerPorts, logLevel)
             val cfg = File(workDir, "tester-host-$apiPort.json")
             cfg.writeText(hostJson, Charsets.UTF_8)
@@ -317,7 +372,8 @@ class ProcessTesterHostLifecycle(
                 remove(DialDesyncConfig.ENV_VAR)
                 remove(XrayConfigBuilder.DPI_EVASION_ENV_VAR)
                 put("GOMEMLIMIT", "48MiB")
-                put("GOGC", "50")
+                // Ephemeral tester-only GOGC (debug.SetGCPercent is not exposed by libxray.so).
+                put("GOGC", normalizedGc.toString())
                 put(SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR, SingBoxEngineManager.normalizeDpiLogLevel(logLevel))
             }
 
@@ -385,6 +441,17 @@ object ConfigTesterEngine {
     const val API_OUTBOUND_TAG = "api"
     const val DIRECT_OUTBOUND_TAG = "direct"
     const val BLOCK_OUTBOUND_TAG = "block"
+    const val MIN_WORKERS = TesterOptions.MIN_WORKERS
+    const val MAX_WORKERS = TesterOptions.MAX_WORKERS
+    const val DEFAULT_WORKERS = TesterOptions.DEFAULT_MAX_WORKERS
+    const val DEFAULT_GC_PERCENT = TesterOptions.DEFAULT_GC_PERCENT
+    val GC_PERCENT_OPTIONS = TesterOptions.GC_PERCENT_OPTIONS
+
+    fun clampTesterWorkers(workers: Int): Int =
+        workers.coerceIn(MIN_WORKERS, MAX_WORKERS)
+
+    fun normalizeGcPercent(raw: Int): Int =
+        if (raw in GC_PERCENT_OPTIONS) raw else DEFAULT_GC_PERCENT
 
     fun workerInboundTag(workerIndex: Int): String = "tester-in-w$workerIndex"
     fun workerRuleTag(workerIndex: Int): String = "tester-rule-w$workerIndex"
@@ -392,7 +459,8 @@ object ConfigTesterEngine {
         "t-${runId.take(8)}-w$workerIndex-$seq"
 
     /**
-     * Adaptive worker count strictly capped at [TesterOptions.HARD_WORKER_CAP] (8).
+     * Resolves user-selected worker count clamped to [MIN_WORKERS]..[MAX_WORKERS] (1..16)
+     * and bounded by [configCount].
      */
     fun computeAdaptiveWorkers(
         requested: Int,
@@ -400,10 +468,7 @@ object ConfigTesterEngine {
         availableProcessors: Int = Runtime.getRuntime().availableProcessors()
     ): Int {
         if (configCount <= 0) return 0
-        val coreCap = (availableProcessors.coerceAtLeast(1) * 2).coerceIn(1, TesterOptions.HARD_WORKER_CAP)
-        return requested
-            .coerceIn(1, TesterOptions.HARD_WORKER_CAP)
-            .coerceAtMost(coreCap)
+        return clampTesterWorkers(requested)
             .coerceAtMost(configCount)
     }
 
@@ -666,7 +731,8 @@ class ConfigTesterRunner(
     private val apiClient: XrayApiClient,
     private val probeDriver: TesterProbeDriver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val portAllocator: (Int) -> Result<List<Int>> = ConfigTesterEngine::allocateLoopbackPorts
+    private val portAllocator: (Int) -> Result<List<Int>> = ConfigTesterEngine::allocateLoopbackPorts,
+    private val gcController: GcScopeController = TesterSubprocessGcController()
 ) {
     suspend fun run(
         items: List<TesterConfigItem>,
@@ -722,8 +788,10 @@ class ConfigTesterRunner(
         )
 
         var cancelled = false
+        val effectiveGc = ConfigTesterEngine.normalizeGcPercent(options.gcPercent)
+        gcController.applyForTesterRun(effectiveGc)
         try {
-            val startRes = hostLifecycle.startHost(apiPort, workerPorts, options.logLevel)
+            val startRes = hostLifecycle.startHost(apiPort, workerPorts, options.logLevel, effectiveGc)
             if (startRes.isFailure) {
                 return TesterRunOutcome(
                     cancelled = false,
@@ -851,6 +919,7 @@ class ConfigTesterRunner(
             cancelled = true
             throw e
         } finally {
+            gcController.restorePrevious()
             hostLifecycle.stopHost()
             val ranked = ConfigTesterEngine.rankResults(resultsMap.values.toList())
             onProgress(

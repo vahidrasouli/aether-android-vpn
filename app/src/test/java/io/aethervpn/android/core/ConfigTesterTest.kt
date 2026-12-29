@@ -32,13 +32,31 @@ class ConfigTesterTest {
         )
 
     @Test
-    fun adaptiveWorkerCapStrictlyEnforcesEight() {
-        assertEquals(0, ConfigTesterEngine.computeAdaptiveWorkers(8, 0, availableProcessors = 16))
-        assertEquals(3, ConfigTesterEngine.computeAdaptiveWorkers(8, 3, availableProcessors = 16))
-        assertEquals(8, ConfigTesterEngine.computeAdaptiveWorkers(32, 100, availableProcessors = 16))
-        assertEquals(8, ConfigTesterEngine.computeAdaptiveWorkers(16, 50, availableProcessors = 8))
-        assertEquals(4, ConfigTesterEngine.computeAdaptiveWorkers(8, 50, availableProcessors = 2))
-        assertEquals(1, ConfigTesterEngine.computeAdaptiveWorkers(0, 10, availableProcessors = 8))
+    fun workerChoiceBoundsAndDefaultAndGcNormalization() {
+        assertEquals(8, ConfigTesterEngine.DEFAULT_WORKERS)
+        assertEquals(1, ConfigTesterEngine.MIN_WORKERS)
+        assertEquals(16, ConfigTesterEngine.MAX_WORKERS)
+        assertEquals(1, ConfigTesterEngine.clampTesterWorkers(0))
+        assertEquals(1, ConfigTesterEngine.clampTesterWorkers(-5))
+        assertEquals(8, ConfigTesterEngine.clampTesterWorkers(8))
+        assertEquals(12, ConfigTesterEngine.clampTesterWorkers(12))
+        assertEquals(16, ConfigTesterEngine.clampTesterWorkers(16))
+        assertEquals(16, ConfigTesterEngine.clampTesterWorkers(99))
+
+        assertEquals(0, ConfigTesterEngine.computeAdaptiveWorkers(8, 0))
+        assertEquals(3, ConfigTesterEngine.computeAdaptiveWorkers(8, 3))
+        assertEquals(12, ConfigTesterEngine.computeAdaptiveWorkers(12, 100))
+        assertEquals(16, ConfigTesterEngine.computeAdaptiveWorkers(32, 100))
+        assertEquals(1, ConfigTesterEngine.computeAdaptiveWorkers(0, 10))
+
+        assertEquals(100, ConfigTesterEngine.DEFAULT_GC_PERCENT)
+        assertEquals(listOf(50, 100, 150, 200), ConfigTesterEngine.GC_PERCENT_OPTIONS)
+        assertEquals(50, ConfigTesterEngine.normalizeGcPercent(50))
+        assertEquals(100, ConfigTesterEngine.normalizeGcPercent(100))
+        assertEquals(150, ConfigTesterEngine.normalizeGcPercent(150))
+        assertEquals(200, ConfigTesterEngine.normalizeGcPercent(200))
+        assertEquals(100, ConfigTesterEngine.normalizeGcPercent(75))
+        assertEquals(100, ConfigTesterEngine.normalizeGcPercent(-1))
     }
 
     @Test
@@ -196,7 +214,12 @@ class ConfigTesterTest {
 
         val runner = ConfigTesterRunner(
             hostLifecycle = object : TesterHostLifecycle {
-                override suspend fun startHost(apiPort: Int, workerPorts: List<Int>, logLevel: String): Result<Unit> {
+                override suspend fun startHost(
+                    apiPort: Int,
+                    workerPorts: List<Int>,
+                    logLevel: String,
+                    gcPercent: Int
+                ): Result<Unit> {
                     hostStartCount.incrementAndGet()
                     return Result.success(Unit)
                 }
@@ -307,18 +330,27 @@ class ConfigTesterTest {
     }
 
     @Test
-    fun runnerCancelStopsAndCleansUpWithZeroLeaks() = runBlocking {
+    fun runnerCancelStopsAndCleansUpAndRestoresGc() = runBlocking {
         val activeOutbounds = ConcurrentHashMap.newKeySet<String>()
         val activeRules = ConcurrentHashMap.newKeySet<String>()
         val hostStopped = AtomicBoolean(false)
+        val observedHostGc = AtomicInteger(-1)
+        val gcController = TesterSubprocessGcController(defaultGcPercent = 100)
 
         val items = (1..12).map { i ->
             TesterConfigItem("p$i", "S$i", "VLESS", sampleVless("c$i.example.com"), "k$i")
         }
         val runner = ConfigTesterRunner(
             hostLifecycle = object : TesterHostLifecycle {
-                override suspend fun startHost(apiPort: Int, workerPorts: List<Int>, logLevel: String) =
-                    Result.success(Unit)
+                override suspend fun startHost(
+                    apiPort: Int,
+                    workerPorts: List<Int>,
+                    logLevel: String,
+                    gcPercent: Int
+                ): Result<Unit> {
+                    observedHostGc.set(gcPercent)
+                    return Result.success(Unit)
+                }
                 override fun stopHost() {
                     hostStopped.set(true)
                 }
@@ -343,19 +375,22 @@ class ConfigTesterTest {
             },
             probeDriver = object : TesterProbeDriver {
                 override suspend fun probeLatency(socksPort: Int, testUrl: String, timeoutMs: Long): Result<Long> {
+                    // During active run, GC must reflect the tester-only selection.
+                    assertEquals(150, gcController.activeGcPercent)
                     delay(5_000L)
                     return Result.success(100L)
                 }
                 override suspend fun probeSpeed(socksPort: Int, speedTestUrl: String, timeoutMs: Long, maxBytes: Long) =
                     Result.failure<SpeedProbeResult>(IllegalStateException("Should not reach stage 2"))
             },
-            portAllocator = { n -> Result.success((22000 until 22000 + n).toList()) }
+            portAllocator = { n -> Result.success((22000 until 22000 + n).toList()) },
+            gcController = gcController
         )
 
         var caughtCancel = false
         val job = launch {
             try {
-                runner.run(items, TesterOptions(maxWorkers = 4, pingTimeoutMs = 6_000L))
+                runner.run(items, TesterOptions(maxWorkers = 4, gcPercent = 150, pingTimeoutMs = 6_000L))
             } catch (_: CancellationException) {
                 caughtCancel = true
             }
@@ -366,6 +401,9 @@ class ConfigTesterTest {
 
         assertTrue("Cancellation must propagate", caughtCancel)
         assertTrue("Host must stop on cancel", hostStopped.get())
+        assertEquals(150, observedHostGc.get())
+        assertEquals("GC must restore to previous value on cancel", 100, gcController.activeGcPercent)
+        assertNull("GC previous marker must clear after restore", gcController.previousGcPercent)
         assertTrue("No leaked outbounds after cancel: $activeOutbounds", activeOutbounds.isEmpty())
         assertTrue("No leaked rules after cancel: $activeRules", activeRules.isEmpty())
     }
