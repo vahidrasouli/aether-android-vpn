@@ -45,8 +45,8 @@ jobs:
           else
             echo "FAST_MODE=false" >> "$GITHUB_ENV"
             echo "MAX_FULL_DELTAS=10" >> "$GITHUB_ENV"
-            echo "MAX_SPLIT_DELTAS=3" >> "$GITHUB_ENV"
-            echo "CI Mode: FULL — delta limits: 10 full + 3 split"
+            echo "MAX_SPLIT_DELTAS=6" >> "$GITHUB_ENV"
+            echo "CI Mode: FULL — delta limits: 10 full + 6 split"
           fi
 
       - name: Set up JDK 17
