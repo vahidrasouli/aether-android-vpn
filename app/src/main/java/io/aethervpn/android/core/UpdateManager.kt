@@ -1735,16 +1735,22 @@ object UpdateManager {
         }
     }
 
-    private fun extractLibXrayFromApk(apkFile: File, workDir: File): File? = runCatching {
+    internal fun extractLibXrayFromApk(apkFile: File, workDir: File): Result<File> = runCatching {
+        require(apkFile.isFile) { "Base APK missing: ${apkFile.name}" }
+        if (!workDir.isDirectory && !workDir.mkdirs()) {
+            throw java.io.IOException("Failed to create workDir: ${workDir.absolutePath}")
+        }
         java.util.zip.ZipFile(apkFile).use { zip ->
-            val entry = zip.getEntry("lib/arm64-v8a/${XrayConfigBuilder.BINARY_NAME}") ?: return null
+            val entryName = "lib/arm64-v8a/${XrayConfigBuilder.BINARY_NAME}"
+            val entry = zip.getEntry(entryName)
+                ?: throw IllegalStateException("$entryName missing in ${apkFile.name}")
             val outFile = File(workDir, "prev-${XrayConfigBuilder.BINARY_NAME}")
             zip.getInputStream(entry).use { input ->
                 FileOutputStream(outFile).use { output -> input.copyTo(output) }
             }
             outFile
         }
-    }.getOrNull()
+    }
 
     internal fun deflateRaw(inputFile: File, outputFile: File, level: Int): File {
         require(level in 1..9) { "Unsupported deflate level: $level" }
@@ -2300,10 +2306,27 @@ object UpdateManager {
                                 bytesCompleted += sp.xrayPatchSize
                             }
 
-                            val stepXrayBase = if (step.fromVersionCode == currentVersionCode) {
+                            val stepXrayBase = if (sp.xrayUnchanged) {
+                                null
+                            } else if (step.fromVersionCode == currentVersionCode) {
                                 baseXrayCandidate
                             } else {
-                                extractLibXrayFromApk(stepBaseApk, stepWorkDir)
+                                val extracted = extractLibXrayFromApk(stepBaseApk, stepWorkDir)
+                                if (extracted.isFailure) {
+                                    val err = extracted.exceptionOrNull()
+                                    val reason = err?.message ?: err?.javaClass?.simpleName ?: "unknown"
+                                    DiagnosticsLog.record(
+                                        "Update",
+                                        "Chain step b${step.fromVersionCode}->b${step.toVersionCode} libxray extraction failed: $reason"
+                                    )
+                                    return@executeDeltaChain Result.failure(
+                                        IllegalStateException(
+                                            "Base libxray.so extraction failed for b${step.fromVersionCode}->b${step.toVersionCode}: $reason",
+                                            err
+                                        )
+                                    )
+                                }
+                                extracted.getOrThrow()
                             }
                             withContext(Dispatchers.IO) {
                                 applySplitDeltaPatch(
