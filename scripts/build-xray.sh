@@ -81,6 +81,15 @@ if [ -f "main/api_loop_test.go" ]; then
 fi
 echo "[+] Host TestDpiEvasion (-race) passed."
 
+echo "[*] Running short DpiEvasion benchmarks..."
+GOTOOLCHAIN=local CGO_ENABLED=1 go test -run=^$ -bench=^BenchmarkDpiEvasion -benchmem -benchtime=50ms ./transport/internet
+echo "[+] DpiEvasion benchmarks completed."
+
+echo "[*] Running short DpiEvasion fuzz checks..."
+GOTOOLCHAIN=local CGO_ENABLED=1 go test -run=^$ -fuzz=^FuzzDpiEvasionClientHelloStream$ -fuzztime=2s ./transport/internet
+GOTOOLCHAIN=local CGO_ENABLED=1 go test -run=^$ -fuzz=^FuzzDpiEvasionDecoySpec$ -fuzztime=2s ./transport/internet
+echo "[+] DpiEvasion fuzz checks completed."
+
 LDFLAGS="-s -w -buildid= -X github.com/xtls/xray-core/core.build=${XRAY_VERSION#v}"
 if go version | grep -qE "go1\.(2[3-9]|[3-9][0-9])"; then
   LDFLAGS="${LDFLAGS} -checklinkname=0"

@@ -35,6 +35,184 @@ const (
 	plannerScoreEpsilon      = 1e-4
 )
 
+type plannerState string
+
+const (
+	plannerStateColdStart     plannerState = "cold_start"
+	plannerStateEscalation    plannerState = "escalation"
+	plannerStateCooldown      plannerState = "cooldown"
+	plannerStateFallbackPlain plannerState = "fallback_plain"
+	plannerStateRecovery      plannerState = "recovery"
+)
+
+type plannerEvent string
+
+const (
+	plannerEventStart           plannerEvent = "start"
+	plannerEventWin             plannerEvent = "win"
+	plannerEventShortCleanClose plannerEvent = "short_clean_close"
+	plannerEventHandshakeFail   plannerEvent = "handshake_fail"
+	plannerEventStall           plannerEvent = "stall"
+	plannerEventCooldownExpired plannerEvent = "cooldown_expired"
+	plannerEventExhausted       plannerEvent = "exhausted"
+	plannerEventRecover         plannerEvent = "recover"
+)
+
+type plannerTransitionResult struct {
+	nextState      plannerState
+	chosen         string
+	reason         string
+	cooldown       time.Duration
+	preserveStreak bool
+}
+
+func isPlannerEscalationStrategy(strategy string) bool {
+	switch strategy {
+	case plannerStrategyFrag, plannerStrategyFragTCP, plannerStrategyShard, plannerStrategyCombo:
+		return true
+	default:
+		return false
+	}
+}
+
+func isPlannerOpenerStrategy(strategy string) bool {
+	return strategy == plannerStrategyDecoy
+}
+
+func stallCooldownDuration(strategy string, longCD, otherCD time.Duration) time.Duration {
+	if isPlannerLongCooldownStrategy(strategy) {
+		return longCD
+	}
+	if strategy != plannerStrategyDecoy && otherCD > 0 {
+		return otherCD
+	}
+	return 0
+}
+
+// nextPlannerTransition models the explicit DpiEvasion planner state machine:
+//   - cold_start always opens with decoy (frag/frag_tcp/shard/combo are never seeded first)
+//   - escalation selects from frag/frag_tcp/shard/combo only
+//   - stall moves escalation strategies into cooldown (10m shard/combo, 2m other non-decoy)
+//   - short_clean_close preserves win streak and never triggers escalation/cooldown
+//   - fallback_plain is entered only when no eligible escalation candidate remains
+//   - recovery returns to decoy opener after cooldown expiry or forgive
+func nextPlannerTransition(
+	state plannerState,
+	event plannerEvent,
+	currentStrategy string,
+	hasEligibleEscalation bool,
+	cooledDown bool,
+	longCD, otherCD time.Duration,
+) plannerTransitionResult {
+	switch state {
+	case plannerStateColdStart:
+		switch event {
+		case plannerEventStart:
+			return plannerTransitionResult{nextState: plannerStateColdStart, chosen: plannerStrategyDecoy, reason: "cold_start"}
+		case plannerEventWin:
+			return plannerTransitionResult{nextState: plannerStateColdStart, chosen: plannerStrategyDecoy, reason: "seeded_winner"}
+		case plannerEventShortCleanClose:
+			return plannerTransitionResult{nextState: plannerStateColdStart, chosen: plannerStrategyDecoy, reason: "short_clean_close", preserveStreak: true}
+		case plannerEventHandshakeFail, plannerEventStall:
+			if hasEligibleEscalation {
+				return plannerTransitionResult{nextState: plannerStateEscalation, reason: "escalated"}
+			}
+			return plannerTransitionResult{nextState: plannerStateFallbackPlain, chosen: plannerStrategyPlain, reason: "all_cooled"}
+		case plannerEventExhausted:
+			return plannerTransitionResult{nextState: plannerStateFallbackPlain, chosen: plannerStrategyPlain, reason: "all_cooled"}
+		case plannerEventRecover, plannerEventCooldownExpired:
+			return plannerTransitionResult{nextState: plannerStateColdStart, chosen: plannerStrategyDecoy, reason: "cold_start"}
+		}
+
+	case plannerStateEscalation:
+		switch event {
+		case plannerEventStart:
+			if hasEligibleEscalation {
+				return plannerTransitionResult{nextState: plannerStateEscalation, reason: "escalated"}
+			}
+			return plannerTransitionResult{nextState: plannerStateFallbackPlain, chosen: plannerStrategyPlain, reason: "all_cooled"}
+		case plannerEventWin:
+			return plannerTransitionResult{nextState: plannerStateEscalation, chosen: currentStrategy, reason: "score_order"}
+		case plannerEventShortCleanClose:
+			return plannerTransitionResult{nextState: plannerStateEscalation, chosen: currentStrategy, reason: "short_clean_close", preserveStreak: true}
+		case plannerEventStall:
+			cd := stallCooldownDuration(currentStrategy, longCD, otherCD)
+			if cd > 0 {
+				return plannerTransitionResult{nextState: plannerStateCooldown, cooldown: cd, reason: "stall_cooldown"}
+			}
+			if hasEligibleEscalation {
+				return plannerTransitionResult{nextState: plannerStateEscalation, reason: "escalated"}
+			}
+			return plannerTransitionResult{nextState: plannerStateFallbackPlain, chosen: plannerStrategyPlain, reason: "all_cooled"}
+		case plannerEventHandshakeFail:
+			if hasEligibleEscalation {
+				return plannerTransitionResult{nextState: plannerStateEscalation, reason: "escalated"}
+			}
+			return plannerTransitionResult{nextState: plannerStateFallbackPlain, chosen: plannerStrategyPlain, reason: "all_cooled"}
+		case plannerEventExhausted:
+			return plannerTransitionResult{nextState: plannerStateFallbackPlain, chosen: plannerStrategyPlain, reason: "all_cooled"}
+		case plannerEventRecover, plannerEventCooldownExpired:
+			return plannerTransitionResult{nextState: plannerStateRecovery, chosen: plannerStrategyDecoy, reason: "recovered"}
+		}
+
+	case plannerStateCooldown:
+		switch event {
+		case plannerEventStart:
+			if cooledDown {
+				return plannerTransitionResult{nextState: plannerStateCooldown, reason: "cooldown"}
+			}
+			return plannerTransitionResult{nextState: plannerStateRecovery, chosen: plannerStrategyDecoy, reason: "recovered"}
+		case plannerEventCooldownExpired:
+			if hasEligibleEscalation {
+				return plannerTransitionResult{nextState: plannerStateEscalation, reason: "escalated"}
+			}
+			return plannerTransitionResult{nextState: plannerStateRecovery, chosen: plannerStrategyDecoy, reason: "recovered"}
+		case plannerEventRecover:
+			return plannerTransitionResult{nextState: plannerStateRecovery, chosen: plannerStrategyDecoy, reason: "recovered"}
+		case plannerEventShortCleanClose:
+			return plannerTransitionResult{nextState: plannerStateCooldown, reason: "short_clean_close", preserveStreak: true}
+		case plannerEventExhausted:
+			return plannerTransitionResult{nextState: plannerStateFallbackPlain, chosen: plannerStrategyPlain, reason: "all_cooled"}
+		case plannerEventWin:
+			return plannerTransitionResult{nextState: plannerStateRecovery, chosen: plannerStrategyDecoy, reason: "recovered"}
+		case plannerEventHandshakeFail, plannerEventStall:
+			if hasEligibleEscalation {
+				return plannerTransitionResult{nextState: plannerStateEscalation, reason: "escalated"}
+			}
+			return plannerTransitionResult{nextState: plannerStateFallbackPlain, chosen: plannerStrategyPlain, reason: "all_cooled"}
+		}
+
+	case plannerStateFallbackPlain:
+		switch event {
+		case plannerEventStart, plannerEventHandshakeFail, plannerEventStall, plannerEventExhausted:
+			return plannerTransitionResult{nextState: plannerStateFallbackPlain, chosen: plannerStrategyPlain, reason: "fallback_plain"}
+		case plannerEventShortCleanClose:
+			return plannerTransitionResult{nextState: plannerStateFallbackPlain, chosen: plannerStrategyPlain, reason: "short_clean_close", preserveStreak: true}
+		case plannerEventCooldownExpired, plannerEventRecover, plannerEventWin:
+			return plannerTransitionResult{nextState: plannerStateRecovery, chosen: plannerStrategyDecoy, reason: "recovered"}
+		}
+
+	case plannerStateRecovery:
+		switch event {
+		case plannerEventStart, plannerEventRecover, plannerEventCooldownExpired:
+			return plannerTransitionResult{nextState: plannerStateColdStart, chosen: plannerStrategyDecoy, reason: "cold_start"}
+		case plannerEventWin:
+			return plannerTransitionResult{nextState: plannerStateColdStart, chosen: plannerStrategyDecoy, reason: "seeded_winner"}
+		case plannerEventShortCleanClose:
+			return plannerTransitionResult{nextState: plannerStateRecovery, chosen: plannerStrategyDecoy, reason: "short_clean_close", preserveStreak: true}
+		case plannerEventHandshakeFail, plannerEventStall:
+			if hasEligibleEscalation {
+				return plannerTransitionResult{nextState: plannerStateEscalation, reason: "escalated"}
+			}
+			return plannerTransitionResult{nextState: plannerStateFallbackPlain, chosen: plannerStrategyPlain, reason: "all_cooled"}
+		case plannerEventExhausted:
+			return plannerTransitionResult{nextState: plannerStateFallbackPlain, chosen: plannerStrategyPlain, reason: "all_cooled"}
+		}
+	}
+
+	return plannerTransitionResult{nextState: plannerStateColdStart, chosen: plannerStrategyDecoy, reason: "cold_start"}
+}
+
 var plannerDefaultLadder = []string{
 	plannerStrategyDecoy,
 	plannerStrategyFrag,
@@ -319,10 +497,8 @@ func (p *dpiPlanner) recordOutcome(key, strategy, outcome string) {
 		s.consecutiveWins = 0
 		s.lastOutcome = plannerOutcomeStall
 		s.lastStallAt = now
-		if isPlannerLongCooldownStrategy(strategy) {
-			s.cooldownUntil = now.Add(p.stallCooldownLong)
-		} else if strategy != plannerStrategyDecoy && p.stallCooldownOther > 0 {
-			s.cooldownUntil = now.Add(p.stallCooldownOther)
+		if cd := stallCooldownDuration(strategy, p.stallCooldownLong, p.stallCooldownOther); cd > 0 {
+			s.cooldownUntil = now.Add(cd)
 		}
 	case plannerOutcomeShortCleanClose:
 		// Short clean close is NOT a fail: preserve counters, streak, and cooldown.

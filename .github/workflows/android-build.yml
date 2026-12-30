@@ -207,6 +207,15 @@ jobs:
             exit 1
           fi
           echo "Xray-core built successfully."
+          grep -E "^(BenchmarkDpiEvasion|fuzz:|PASS)" "$LOG" | tail -n 40 || true
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### DpiEvasion Benchmarks & Fuzz Summary"
+              echo '```text'
+              grep -E "^(BenchmarkDpiEvasion|fuzz:|PASS)" "$LOG" | tail -n 40 || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Build ARM64 soar-rs DNS tunnel wrapper (Rust layer)
         if: steps.cache-soar.outputs.cache-hit != 'true'

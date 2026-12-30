@@ -314,3 +314,215 @@ func TestDpiEvasionPlannerColdStartAlwaysDecoyNeverFrag(t *testing.T) {
 		t.Fatalf("cold_start must always choose decoy (ttl), never %q", drop)
 	}
 }
+
+func TestDpiEvasionPlannerStateMachineTransitions(t *testing.T) {
+	const (
+		longCD  = plannerStallCooldownLong
+		otherCD = plannerStallCooldownOth
+	)
+	cases := []struct {
+		name            string
+		state           plannerState
+		event           plannerEvent
+		strategy        string
+		hasEscalation   bool
+		cooledDown      bool
+		wantState       plannerState
+		wantChosen      string
+		wantReason      string
+		wantCooldown    time.Duration
+		wantKeepStreak  bool
+	}{
+		{
+			name:          "cold_start_opens_with_decoy",
+			state:         plannerStateColdStart,
+			event:         plannerEventStart,
+			strategy:      plannerStrategyDecoy,
+			hasEscalation: true,
+			wantState:     plannerStateColdStart,
+			wantChosen:    plannerStrategyDecoy,
+			wantReason:    "cold_start",
+		},
+		{
+			name:          "cold_start_win_seeds_decoy_only",
+			state:         plannerStateColdStart,
+			event:         plannerEventWin,
+			strategy:      plannerStrategyFrag,
+			hasEscalation: true,
+			wantState:     plannerStateColdStart,
+			wantChosen:    plannerStrategyDecoy,
+			wantReason:    "seeded_winner",
+		},
+		{
+			name:           "cold_start_short_clean_close_preserves_streak",
+			state:          plannerStateColdStart,
+			event:          plannerEventShortCleanClose,
+			strategy:       plannerStrategyDecoy,
+			hasEscalation:  true,
+			wantState:      plannerStateColdStart,
+			wantChosen:     plannerStrategyDecoy,
+			wantReason:     "short_clean_close",
+			wantKeepStreak: true,
+		},
+		{
+			name:          "cold_start_fail_escalates_when_eligible",
+			state:         plannerStateColdStart,
+			event:         plannerEventHandshakeFail,
+			strategy:      plannerStrategyDecoy,
+			hasEscalation: true,
+			wantState:     plannerStateEscalation,
+			wantReason:    "escalated",
+		},
+		{
+			name:          "cold_start_fail_fallback_plain_when_none_eligible",
+			state:         plannerStateColdStart,
+			event:         plannerEventHandshakeFail,
+			strategy:      plannerStrategyDecoy,
+			hasEscalation: false,
+			wantState:     plannerStateFallbackPlain,
+			wantChosen:    plannerStrategyPlain,
+			wantReason:    "all_cooled",
+		},
+		{
+			name:          "escalation_stall_shard_long_cooldown",
+			state:         plannerStateEscalation,
+			event:         plannerEventStall,
+			strategy:      plannerStrategyShard,
+			hasEscalation: true,
+			wantState:     plannerStateCooldown,
+			wantCooldown:  longCD,
+			wantReason:    "stall_cooldown",
+		},
+		{
+			name:          "escalation_stall_combo_long_cooldown",
+			state:         plannerStateEscalation,
+			event:         plannerEventStall,
+			strategy:      plannerStrategyCombo,
+			hasEscalation: true,
+			wantState:     plannerStateCooldown,
+			wantCooldown:  longCD,
+			wantReason:    "stall_cooldown",
+		},
+		{
+			name:          "escalation_stall_frag_other_cooldown",
+			state:         plannerStateEscalation,
+			event:         plannerEventStall,
+			strategy:      plannerStrategyFrag,
+			hasEscalation: true,
+			wantState:     plannerStateCooldown,
+			wantCooldown:  otherCD,
+			wantReason:    "stall_cooldown",
+		},
+		{
+			name:          "escalation_stall_frag_tcp_other_cooldown",
+			state:         plannerStateEscalation,
+			event:         plannerEventStall,
+			strategy:      plannerStrategyFragTCP,
+			hasEscalation: true,
+			wantState:     plannerStateCooldown,
+			wantCooldown:  otherCD,
+			wantReason:    "stall_cooldown",
+		},
+		{
+			name:          "escalation_exhausted_enters_fallback_plain",
+			state:         plannerStateEscalation,
+			event:         plannerEventExhausted,
+			strategy:      plannerStrategyCombo,
+			hasEscalation: false,
+			wantState:     plannerStateFallbackPlain,
+			wantChosen:    plannerStrategyPlain,
+			wantReason:    "all_cooled",
+		},
+		{
+			name:           "escalation_short_clean_close_preserves_streak",
+			state:          plannerStateEscalation,
+			event:          plannerEventShortCleanClose,
+			strategy:       plannerStrategyFrag,
+			hasEscalation:  true,
+			wantState:      plannerStateEscalation,
+			wantChosen:     plannerStrategyFrag,
+			wantReason:     "short_clean_close",
+			wantKeepStreak: true,
+		},
+		{
+			name:       "cooldown_active_stays_in_cooldown",
+			state:      plannerStateCooldown,
+			event:      plannerEventStart,
+			strategy:   plannerStrategyShard,
+			cooledDown: true,
+			wantState:  plannerStateCooldown,
+			wantReason: "cooldown",
+		},
+		{
+			name:          "cooldown_expired_recovers_to_decoy",
+			state:         plannerStateCooldown,
+			event:         plannerEventCooldownExpired,
+			strategy:      plannerStrategyShard,
+			hasEscalation: false,
+			wantState:     plannerStateRecovery,
+			wantChosen:    plannerStrategyDecoy,
+			wantReason:    "recovered",
+		},
+		{
+			name:       "fallback_plain_start_stays_plain",
+			state:      plannerStateFallbackPlain,
+			event:      plannerEventStart,
+			strategy:   plannerStrategyPlain,
+			wantState:  plannerStateFallbackPlain,
+			wantChosen: plannerStrategyPlain,
+			wantReason: "fallback_plain",
+		},
+		{
+			name:       "fallback_plain_recover_returns_to_decoy",
+			state:      plannerStateFallbackPlain,
+			event:      plannerEventRecover,
+			strategy:   plannerStrategyPlain,
+			wantState:  plannerStateRecovery,
+			wantChosen: plannerStrategyDecoy,
+			wantReason: "recovered",
+		},
+		{
+			name:       "recovery_start_reopens_cold_start_decoy",
+			state:      plannerStateRecovery,
+			event:      plannerEventStart,
+			strategy:   plannerStrategyDecoy,
+			wantState:  plannerStateColdStart,
+			wantChosen: plannerStrategyDecoy,
+			wantReason: "cold_start",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := nextPlannerTransition(tc.state, tc.event, tc.strategy, tc.hasEscalation, tc.cooledDown, longCD, otherCD)
+			if got.nextState != tc.wantState {
+				t.Fatalf("nextState: got %q want %q", got.nextState, tc.wantState)
+			}
+			if got.chosen != tc.wantChosen {
+				t.Fatalf("chosen: got %q want %q", got.chosen, tc.wantChosen)
+			}
+			if got.reason != tc.wantReason {
+				t.Fatalf("reason: got %q want %q", got.reason, tc.wantReason)
+			}
+			if got.cooldown != tc.wantCooldown {
+				t.Fatalf("cooldown: got %v want %v", got.cooldown, tc.wantCooldown)
+			}
+			if got.preserveStreak != tc.wantKeepStreak {
+				t.Fatalf("preserveStreak: got %v want %v", got.preserveStreak, tc.wantKeepStreak)
+			}
+		})
+	}
+
+	// Verify opener/escalation classification invariants explicitly.
+	if !isPlannerOpenerStrategy(plannerStrategyDecoy) {
+		t.Fatalf("decoy must be opener strategy")
+	}
+	for _, s := range []string{plannerStrategyFrag, plannerStrategyFragTCP, plannerStrategyShard, plannerStrategyCombo} {
+		if isPlannerOpenerStrategy(s) {
+			t.Fatalf("%s must never be opener strategy", s)
+		}
+		if !isPlannerEscalationStrategy(s) {
+			t.Fatalf("%s must be escalation strategy", s)
+		}
+	}
+}
