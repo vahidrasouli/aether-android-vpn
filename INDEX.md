@@ -2,6 +2,7 @@
 
 | Date/Time (UTC) | Build | Core | Net | Outcome | Path |
 |---|---|---|---|---|---|
+| `2026-12-30_21-18-53` | `v1.1.0-debug-b294` | `xray` | `wifi` | 8 err / errors=8 | [`logs/2026-12-30/v1.1.0-debug-b294_xray_wifi_auto_2026-12-30_21-18-53`](logs/2026-12-30/v1.1.0-debug-b294_xray_wifi_auto_2026-12-30_21-18-53/summary.md) |
 | `2026-12-30_21-09-06` | `v1.1.0-debug-b294` | `xray` | `wifi` | 4 err / errors=4 | [`logs/2026-12-30/v1.1.0-debug-b294_xray_wifi_auto_2026-12-30_21-09-06`](logs/2026-12-30/v1.1.0-debug-b294_xray_wifi_auto_2026-12-30_21-09-06/summary.md) |
 | `2026-12-30_17-48-29` | `v1.1.0-debug-b294` | `xray` | `wifi` | 13 err / ssl-fail=1, errors=13 | [`logs/2026-12-30/v1.1.0-debug-b294_xray_wifi_auto_2026-12-30_17-48-29`](logs/2026-12-30/v1.1.0-debug-b294_xray_wifi_auto_2026-12-30_17-48-29/summary.md) |
 | `2026-12-28_20-42-18` | `v1.1.0-debug-b280` | `xray` | `wifi` | 2 err / errors=2 | [`logs/2026-12-28/v1.1.0-debug-b280_xray_wifi_auto_2026-12-28_20-42-18`](logs/2026-12-28/v1.1.0-debug-b280_xray_wifi_auto_2026-12-28_20-42-18/summary.md) |
