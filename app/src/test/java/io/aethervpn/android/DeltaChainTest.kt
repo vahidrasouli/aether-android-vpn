@@ -304,6 +304,14 @@ class DeltaChainTest {
             zos.write(xrayRaw)
             zos.closeEntry()
         }
+        val zipCompSizes = mutableMapOf<String, Long>()
+        java.util.zip.ZipFile(apkFile).use { zf ->
+            val en = zf.entries()
+            while (en.hasMoreElements()) {
+                val ze = en.nextElement()
+                zipCompSizes[ze.name] = ze.compressedSize
+            }
+        }
         // Locate exact raw data slice inside the ZIP local header for lib/arm64-v8a/libxray.so
         val allBytes = apkFile.readBytes()
         val entryBytes = "lib/arm64-v8a/libxray.so".toByteArray(Charsets.UTF_8)
@@ -317,23 +325,32 @@ class DeltaChainTest {
                 ((allBytes[pos + 3].toInt() and 0xFF) shl 24)
             if (sig != 0x04034b50) break
             val flags = (allBytes[pos + 6].toInt() and 0xFF) or ((allBytes[pos + 7].toInt() and 0xFF) shl 8)
-            val compSz = ((allBytes[pos + 18].toInt() and 0xFF) or
+            val headerCompSz = ((allBytes[pos + 18].toInt() and 0xFF) or
                 ((allBytes[pos + 19].toInt() and 0xFF) shl 8) or
                 ((allBytes[pos + 20].toInt() and 0xFF) shl 16) or
                 ((allBytes[pos + 21].toInt() and 0xFF) shl 24)).toLong()
             val fnLen = (allBytes[pos + 26].toInt() and 0xFF) or ((allBytes[pos + 27].toInt() and 0xFF) shl 8)
             val exLen = (allBytes[pos + 28].toInt() and 0xFF) or ((allBytes[pos + 29].toInt() and 0xFF) shl 8)
+            val nameStr = String(allBytes.copyOfRange(pos + 30, pos + 30 + fnLen), Charsets.UTF_8)
             val nameSlice = allBytes.copyOfRange(pos + 30, pos + 30 + fnLen)
             val dataOff = pos + 30 + fnLen + exLen
-            if (flags and 0x08 != 0) {
-                throw IllegalStateException("Unexpected data descriptor in synthetic zip for crc=${crc.value}")
-            }
+            val compSz = if (flags and 0x08 != 0) zipCompSizes[nameStr] ?: headerCompSz else headerCompSz
             if (nameSlice.contentEquals(entryBytes)) {
                 foundOff = dataOff.toLong()
                 foundCompSz = compSz
                 break
             }
-            pos = dataOff + compSz.toInt()
+            var nextPos = dataOff + compSz.toInt()
+            if (flags and 0x08 != 0) {
+                val ddSig = if (nextPos + 4 <= allBytes.size) {
+                    (allBytes[nextPos].toInt() and 0xFF) or
+                        ((allBytes[nextPos + 1].toInt() and 0xFF) shl 8) or
+                        ((allBytes[nextPos + 2].toInt() and 0xFF) shl 16) or
+                        ((allBytes[nextPos + 3].toInt() and 0xFF) shl 24)
+                } else 0
+                nextPos += if (ddSig == 0x08074b50) 16 else 12
+            }
+            pos = nextPos
         }
         assertTrue("libxray.so local entry must be found", foundOff >= 0L && foundCompSz > 0L)
         val actualCompSlice = allBytes.copyOfRange(foundOff.toInt(), (foundOff + foundCompSz).toInt())
