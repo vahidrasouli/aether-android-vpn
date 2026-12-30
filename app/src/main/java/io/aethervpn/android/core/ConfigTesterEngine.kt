@@ -35,6 +35,7 @@ enum class TesterStage {
     STARTING_CORE,
     LIVENESS,
     SPEED,
+    COOLING,
     DONE,
     CANCELLED
 }
@@ -57,11 +58,11 @@ data class TesterOptions(
         const val MIN_WORKERS = 1
         const val MAX_WORKERS = 16
         const val HARD_WORKER_CAP = MAX_WORKERS
-        const val DEFAULT_MAX_WORKERS = 8
+        const val DEFAULT_MAX_WORKERS = 4
         const val DEFAULT_GC_PERCENT = 100
         val GC_PERCENT_OPTIONS = listOf(50, 100, 150, 200)
-        const val DEFAULT_PING_TIMEOUT_MS = 6_000L
-        const val DEFAULT_SPEED_TOP_K = 10
+        const val DEFAULT_PING_TIMEOUT_MS = 4_000L
+        const val DEFAULT_SPEED_TOP_K = 5
         const val DEFAULT_SPEED_TIMEOUT_MS = 5_000L
         const val DEFAULT_SPEED_MAX_BYTES = 3L * 1024L * 1024L // 3 MB
         const val DEFAULT_SPEED_SAMPLES = 3
@@ -149,18 +150,58 @@ data class TesterRunOutcome(
     val duplicatesRemoved: Int,
     val bytesUsed: Long,
     val elapsedMs: Long,
+    val apiCalls: Int = 0,
     val error: String? = null
 ) {
     val best: TesterResult? get() = results.firstOrNull { it.alive }
 }
 
 /**
- * Abstraction over Xray's gRPC HandlerService & RoutingService API calls so unit tests
- * can verify tag lifecycle, timeouts, isolation, and leak-free cleanup without spawning Xray.
+ * Thermal guard checked between worker batches.
+ * When severe thermal status is reported, the runner pauses cleanly in short
+ * cancellable intervals and resumes automatically once the device cools.
+ */
+interface ThermalGuard {
+    fun isSevere(): Boolean
+}
+
+class NoOpThermalGuard : ThermalGuard {
+    override fun isSevere(): Boolean = false
+}
+
+class AndroidThermalGuard(private val context: android.content.Context) : ThermalGuard {
+    override fun isSevere(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return false
+        return runCatching {
+            val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+            val status = pm?.currentThermalStatus ?: android.os.PowerManager.THERMAL_STATUS_NONE
+            status >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+        }.getOrDefault(false)
+    }
+}
+
+/**
+ * Abstraction over Xray's gRPC HandlerService API calls so unit tests
+ * can verify batching, tag lifecycle, timeouts, isolation, and leak-free cleanup.
  */
 interface XrayApiClient {
     suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int): Result<Unit>
     suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int): Result<Unit>
+    suspend fun addOutboundsBatch(apiPort: Int, outboundJsons: List<String>, timeoutSec: Int): Result<Unit> {
+        for (j in outboundJsons) {
+            val r = addOutbound(apiPort, j, timeoutSec)
+            if (r.isFailure) return r
+        }
+        return Result.success(Unit)
+    }
+    suspend fun removeOutboundsBatch(apiPort: Int, outboundTags: List<String>, timeoutSec: Int): Result<Unit> {
+        var firstErr: Throwable? = null
+        for (t in outboundTags) {
+            val r = removeOutbound(apiPort, t, timeoutSec)
+            if (r.isFailure && firstErr == null) firstErr = r.exceptionOrNull()
+        }
+        return firstErr?.let { Result.failure(it) } ?: Result.success(Unit)
+    }
     suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int): Result<Unit>
     suspend fun removeRouteRule(apiPort: Int, ruleTag: String, timeoutSec: Int): Result<Unit>
 }
@@ -235,12 +276,40 @@ class CliXrayApiClient(
 ) : XrayApiClient {
 
     override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int): Result<Unit> {
-        val wrapper = JSONObject().put("outbounds", JSONArray().put(JSONObject(outboundJson)))
+        return addOutboundsBatch(apiPort, listOf(outboundJson), timeoutSec)
+    }
+
+    override suspend fun addOutboundsBatch(
+        apiPort: Int,
+        outboundJsons: List<String>,
+        timeoutSec: Int
+    ): Result<Unit> {
+        if (outboundJsons.isEmpty()) return Result.success(Unit)
+        val arr = JSONArray()
+        for (j in outboundJsons) arr.put(JSONObject(j))
+        val wrapper = JSONObject().put("outbounds", arr)
         return runApiJsonCommand("ado", apiPort, wrapper.toString(), timeoutSec)
     }
 
     override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int): Result<Unit> {
-        return runApiCommand(listOf("rmo", "-s", "127.0.0.1:$apiPort", "-t", "$timeoutSec", outboundTag), timeoutSec)
+        return removeOutboundsBatch(apiPort, listOf(outboundTag), timeoutSec)
+    }
+
+    override suspend fun removeOutboundsBatch(
+        apiPort: Int,
+        outboundTags: List<String>,
+        timeoutSec: Int
+    ): Result<Unit> {
+        if (outboundTags.isEmpty()) return Result.success(Unit)
+        val args = ArrayList<String>(outboundTags.size + 5).apply {
+            add("rmo")
+            add("-s")
+            add("127.0.0.1:$apiPort")
+            add("-t")
+            add("$timeoutSec")
+            addAll(outboundTags)
+        }
+        return runApiCommand(args, timeoutSec)
     }
 
     override suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int): Result<Unit> {
@@ -454,6 +523,7 @@ object ConfigTesterEngine {
         if (raw in GC_PERCENT_OPTIONS) raw else DEFAULT_GC_PERCENT
 
     fun workerInboundTag(workerIndex: Int): String = "tester-in-w$workerIndex"
+    fun workerOutboundTag(workerIndex: Int): String = "tester-out-w$workerIndex"
     fun workerRuleTag(workerIndex: Int): String = "tester-rule-w$workerIndex"
     fun uniqueOutboundTag(runId: String, workerIndex: Int, seq: Int): String =
         "t-${runId.take(8)}-w$workerIndex-$seq"
@@ -674,6 +744,17 @@ object ConfigTesterEngine {
                     put("outboundTag", BLOCK_OUTBOUND_TAG)
                 }
             )
+            // Pre-create static per-worker routing rules once so zero adrules/rmrules calls run per config.
+            workerPorts.indices.forEach { idx ->
+                put(
+                    JSONObject().apply {
+                        put("type", "field")
+                        put("ruleTag", workerRuleTag(idx))
+                        put("inboundTag", JSONArray().put(workerInboundTag(idx)))
+                        put("outboundTag", workerOutboundTag(idx))
+                    }
+                )
+            }
         }
 
         return JSONObject().apply {
@@ -682,7 +763,7 @@ object ConfigTesterEngine {
                 "api",
                 JSONObject().apply {
                     put("tag", API_OUTBOUND_TAG)
-                    put("services", JSONArray().put("HandlerService").put("RoutingService"))
+                    put("services", JSONArray().put("HandlerService"))
                 }
             )
             put("inbounds", inbounds)
@@ -722,9 +803,12 @@ object ConfigTesterEngine {
 
 /**
  * Orchestrates one shared Xray instance across N workers:
- * - Phase 1: parallel liveness (`pingTimeoutMs` = 6s), unique outbound tag per test
- * - Phase 2: top `speedTopK` (10) by latency, capped `5s` / `3MB` each, median of samples
- * - Full cancellation and guaranteed cleanup of all dynamic outbounds, rules, and the Xray process.
+ * - Static per-worker routing rules are pre-created in the initial host config (zero adrules/rmrules).
+ * - Phase 1: batched parallel liveness (`pingTimeoutMs` = 4s), fixed per-worker outbound tags,
+ *   1 batched `ado` + 1 batched `rmo` per worker batch (`2 / workers` API calls per config).
+ * - Phase 2: top `speedTopK` (5) by latency, capped `5s` / `3MB` each, median of samples.
+ * - Thermal guard pauses cleanly between batches on severe thermal status and resumes automatically.
+ * - Full immediate cancellation and guaranteed leak-free cleanup.
  */
 class ConfigTesterRunner(
     private val hostLifecycle: TesterHostLifecycle,
@@ -732,7 +816,9 @@ class ConfigTesterRunner(
     private val probeDriver: TesterProbeDriver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val portAllocator: (Int) -> Result<List<Int>> = ConfigTesterEngine::allocateLoopbackPorts,
-    private val gcController: GcScopeController = TesterSubprocessGcController()
+    private val gcController: GcScopeController = TesterSubprocessGcController(),
+    private val thermalGuard: ThermalGuard = NoOpThermalGuard(),
+    private val thermalPollMs: Long = 500L
 ) {
     suspend fun run(
         items: List<TesterConfigItem>,
@@ -749,7 +835,8 @@ class ConfigTesterRunner(
                 uniqueTested = 0,
                 duplicatesRemoved = duplicatesRemoved,
                 bytesUsed = 0L,
-                elapsedMs = 0L
+                elapsedMs = 0L,
+                apiCalls = 0
             )
         }
 
@@ -768,9 +855,8 @@ class ConfigTesterRunner(
         }
         val apiPort = ports.first()
         val workerPorts = ports.drop(1)
-        val runId = java.util.UUID.randomUUID().toString().replace("-", "").take(8)
-        val seqGen = AtomicInteger(0)
         val bytesUsed = AtomicLong(0L)
+        val apiCalls = AtomicInteger(0)
         val resultsMap = ConcurrentHashMap<String, TesterResult>()
 
         onProgress(
@@ -805,59 +891,184 @@ class ConfigTesterRunner(
                 )
             }
 
-            // Phase 1: Parallel Liveness
+            // Phase 1: Batched Parallel Liveness (1 ado + 1 rmo per worker batch, 0 adrules/rmrules)
             val completedLiveness = AtomicInteger(0)
             val aliveCount = AtomicInteger(0)
-            val livenessChannel = Channel<TesterConfigItem>(Channel.UNLIMITED)
-            items.forEach { livenessChannel.trySend(it) }
-            livenessChannel.close()
+            val livenessBatches = items.chunked(workerCount)
 
-            coroutineScope {
-                (0 until workerCount).map { workerIdx ->
-                    async(ioDispatcher) {
-                        val inboundTag = ConfigTesterEngine.workerInboundTag(workerIdx)
-                        val ruleTag = ConfigTesterEngine.workerRuleTag(workerIdx)
-                        val socksPort = workerPorts[workerIdx]
-                        for (item in livenessChannel) {
-                            if (!isActive) break
-                            val seq = seqGen.incrementAndGet()
-                            val outboundTag = ConfigTesterEngine.uniqueOutboundTag(runId, workerIdx, seq)
-                            val dpiLabel = item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
+            for ((batchIdx, batch) in livenessBatches.withIndex()) {
+                if (!coroutineContext.isActive) break
+                if (batchIdx > 0) {
+                    waitIfOverheated(
+                        itemsTotal = items.size,
+                        completed = completedLiveness.get(),
+                        aliveCount = aliveCount.get(),
+                        speedCompleted = 0,
+                        speedTotal = 0,
+                        bytesUsed = bytesUsed.get(),
+                        startedAtMs = startedAtMs,
+                        resultsMap = resultsMap,
+                        onProgress = onProgress
+                    )
+                }
+                if (!coroutineContext.isActive) break
 
-                            val result = testOneLiveness(
-                                apiPort = apiPort,
-                                inboundTag = inboundTag,
-                                ruleTag = ruleTag,
-                                socksPort = socksPort,
+                data class PreparedItem(
+                    val workerIdx: Int,
+                    val outboundTag: String,
+                    val socksPort: Int,
+                    val item: TesterConfigItem,
+                    val outboundJson: String
+                )
+
+                val prepared = ArrayList<PreparedItem>(batch.size)
+                for ((slotIdx, item) in batch.withIndex()) {
+                    val outboundTag = ConfigTesterEngine.workerOutboundTag(slotIdx)
+                    val outRes = XrayConfigBuilder.buildOutboundForTester(
+                        rawUriOrJson = item.rawUriOrJson,
+                        outboundTag = outboundTag,
+                        dpiEvasion = item.dpiEvasion,
+                        dpiTuning = options.dpiTuning
+                    )
+                    if (outRes.isFailure) {
+                        resultsMap[item.profileId] = TesterResult(
+                            profileId = item.profileId,
+                            name = item.name,
+                            protocol = item.protocol,
+                            outboundTag = outboundTag,
+                            alive = false,
+                            livenessError = outRes.exceptionOrNull()?.message ?: "Invalid config",
+                            dpiLabel = item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
+                        )
+                        completedLiveness.incrementAndGet()
+                    } else {
+                        prepared.add(
+                            PreparedItem(
+                                workerIdx = slotIdx,
                                 outboundTag = outboundTag,
+                                socksPort = workerPorts[slotIdx],
                                 item = item,
-                                options = options
+                                outboundJson = outRes.getOrThrow().toString()
                             )
-                            bytesUsed.addAndGet(TesterOptions.LIVENESS_ESTIMATED_BYTES_PER_CONFIG)
-                            val finalRes = result.copy(dpiLabel = dpiLabel)
-                            resultsMap[item.profileId] = finalRes
-                            if (finalRes.alive) aliveCount.incrementAndGet()
-                            val done = completedLiveness.incrementAndGet()
-                            onProgress(
-                                TesterProgress(
-                                    stage = TesterStage.LIVENESS,
-                                    completed = done,
-                                    total = items.size,
-                                    aliveCount = aliveCount.get(),
-                                    speedCompleted = 0,
-                                    speedTotal = 0,
-                                    bytesUsed = bytesUsed.get(),
-                                    activeWorkers = workerCount,
-                                    elapsedMs = System.currentTimeMillis() - startedAtMs,
-                                    currentResults = ConfigTesterEngine.rankResults(resultsMap.values.toList())
+                        )
+                    }
+                }
+
+                if (prepared.isEmpty()) continue
+
+                val added = ArrayList<PreparedItem>(prepared.size)
+                try {
+                    apiCalls.incrementAndGet()
+                    val batchAdd = apiClient.addOutboundsBatch(
+                        apiPort = apiPort,
+                        outboundJsons = prepared.map { it.outboundJson },
+                        timeoutSec = options.grpcTimeoutSec
+                    )
+                    if (batchAdd.isSuccess) {
+                        added.addAll(prepared)
+                    } else {
+                        // Isolate failing config inside this batch without failing healthy siblings.
+                        for (p in prepared) {
+                            apiCalls.incrementAndGet()
+                            val singleRes = apiClient.addOutbound(apiPort, p.outboundJson, options.grpcTimeoutSec)
+                            if (singleRes.isSuccess) {
+                                added.add(p)
+                            } else {
+                                resultsMap[p.item.profileId] = TesterResult(
+                                    profileId = p.item.profileId,
+                                    name = p.item.name,
+                                    protocol = p.item.protocol,
+                                    outboundTag = p.outboundTag,
+                                    alive = false,
+                                    livenessError = singleRes.exceptionOrNull()?.message ?: "AddOutbound failed",
+                                    dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
                                 )
-                            )
+                                completedLiveness.incrementAndGet()
+                            }
                         }
                     }
-                }.awaitAll()
+
+                    if (added.isNotEmpty() && coroutineContext.isActive) {
+                        coroutineScope {
+                            added.map { p ->
+                                async(ioDispatcher) {
+                                    if (!isActive) return@async
+                                    val probeRes = withTimeoutOrNull(options.pingTimeoutMs) {
+                                        probeDriver.probeLatency(p.socksPort, options.testUrl, options.pingTimeoutMs)
+                                    }
+                                    val result = when {
+                                        probeRes == null -> TesterResult(
+                                            profileId = p.item.profileId,
+                                            name = p.item.name,
+                                            protocol = p.item.protocol,
+                                            outboundTag = p.outboundTag,
+                                            alive = false,
+                                            livenessError = "Timeout (${options.pingTimeoutMs}ms)",
+                                            dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
+                                        )
+                                        probeRes.isSuccess && (probeRes.getOrNull() ?: 0L) > 0L -> {
+                                            val lat = probeRes.getOrThrow()
+                                            aliveCount.incrementAndGet()
+                                            TesterResult(
+                                                profileId = p.item.profileId,
+                                                name = p.item.name,
+                                                protocol = p.item.protocol,
+                                                outboundTag = p.outboundTag,
+                                                alive = true,
+                                                latencyMs = lat,
+                                                stabilityRatio = 1.0,
+                                                compositeScore = ConfigTesterEngine.computeCompositeScore(null, lat, 1.0),
+                                                dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
+                                            )
+                                        }
+                                        else -> TesterResult(
+                                            profileId = p.item.profileId,
+                                            name = p.item.name,
+                                            protocol = p.item.protocol,
+                                            outboundTag = p.outboundTag,
+                                            alive = false,
+                                            livenessError = probeRes.exceptionOrNull()?.message ?: "Probe failed",
+                                            dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
+                                        )
+                                    }
+                                    bytesUsed.addAndGet(TesterOptions.LIVENESS_ESTIMATED_BYTES_PER_CONFIG)
+                                    resultsMap[p.item.profileId] = result
+                                    val done = completedLiveness.incrementAndGet()
+                                    onProgress(
+                                        TesterProgress(
+                                            stage = TesterStage.LIVENESS,
+                                            completed = done,
+                                            total = items.size,
+                                            aliveCount = aliveCount.get(),
+                                            speedCompleted = 0,
+                                            speedTotal = 0,
+                                            bytesUsed = bytesUsed.get(),
+                                            activeWorkers = added.size,
+                                            elapsedMs = System.currentTimeMillis() - startedAtMs,
+                                            currentResults = ConfigTesterEngine.rankResults(resultsMap.values.toList())
+                                        )
+                                    )
+                                }
+                            }.awaitAll()
+                        }
+                    }
+                } finally {
+                    if (added.isNotEmpty()) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                            apiCalls.incrementAndGet()
+                            runCatching {
+                                apiClient.removeOutboundsBatch(
+                                    apiPort = apiPort,
+                                    outboundTags = added.map { it.outboundTag },
+                                    timeoutSec = options.grpcTimeoutSec
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
-            // Phase 2: Speed test ONLY top K alive configs by latency
+            // Phase 2: Speed test ONLY top K (default 5) alive configs by latency, batched
             val topAlive = resultsMap.values
                 .filter { it.alive && it.latencyMs != null && it.latencyMs > 0L }
                 .sortedBy { it.latencyMs }
@@ -865,54 +1076,146 @@ class ConfigTesterRunner(
             val itemById = items.associateBy { it.profileId }
 
             if (topAlive.isNotEmpty() && coroutineContext.isActive) {
-                val speedWorkers = workerCount.coerceAtMost(topAlive.size)
                 val speedCompleted = AtomicInteger(0)
-                val speedChannel = Channel<TesterResult>(Channel.UNLIMITED)
-                topAlive.forEach { speedChannel.trySend(it) }
-                speedChannel.close()
+                val speedBatches = topAlive.chunked(workerCount)
+                for (sBatch in speedBatches) {
+                    if (!coroutineContext.isActive) break
+                    waitIfOverheated(
+                        itemsTotal = items.size,
+                        completed = items.size,
+                        aliveCount = aliveCount.get(),
+                        speedCompleted = speedCompleted.get(),
+                        speedTotal = topAlive.size,
+                        bytesUsed = bytesUsed.get(),
+                        startedAtMs = startedAtMs,
+                        resultsMap = resultsMap,
+                        onProgress = onProgress
+                    )
+                    if (!coroutineContext.isActive) break
 
-                coroutineScope {
-                    (0 until speedWorkers).map { workerIdx ->
-                        async(ioDispatcher) {
-                            val inboundTag = ConfigTesterEngine.workerInboundTag(workerIdx)
-                            val ruleTag = ConfigTesterEngine.workerRuleTag(workerIdx)
-                            val socksPort = workerPorts[workerIdx]
-                            for (candidate in speedChannel) {
-                                if (!isActive) break
-                                val item = itemById[candidate.profileId] ?: continue
-                                val seq = seqGen.incrementAndGet()
-                                val outboundTag = ConfigTesterEngine.uniqueOutboundTag(runId, workerIdx, seq)
+                    data class PreparedSpeed(
+                        val outboundTag: String,
+                        val socksPort: Int,
+                        val baseResult: TesterResult,
+                        val item: TesterConfigItem,
+                        val outboundJson: String
+                    )
 
-                                val updated = testOneSpeed(
-                                    apiPort = apiPort,
-                                    inboundTag = inboundTag,
-                                    ruleTag = ruleTag,
-                                    socksPort = socksPort,
+                    val preparedSpeed = ArrayList<PreparedSpeed>(sBatch.size)
+                    for ((slotIdx, candidate) in sBatch.withIndex()) {
+                        val item = itemById[candidate.profileId] ?: continue
+                        val outboundTag = ConfigTesterEngine.workerOutboundTag(slotIdx)
+                        val outRes = XrayConfigBuilder.buildOutboundForTester(
+                            rawUriOrJson = item.rawUriOrJson,
+                            outboundTag = outboundTag,
+                            dpiEvasion = item.dpiEvasion,
+                            dpiTuning = options.dpiTuning
+                        )
+                        if (outRes.isSuccess) {
+                            preparedSpeed.add(
+                                PreparedSpeed(
                                     outboundTag = outboundTag,
+                                    socksPort = workerPorts[slotIdx],
                                     baseResult = candidate,
                                     item = item,
-                                    options = options,
-                                    bytesUsed = bytesUsed
+                                    outboundJson = outRes.getOrThrow().toString()
                                 )
-                                resultsMap[item.profileId] = updated
-                                val sDone = speedCompleted.incrementAndGet()
-                                onProgress(
-                                    TesterProgress(
-                                        stage = TesterStage.SPEED,
-                                        completed = items.size,
-                                        total = items.size,
-                                        aliveCount = aliveCount.get(),
-                                        speedCompleted = sDone,
-                                        speedTotal = topAlive.size,
-                                        bytesUsed = bytesUsed.get(),
-                                        activeWorkers = speedWorkers,
-                                        elapsedMs = System.currentTimeMillis() - startedAtMs,
-                                        currentResults = ConfigTesterEngine.rankResults(resultsMap.values.toList())
-                                    )
-                                )
+                            )
+                        }
+                    }
+                    if (preparedSpeed.isEmpty()) continue
+
+                    val addedSpeed = ArrayList<PreparedSpeed>(preparedSpeed.size)
+                    try {
+                        apiCalls.incrementAndGet()
+                        val batchAdd = apiClient.addOutboundsBatch(
+                            apiPort = apiPort,
+                            outboundJsons = preparedSpeed.map { it.outboundJson },
+                            timeoutSec = options.grpcTimeoutSec
+                        )
+                        if (batchAdd.isSuccess) {
+                            addedSpeed.addAll(preparedSpeed)
+                        } else {
+                            for (ps in preparedSpeed) {
+                                apiCalls.incrementAndGet()
+                                val singleRes = apiClient.addOutbound(apiPort, ps.outboundJson, options.grpcTimeoutSec)
+                                if (singleRes.isSuccess) addedSpeed.add(ps)
                             }
                         }
-                    }.awaitAll()
+
+                        if (addedSpeed.isNotEmpty() && coroutineContext.isActive) {
+                            coroutineScope {
+                                addedSpeed.map { ps ->
+                                    async(ioDispatcher) {
+                                        val samples = ArrayList<Long>(options.speedSamples)
+                                        var downloadedTotal = 0L
+                                        var attempted = 0
+                                        for (i in 0 until options.speedSamples.coerceAtLeast(1)) {
+                                            if (!isActive) break
+                                            attempted++
+                                            val res = withTimeoutOrNull(options.speedTimeoutMs + 500L) {
+                                                probeDriver.probeSpeed(
+                                                    socksPort = ps.socksPort,
+                                                    speedTestUrl = options.speedTestUrl,
+                                                    timeoutMs = options.speedTimeoutMs,
+                                                    maxBytes = options.speedMaxBytes
+                                                )
+                                            }
+                                            val ok = res?.getOrNull()
+                                            if (ok != null && ok.bytesDownloaded > 0) {
+                                                samples.add(ok.kbPerSec)
+                                                downloadedTotal += ok.bytesDownloaded.toLong()
+                                                bytesUsed.addAndGet(ok.bytesDownloaded.toLong())
+                                            }
+                                        }
+                                        val medianKbps = ConfigTesterEngine.median(samples)
+                                        val stability = if (attempted > 0) samples.size.toDouble() / attempted.toDouble() else 0.0
+                                        val composite = ConfigTesterEngine.computeCompositeScore(
+                                            medianSpeedKbps = medianKbps,
+                                            latencyMs = ps.baseResult.latencyMs,
+                                            stabilityRatio = stability
+                                        )
+                                        resultsMap[ps.item.profileId] = ps.baseResult.copy(
+                                            outboundTag = ps.outboundTag,
+                                            speedSamplesKbps = samples,
+                                            medianSpeedKbps = medianKbps,
+                                            bytesDownloaded = downloadedTotal,
+                                            stabilityRatio = stability,
+                                            compositeScore = composite
+                                        )
+                                        val sDone = speedCompleted.incrementAndGet()
+                                        onProgress(
+                                            TesterProgress(
+                                                stage = TesterStage.SPEED,
+                                                completed = items.size,
+                                                total = items.size,
+                                                aliveCount = aliveCount.get(),
+                                                speedCompleted = sDone,
+                                                speedTotal = topAlive.size,
+                                                bytesUsed = bytesUsed.get(),
+                                                activeWorkers = addedSpeed.size,
+                                                elapsedMs = System.currentTimeMillis() - startedAtMs,
+                                                currentResults = ConfigTesterEngine.rankResults(resultsMap.values.toList())
+                                            )
+                                        )
+                                    }
+                                }.awaitAll()
+                            }
+                        }
+                    } finally {
+                        if (addedSpeed.isNotEmpty()) {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                                apiCalls.incrementAndGet()
+                                runCatching {
+                                    apiClient.removeOutboundsBatch(
+                                        apiPort = apiPort,
+                                        outboundTags = addedSpeed.map { it.outboundTag },
+                                        timeoutSec = options.grpcTimeoutSec
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         } catch (e: CancellationException) {
@@ -946,217 +1249,39 @@ class ConfigTesterRunner(
             uniqueTested = resultsMap.size,
             duplicatesRemoved = duplicatesRemoved,
             bytesUsed = bytesUsed.get(),
-            elapsedMs = System.currentTimeMillis() - startedAtMs
+            elapsedMs = System.currentTimeMillis() - startedAtMs,
+            apiCalls = apiCalls.get()
         )
     }
 
-    private suspend fun testOneLiveness(
-        apiPort: Int,
-        inboundTag: String,
-        ruleTag: String,
-        socksPort: Int,
-        outboundTag: String,
-        item: TesterConfigItem,
-        options: TesterOptions
-    ): TesterResult {
-        val outboundJson = XrayConfigBuilder.buildOutboundForTester(
-            rawUriOrJson = item.rawUriOrJson,
-            outboundTag = outboundTag,
-            dpiEvasion = item.dpiEvasion,
-            dpiTuning = options.dpiTuning
-        ).getOrElse { err ->
-            return TesterResult(
-                profileId = item.profileId,
-                name = item.name,
-                protocol = item.protocol,
-                outboundTag = outboundTag,
-                alive = false,
-                livenessError = err.message ?: "Invalid config"
+    private suspend fun waitIfOverheated(
+        itemsTotal: Int,
+        completed: Int,
+        aliveCount: Int,
+        speedCompleted: Int,
+        speedTotal: Int,
+        bytesUsed: Long,
+        startedAtMs: Long,
+        resultsMap: ConcurrentHashMap<String, TesterResult>,
+        onProgress: (TesterProgress) -> Unit
+    ) {
+        if (!thermalGuard.isSevere()) return
+        onProgress(
+            TesterProgress(
+                stage = TesterStage.COOLING,
+                completed = completed,
+                total = itemsTotal,
+                aliveCount = aliveCount,
+                speedCompleted = speedCompleted,
+                speedTotal = speedTotal,
+                bytesUsed = bytesUsed,
+                activeWorkers = 0,
+                elapsedMs = System.currentTimeMillis() - startedAtMs,
+                currentResults = ConfigTesterEngine.rankResults(resultsMap.values.toList())
             )
-        }
-
-        var outboundAdded = false
-        var ruleAdded = false
-        return try {
-            val addOut = apiClient.addOutbound(apiPort, outboundJson.toString(), options.grpcTimeoutSec)
-            if (addOut.isFailure) {
-                return TesterResult(
-                    profileId = item.profileId,
-                    name = item.name,
-                    protocol = item.protocol,
-                    outboundTag = outboundTag,
-                    alive = false,
-                    livenessError = addOut.exceptionOrNull()?.message ?: "AddOutbound failed"
-                )
-            }
-            outboundAdded = true
-
-            val ruleJson = ConfigTesterEngine.buildWorkerRouteRuleJson(ruleTag, inboundTag, outboundTag)
-            val addRule = apiClient.addRouteRule(apiPort, ruleJson, options.grpcTimeoutSec)
-            if (addRule.isFailure) {
-                return TesterResult(
-                    profileId = item.profileId,
-                    name = item.name,
-                    protocol = item.protocol,
-                    outboundTag = outboundTag,
-                    alive = false,
-                    livenessError = addRule.exceptionOrNull()?.message ?: "AddRule failed"
-                )
-            }
-            ruleAdded = true
-
-            val probeRes = withTimeoutOrNull(options.pingTimeoutMs) {
-                probeDriver.probeLatency(socksPort, options.testUrl, options.pingTimeoutMs)
-            }
-            if (probeRes == null) {
-                TesterResult(
-                    profileId = item.profileId,
-                    name = item.name,
-                    protocol = item.protocol,
-                    outboundTag = outboundTag,
-                    alive = false,
-                    livenessError = "Timeout (${options.pingTimeoutMs}ms)"
-                )
-            } else {
-                val latency = probeRes.getOrNull()
-                if (probeRes.isSuccess && latency != null && latency > 0L) {
-                    TesterResult(
-                        profileId = item.profileId,
-                        name = item.name,
-                        protocol = item.protocol,
-                        outboundTag = outboundTag,
-                        alive = true,
-                        latencyMs = latency,
-                        stabilityRatio = 1.0,
-                        compositeScore = ConfigTesterEngine.computeCompositeScore(null, latency, 1.0)
-                    )
-                } else {
-                    TesterResult(
-                        profileId = item.profileId,
-                        name = item.name,
-                        protocol = item.protocol,
-                        outboundTag = outboundTag,
-                        alive = false,
-                        livenessError = probeRes.exceptionOrNull()?.message ?: "Probe failed"
-                    )
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            TesterResult(
-                profileId = item.profileId,
-                name = item.name,
-                protocol = item.protocol,
-                outboundTag = outboundTag,
-                alive = false,
-                livenessError = e.message ?: "Unexpected error"
-            )
-        } finally {
-            // Guaranteed leak-free cleanup even on cancel/timeout/error.
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                if (ruleAdded) {
-                    runCatching { apiClient.removeRouteRule(apiPort, ruleTag, options.grpcTimeoutSec) }
-                }
-                if (outboundAdded) {
-                    runCatching { apiClient.removeOutbound(apiPort, outboundTag, options.grpcTimeoutSec) }
-                }
-            }
-        }
-    }
-
-    private suspend fun testOneSpeed(
-        apiPort: Int,
-        inboundTag: String,
-        ruleTag: String,
-        socksPort: Int,
-        outboundTag: String,
-        baseResult: TesterResult,
-        item: TesterConfigItem,
-        options: TesterOptions,
-        bytesUsed: AtomicLong
-    ): TesterResult {
-        val outboundJson = XrayConfigBuilder.buildOutboundForTester(
-            rawUriOrJson = item.rawUriOrJson,
-            outboundTag = outboundTag,
-            dpiEvasion = item.dpiEvasion,
-            dpiTuning = options.dpiTuning
-        ).getOrElse {
-            return baseResult
-        }
-
-        var outboundAdded = false
-        var ruleAdded = false
-        val samples = ArrayList<Long>(options.speedSamples)
-        var downloadedTotal = 0L
-        var attempted = 0
-
-        return try {
-            val addOut = apiClient.addOutbound(apiPort, outboundJson.toString(), options.grpcTimeoutSec)
-            if (addOut.isFailure) return baseResult.copy(stabilityRatio = 0.0)
-            outboundAdded = true
-
-            val ruleJson = ConfigTesterEngine.buildWorkerRouteRuleJson(ruleTag, inboundTag, outboundTag)
-            val addRule = apiClient.addRouteRule(apiPort, ruleJson, options.grpcTimeoutSec)
-            if (addRule.isFailure) return baseResult.copy(stabilityRatio = 0.0)
-            ruleAdded = true
-
-            for (i in 0 until options.speedSamples.coerceAtLeast(1)) {
-                if (!coroutineContext.isActive) break
-                attempted++
-                val res = withTimeoutOrNull(options.speedTimeoutMs + 500L) {
-                    probeDriver.probeSpeed(
-                        socksPort = socksPort,
-                        speedTestUrl = options.speedTestUrl,
-                        timeoutMs = options.speedTimeoutMs,
-                        maxBytes = options.speedMaxBytes
-                    )
-                }
-                val ok = res?.getOrNull()
-                if (ok != null && ok.bytesDownloaded > 0) {
-                    samples.add(ok.kbPerSec)
-                    downloadedTotal += ok.bytesDownloaded.toLong()
-                    bytesUsed.addAndGet(ok.bytesDownloaded.toLong())
-                }
-            }
-
-            val medianKbps = ConfigTesterEngine.median(samples)
-            val stability = if (attempted > 0) samples.size.toDouble() / attempted.toDouble() else 0.0
-            val composite = ConfigTesterEngine.computeCompositeScore(
-                medianSpeedKbps = medianKbps,
-                latencyMs = baseResult.latencyMs,
-                stabilityRatio = stability
-            )
-            baseResult.copy(
-                outboundTag = outboundTag,
-                speedSamplesKbps = samples,
-                medianSpeedKbps = medianKbps,
-                bytesDownloaded = downloadedTotal,
-                stabilityRatio = stability,
-                compositeScore = composite
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            val medianKbps = ConfigTesterEngine.median(samples)
-            val stability = if (attempted > 0) samples.size.toDouble() / attempted.toDouble() else 0.0
-            baseResult.copy(
-                outboundTag = outboundTag,
-                speedSamplesKbps = samples,
-                medianSpeedKbps = medianKbps,
-                bytesDownloaded = downloadedTotal,
-                stabilityRatio = stability,
-                compositeScore = ConfigTesterEngine.computeCompositeScore(medianKbps, baseResult.latencyMs, stability)
-            )
-        } finally {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                if (ruleAdded) {
-                    runCatching { apiClient.removeRouteRule(apiPort, ruleTag, options.grpcTimeoutSec) }
-                }
-                if (outboundAdded) {
-                    runCatching { apiClient.removeOutbound(apiPort, outboundTag, options.grpcTimeoutSec) }
-                }
-            }
+        )
+        while (coroutineContext.isActive && thermalGuard.isSevere()) {
+            delay(thermalPollMs.coerceAtLeast(10L))
         }
     }
 }

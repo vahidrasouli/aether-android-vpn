@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.aethervpn.android.R
+import io.aethervpn.android.core.AndroidThermalGuard
 import io.aethervpn.android.core.CliXrayApiClient
 import io.aethervpn.android.core.ConfigTesterEngine
 import io.aethervpn.android.core.ConfigTesterRunner
@@ -194,6 +195,12 @@ object ConfigTesterDialog {
                     binding.tvTesterProgressDetail.text =
                         "Speed ${p.speedCompleted}/${p.speedTotal} • ${p.aliveCount} alive • $dataStr • $secStr"
                 }
+                TesterStage.COOLING -> {
+                    binding.tvTesterStageBadge.text = "COOLING"
+                    binding.progressTester.isIndeterminate = true
+                    binding.tvTesterProgressDetail.text =
+                        "Device warm — pausing between batches, auto-resuming when cool… ($dataStr • $secStr)"
+                }
                 TesterStage.DONE -> {
                     binding.tvTesterStageBadge.text = "DONE"
                     binding.progressTester.isIndeterminate = false
@@ -246,7 +253,8 @@ object ConfigTesterDialog {
             val runner = ConfigTesterRunner(
                 hostLifecycle = ProcessTesterHostLifecycle(xrayBin, workDir),
                 apiClient = CliXrayApiClient(xrayBin, workDir),
-                probeDriver = DefaultTesterProbeDriver()
+                probeDriver = DefaultTesterProbeDriver(),
+                thermalGuard = AndroidThermalGuard(context)
             )
 
             testerJob = scope.launch {

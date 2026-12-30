@@ -89,7 +89,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:fontFeatureSettings="tnum"
-                android:text="8 workers"
+                android:text="4 workers"
                 android:textColor="@color/accent_primary"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -100,7 +100,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:stepSize="1"
-            android:value="8"
+            android:value="4"
             android:valueFrom="1"
             android:valueTo="16"
             app:labelBehavior="gone"
