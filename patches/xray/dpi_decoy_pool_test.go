@@ -5,8 +5,9 @@ package internet
 import (
 	"bytes"
 	"encoding/binary"
-	"os"
+	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -285,20 +286,31 @@ func TestDpiEvasionDecoyPoolTemplateFPAndByteExactRealClientHello(t *testing.T) 
 	}
 }
 
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func TestDpiEvasionDecoyPoolDebugOnlyLogging(t *testing.T) {
 	prevLevel := dpiEvasionLogLevelVal.Load()
 	defer dpiEvasionLogLevelVal.Store(prevLevel)
 
-	origStderr := os.Stderr
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("os.Pipe failed: %v", err)
-	}
-	os.Stderr = w
-	defer func() {
-		os.Stderr = origStderr
-		_ = r.Close()
-	}()
+	sb := &syncBuffer{}
+	var w io.Writer = sb
+	prevWriter := dpiEvasionDiagWriter.Swap(&w)
+	defer dpiEvasionDiagWriter.Store(prevWriter)
 
 	dpiEvasionLogLevelVal.Store(dpiLogWarn)
 	logDpiEvasionDiag("decoy-pool", "cid=1 host=1.1.1.1 chosen_sni=cloudflare.com user_sni=chatgpt.com auto=true reason=pool_rotate fp=http11_x25519")
@@ -306,11 +318,7 @@ func TestDpiEvasionDecoyPoolDebugOnlyLogging(t *testing.T) {
 	dpiEvasionLogLevelVal.Store(dpiLogDebug)
 	logDpiEvasionDiag("decoy-pool", "cid=2 host=1.1.1.1 chosen_sni=discord.com user_sni=chatgpt.com auto=true reason=pool_rotate fp=h2_http11_x25519")
 
-	_ = w.Close()
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(r)
-	out := buf.String()
-
+	out := sb.String()
 	if strings.Contains(out, "cloudflare.com") {
 		t.Fatalf("expected decoy-pool log suppressed at Warn level, got: %s", out)
 	}

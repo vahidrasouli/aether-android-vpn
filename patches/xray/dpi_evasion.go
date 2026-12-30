@@ -10,6 +10,7 @@ import (
 	"errors"
 	"expvar"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -728,6 +729,7 @@ var (
 	// Log level toggle (error/warn/info/debug).
 	dpiEvasionLogLevelVal atomic.Int32
 	dpiEvasionLogInitOnce sync.Once
+	dpiEvasionDiagWriter  atomic.Pointer[io.Writer]
 	// Bounded keyed adaptive settle_ms reduction state per (iface, netType, drop).
 	dpiEvasionSettleMu    sync.Mutex
 	dpiEvasionSettleTable = make(map[settleKey]*settleState)
@@ -1184,7 +1186,11 @@ func logDpiEvasionDiag(comp, format string, args ...any) {
 		iface = "-"
 	}
 	msg := fmt.Sprintf(format, args...)
-	fmt.Fprintf(os.Stderr, "[DpiEvasion] lvl=%s comp=%s epoch=%d iface=%s %s\n",
+	var out io.Writer = os.Stderr
+	if w := dpiEvasionDiagWriter.Load(); w != nil && *w != nil {
+		out = *w
+	}
+	fmt.Fprintf(out, "[DpiEvasion] lvl=%s comp=%s epoch=%d iface=%s %s\n",
 		dpiLogLevelName(dpiLogDebug), comp, epoch, iface, msg)
 }
 
