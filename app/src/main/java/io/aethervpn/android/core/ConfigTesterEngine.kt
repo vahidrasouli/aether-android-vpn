@@ -47,6 +47,7 @@ data class TesterOptions(
     val speedTopK: Int = DEFAULT_SPEED_TOP_K,
     val speedTimeoutMs: Long = DEFAULT_SPEED_TIMEOUT_MS,
     val speedMaxBytes: Long = DEFAULT_SPEED_MAX_BYTES,
+    val stage2TotalMaxBytes: Long = DEFAULT_STAGE2_TOTAL_MAX_BYTES,
     val speedSamples: Int = DEFAULT_SPEED_SAMPLES,
     val grpcTimeoutSec: Int = DEFAULT_GRPC_TIMEOUT_SEC,
     val testUrl: String = VpnConfig.DEFAULT_SB_SPEED_TEST_URL,
@@ -64,8 +65,9 @@ data class TesterOptions(
         const val DEFAULT_PING_TIMEOUT_MS = 4_000L
         const val DEFAULT_SPEED_TOP_K = 5
         const val DEFAULT_SPEED_TIMEOUT_MS = 5_000L
-        const val DEFAULT_SPEED_MAX_BYTES = 3L * 1024L * 1024L // 3 MB
-        const val DEFAULT_SPEED_SAMPLES = 3
+        const val DEFAULT_SPEED_MAX_BYTES = 2L * 1024L * 1024L // 2 MB per candidate
+        const val DEFAULT_STAGE2_TOTAL_MAX_BYTES = 10L * 1024L * 1024L // 10 MB total across top 5
+        const val DEFAULT_SPEED_SAMPLES = 1
         const val DEFAULT_GRPC_TIMEOUT_SEC = 4
         const val LIVENESS_ESTIMATED_BYTES_PER_CONFIG = 8L * 1024L // ~8 KB TLS+HTTP probe
     }
@@ -600,10 +602,15 @@ object ConfigTesterEngine {
         val workers = computeAdaptiveWorkers(options.maxWorkers, uniqueConfigs)
         val stage2Count = uniqueConfigs.coerceAtMost(options.speedTopK)
         val livenessBytes = uniqueConfigs.toLong() * TesterOptions.LIVENESS_ESTIMATED_BYTES_PER_CONFIG
-        val maxPerStage2 = options.speedMaxBytes * options.speedSamples.toLong()
-        val estimatedMax = livenessBytes + stage2Count.toLong() * maxPerStage2
-        // Typical phone test finishes ~40% of cap (time cap or early fast completion).
-        val estimatedTypical = livenessBytes + (stage2Count.toLong() * maxPerStage2 * 4L) / 10L
+        val uncappedStage2 = options.speedMaxBytes * options.speedSamples.toLong() * stage2Count.toLong()
+        val maxStage2 = if (stage2Count > 0) {
+            uncappedStage2.coerceAtMost(options.stage2TotalMaxBytes.coerceAtLeast(0L))
+        } else {
+            0L
+        }
+        val estimatedMax = livenessBytes + maxStage2
+        // Typical phone test finishes ~45% of cap (time cap or early fast completion).
+        val estimatedTypical = livenessBytes + (maxStage2 * 45L) / 100L
         return TesterEstimate(
             totalConfigs = totalConfigs,
             uniqueConfigs = uniqueConfigs,
@@ -614,6 +621,9 @@ object ConfigTesterEngine {
             estimatedMaxBytes = estimatedMax
         )
     }
+
+    fun formatPlainSummary(uniqueConfigs: Int, workers: Int, estimatedMaxBytes: Long): String =
+        "$uniqueConfigs configs • $workers workers • est. up to ${TesterEstimate.formatBytes(estimatedMaxBytes)}"
 
     fun median(samples: List<Long>): Long? {
         if (samples.isEmpty()) return null
@@ -1068,18 +1078,21 @@ class ConfigTesterRunner(
                 }
             }
 
-            // Phase 2: Speed test ONLY top K (default 5) alive configs by latency, batched
+            // Phase 2: Speed test ONLY top K (default 5) alive configs by latency, bounded by stage2TotalMaxBytes (10MB)
             val topAlive = resultsMap.values
                 .filter { it.alive && it.latencyMs != null && it.latencyMs > 0L }
                 .sortedBy { it.latencyMs }
                 .take(options.speedTopK.coerceAtLeast(0))
             val itemById = items.associateBy { it.profileId }
+            val stage2BudgetUsed = AtomicLong(0L)
+            val stage2BudgetCap = options.stage2TotalMaxBytes.coerceAtLeast(0L)
 
-            if (topAlive.isNotEmpty() && coroutineContext.isActive) {
+            if (topAlive.isNotEmpty() && stage2BudgetCap > 0L && coroutineContext.isActive) {
                 val speedCompleted = AtomicInteger(0)
                 val speedBatches = topAlive.chunked(workerCount)
                 for (sBatch in speedBatches) {
                     if (!coroutineContext.isActive) break
+                    if (stage2BudgetUsed.get() >= stage2BudgetCap) break
                     waitIfOverheated(
                         itemsTotal = items.size,
                         completed = items.size,
@@ -1152,20 +1165,25 @@ class ConfigTesterRunner(
                                         var attempted = 0
                                         for (i in 0 until options.speedSamples.coerceAtLeast(1)) {
                                             if (!isActive) break
+                                            val remaining = stage2BudgetCap - stage2BudgetUsed.get()
+                                            if (remaining <= 0L) break
+                                            val sampleMaxBytes = options.speedMaxBytes.coerceAtMost(remaining)
                                             attempted++
                                             val res = withTimeoutOrNull(options.speedTimeoutMs + 500L) {
                                                 probeDriver.probeSpeed(
                                                     socksPort = ps.socksPort,
                                                     speedTestUrl = options.speedTestUrl,
                                                     timeoutMs = options.speedTimeoutMs,
-                                                    maxBytes = options.speedMaxBytes
+                                                    maxBytes = sampleMaxBytes
                                                 )
                                             }
                                             val ok = res?.getOrNull()
                                             if (ok != null && ok.bytesDownloaded > 0) {
+                                                val counted = ok.bytesDownloaded.toLong()
                                                 samples.add(ok.kbPerSec)
-                                                downloadedTotal += ok.bytesDownloaded.toLong()
-                                                bytesUsed.addAndGet(ok.bytesDownloaded.toLong())
+                                                downloadedTotal += counted
+                                                stage2BudgetUsed.addAndGet(counted)
+                                                bytesUsed.addAndGet(counted)
                                             }
                                         }
                                         val medianKbps = ConfigTesterEngine.median(samples)

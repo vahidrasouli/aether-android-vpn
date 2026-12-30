@@ -64,6 +64,7 @@ object ConfigTesterDialog {
             speedTopK = TesterOptions.DEFAULT_SPEED_TOP_K,
             speedTimeoutMs = TesterOptions.DEFAULT_SPEED_TIMEOUT_MS,
             speedMaxBytes = TesterOptions.DEFAULT_SPEED_MAX_BYTES,
+            stage2TotalMaxBytes = TesterOptions.DEFAULT_STAGE2_TOTAL_MAX_BYTES,
             speedSamples = TesterOptions.DEFAULT_SPEED_SAMPLES,
             testUrl = config.effectiveSbSpeedTestUrl(),
             speedTestUrl = config.effectiveSbSpeedTestUrl(),
@@ -109,10 +110,19 @@ object ConfigTesterDialog {
             } else {
                 View.GONE
             }
-            binding.tvTesterSummary.text =
-                "Card: $cardLabel • ${dedupe.uniqueItems.size} configs$dupNote\n" +
-                "${est.workers} active workers • GC ${selectedGcPercent}% • Stage 2 top ${est.stage2Candidates} (5s / 3MB, median×${opts.speedSamples})"
-            binding.tvTesterEstimate.text = est.formatLabel()
+            binding.tvTesterSummary.text = ConfigTesterEngine.formatPlainSummary(
+                uniqueConfigs = dedupe.uniqueItems.size,
+                workers = est.workers,
+                estimatedMaxBytes = est.estimatedMaxBytes
+            ) + dupNote
+        }
+
+        binding.btnTesterGcInfo.setOnClickListener {
+            binding.tvTesterGcHelp.visibility = if (binding.tvTesterGcHelp.visibility == View.VISIBLE) {
+                View.GONE
+            } else {
+                View.VISIBLE
+            }
         }
 
         binding.sliderTesterWorkers.value = selectedWorkers.toFloat()
@@ -352,6 +362,11 @@ object ConfigTesterDialog {
                 tvName.text = item.name
                 val dpiPart = item.dpiLabel?.takeIf { it.isNotBlank() && it != "Off" }?.let { " • $it" }.orEmpty()
                 if (item.alive) {
+                    val isBest = item.rank == 1
+                    itemView.setBackgroundColor(
+                        if (isBest) ContextCompat.getColor(ctx, R.color.accent_primary_container)
+                        else android.graphics.Color.TRANSPARENT
+                    )
                     val lat = item.latencyMs?.let { "${it} ms" } ?: "-"
                     val stab = "${(item.stabilityRatio * 100).toInt()}%"
                     tvMeta.text = "${item.protocol} • $lat • stab $stab$dpiPart"
@@ -361,13 +376,14 @@ object ConfigTesterDialog {
                     tvRank.setTextColor(
                         ContextCompat.getColor(
                             ctx,
-                            if (item.rank == 1) R.color.accent_primary else R.color.text_primary
+                            if (isBest) R.color.accent_primary else R.color.text_primary
                         )
                     )
                     itemView.alpha = 1f
                     itemView.isEnabled = true
                     itemView.setOnClickListener { onClick(item) }
                 } else {
+                    itemView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     tvMeta.text = "${item.protocol} • ${item.livenessError ?: "dead"}$dpiPart"
                     tvScore.text = "FAIL"
                     tvScore.setTextColor(ContextCompat.getColor(ctx, R.color.error_text))

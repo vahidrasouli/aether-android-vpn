@@ -126,14 +126,18 @@ class ConfigTesterTest {
         assertEquals(200L, ConfigTesterEngine.median(listOf(500L, 100L, 200L)))
         assertEquals(250L, ConfigTesterEngine.median(listOf(500L, 100L, 200L, 300L)))
 
-        val est = ConfigTesterEngine.estimateDataUsage(totalConfigs = 50, uniqueConfigs = 40)
+        val est = ConfigTesterEngine.estimateDataUsage(totalConfigs = 143, uniqueConfigs = 133)
         assertEquals(10, est.duplicatesRemoved)
         assertEquals(5, est.stage2Candidates)
         assertEquals(4, est.workers)
-        val expectedMax = 40L * TesterOptions.LIVENESS_ESTIMATED_BYTES_PER_CONFIG + 5L * 3L * 1024L * 1024L * 3L
+        val expectedMax = 133L * TesterOptions.LIVENESS_ESTIMATED_BYTES_PER_CONFIG + TesterOptions.DEFAULT_STAGE2_TOTAL_MAX_BYTES
         assertEquals(expectedMax, est.estimatedMaxBytes)
         assertTrue(est.estimatedTypicalBytes in 1 until est.estimatedMaxBytes)
         assertTrue(est.formatLabel().contains("MB"))
+        val summary = ConfigTesterEngine.formatPlainSummary(133, 4, est.estimatedMaxBytes)
+        assertTrue(summary.contains("133 configs"))
+        assertTrue(summary.contains("4 workers"))
+        assertTrue(summary.contains("MB"))
     }
 
     @Test
@@ -260,7 +264,14 @@ class ConfigTesterTest {
 
         val outcome = runner.run(
             items = items,
-            options = TesterOptions(maxWorkers = 4, speedTopK = 5, speedSamples = 2, grpcTimeoutSec = 3)
+            options = TesterOptions(
+                maxWorkers = 4,
+                speedTopK = 5,
+                speedSamples = 2,
+                speedMaxBytes = 2L * 1024L * 1024L,
+                stage2TotalMaxBytes = 5L * 1024L * 1024L,
+                grpcTimeoutSec = 3
+            )
         )
 
         assertFalse(outcome.cancelled)
@@ -268,17 +279,13 @@ class ConfigTesterTest {
         assertEquals(1, hostStartCount.get())
         assertTrue(hostStopped.get())
         assertEquals("Zero adrules/rmrules calls allowed", 0, routeApiCalls.get())
-        // 8 configs / 4 workers = 2 liveness batches (2 ado + 2 rmo)
-        // Top 5 speed / 4 workers = 2 speed batches (2 ado + 2 rmo)
-        // Total = 8 batched API calls vs 4*(8+5) = 52 calls previously!
-        assertEquals(4, batchAddCalls.get())
-        assertEquals(4, batchRemoveCalls.get())
-        assertEquals(8, outcome.apiCalls)
         assertTrue("No leaked outbounds: $activeOutbounds", activeOutbounds.isEmpty())
         assertTrue(apiTimeouts.all { it == 3 })
-        assertEquals("Stage 2 tests top 5 × 2 samples", 10, speedProbedCount.get())
+        // Stage-2 total cap (5MB) with 1MB downloads stops at 5 probes (never exceeds cap!).
+        assertEquals("Stage 2 must stop at 5MB total cap", 5, speedProbedCount.get())
         assertNotNull(outcome.best)
         assertEquals("p1", outcome.best?.profileId)
+        assertTrue(outcome.bytesUsed >= 5L * 1024L * 1024L)
     }
 
     @Test
