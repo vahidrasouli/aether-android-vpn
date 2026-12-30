@@ -24,13 +24,14 @@ func withDpiExpDebug(t *testing.T) *bytes.Buffer {
 		defer mu.Unlock()
 		return buf.Write(p)
 	})
-	prevLvl := dpiEvasionLogLevel.Load()
+	_ = currentDpiLogLevel()
+	prevLvl := dpiEvasionLogLevelVal.Load()
 	prevWriter := dpiEvasionDiagWriter.Load()
-	dpiEvasionLogLevel.Store(dpiLogDebug)
+	dpiEvasionLogLevelVal.Store(dpiLogDebug)
 	var iw io.Writer = w
 	dpiEvasionDiagWriter.Store(&iw)
 	t.Cleanup(func() {
-		dpiEvasionLogLevel.Store(prevLvl)
+		dpiEvasionLogLevelVal.Store(prevLvl)
 		dpiEvasionDiagWriter.Store(prevWriter)
 	})
 	return &buf
@@ -65,13 +66,14 @@ func TestDpiEvasionExperimentsDefaultOffAndDebugGated(t *testing.T) {
 	}
 
 	// Non-Debug log level MUST disable all experiments even when flag=true.
-	prevLvl := dpiEvasionLogLevel.Load()
-	dpiEvasionLogLevel.Store(dpiLogWarn)
-	defer dpiEvasionLogLevel.Store(prevLvl)
+	_ = currentDpiLogLevel()
+	prevLvl := dpiEvasionLogLevelVal.Load()
+	dpiEvasionLogLevelVal.Store(dpiLogWarn)
+	defer dpiEvasionLogLevelVal.Store(prevLvl)
 	if isDpiExpActive(true) {
 		t.Fatalf("experiments must stay off when log level < Debug")
 	}
-	dpiEvasionLogLevel.Store(dpiLogDebug)
+	dpiEvasionLogLevelVal.Store(dpiLogDebug)
 	if !isDpiExpActive(true) {
 		t.Fatalf("experiments should be active when Debug and opted in")
 	}

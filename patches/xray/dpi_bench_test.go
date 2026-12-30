@@ -87,9 +87,10 @@ func BenchmarkDpiEvasionClientHelloParse(b *testing.B) {
 
 func BenchmarkDpiEvasionExpDialRaceColdStart(b *testing.B) {
 	r := newDpiExpDialRace()
-	prevLvl := dpiEvasionLogLevel.Load()
-	dpiEvasionLogLevel.Store(dpiLogDebug)
-	defer dpiEvasionLogLevel.Store(prevLvl)
+	_ = currentDpiLogLevel()
+	prevLvl := dpiEvasionLogLevelVal.Load()
+	dpiEvasionLogLevelVal.Store(dpiLogDebug)
+	defer dpiEvasionLogLevelVal.Store(prevLvl)
 	dialFn := func(ctx context.Context, addr string) (net.Conn, error) {
 		return nil, nil
 	}
@@ -102,9 +103,10 @@ func BenchmarkDpiEvasionExpDialRaceColdStart(b *testing.B) {
 
 func BenchmarkDpiEvasionExpReusePool(b *testing.B) {
 	pool := newDpiExpReusePool(5 * time.Second)
-	prevLvl := dpiEvasionLogLevel.Load()
-	dpiEvasionLogLevel.Store(dpiLogWarn)
-	defer dpiEvasionLogLevel.Store(prevLvl)
+	_ = currentDpiLogLevel()
+	prevLvl := dpiEvasionLogLevelVal.Load()
+	dpiEvasionLogLevelVal.Store(dpiLogWarn)
+	defer dpiEvasionLogLevelVal.Store(prevLvl)
 	now := time.Now()
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -143,13 +145,14 @@ func BenchmarkDpiEvasionExpKernelDrain(b *testing.B) {
 		b.Fatal(err)
 	}
 	k := &dpiExpKernelDrain{}
-	prevLvl := dpiEvasionLogLevel.Load()
+	_ = currentDpiLogLevel()
+	prevLvl := dpiEvasionLogLevelVal.Load()
 	prevWriter := dpiEvasionDiagWriter.Load()
 	var discard io.Writer = io.Discard
 	dpiEvasionDiagWriter.Store(&discard)
-	dpiEvasionLogLevel.Store(dpiLogDebug)
+	dpiEvasionLogLevelVal.Store(dpiLogDebug)
 	defer func() {
-		dpiEvasionLogLevel.Store(prevLvl)
+		dpiEvasionLogLevelVal.Store(prevLvl)
 		dpiEvasionDiagWriter.Store(prevWriter)
 	}()
 	b.ReportAllocs()
