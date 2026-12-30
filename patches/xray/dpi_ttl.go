@@ -1928,6 +1928,7 @@ func resetDpiEvasionCaches() {
 	dpiEvasionPlanner.reset()
 	dpiEvasionDecoyPool.reset()
 	dpiEvasionPrewarmPool.clearAll("net_change")
+	dpiEvasionExpReusePool.clearAll("net_change")
 	dpiEvasionDnsCacheMu.Lock()
 	clear(dpiEvasionDnsCache)
 	dpiEvasionDnsCacheMu.Unlock()

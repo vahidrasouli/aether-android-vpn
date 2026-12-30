@@ -465,6 +465,14 @@ func dialDpiEvasionTCP(ctx context.Context, dialAddr, dpiSpec string, dialFn fun
 	if splitErr != nil {
 		host = dialAddr
 	}
+	if isDpiExpActive(cfg.tuning.expReuse) {
+		if reused, ok := dpiEvasionExpReusePool.take(cfg.tuning.expReuse, netKey, host, dialAddr, dpiSpec, epoch, time.Now()); ok {
+			if dc, ok := reused.(*decoySniConn); ok {
+				dc.fromPrewarm.Store(true)
+			}
+			return reused, nil
+		}
+	}
 	if pooled, ok := dpiEvasionPrewarmPool.take(netKey, host, dialAddr, dpiSpec, epoch, time.Now()); ok {
 		dpiEvasionPrewarmPool.registerDialer(netKey, host, dialAddr, dpiSpec, epoch, dialFn)
 		if dc, ok := pooled.(*decoySniConn); ok {
@@ -473,7 +481,16 @@ func dialDpiEvasionTCP(ctx context.Context, dialAddr, dpiSpec string, dialFn fun
 		// Do NOT auto-refill on pool hit; refill only after worked() on a fresh conn.
 		return pooled, nil
 	}
-	conn, err := dialFn(ctx, dialAddr)
+	var conn net.Conn
+	var err error
+	if isDpiExpActive(cfg.tuning.expDialRace) {
+		_, iface, netType := currentNetContext()
+		pKey := makePlannerKey(iface, netType, host, false)
+		state, decoyFailed := dpiEvasionPlanner.decoyFailureState(pKey)
+		conn, _, err = dpiEvasionExpDialRace.dial(ctx, cfg.tuning.expDialRace, host, dialAddr, state, decoyFailed, dialFn)
+	} else {
+		conn, err = dialFn(ctx, dialAddr)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1431,6 +1448,7 @@ func (c *decoySniConn) recordShortConfirmedClose(att *decoyAttempt, durMs, rx, t
 	if c.sslFailLogged.CompareAndSwap(false, true) {
 		resetAdaptiveSettleForKey(currentSettleKey(att.drop))
 		dpiEvasionPrewarmPool.onSSLFail(currentCacheNetKey(), att.host)
+		dpiEvasionExpReusePool.onSSLFail(currentCacheNetKey(), att.host)
 		logDpiEvasionThrottled("ssl-fail",
 			"tcp=%v sni=%s drop=%s ttl=%d rx=%d tx=%d dur_ms=%d %s",
 			c.RemoteAddr(), att.sni, att.drop, att.ttl, rx, tx, durMs,
@@ -1556,6 +1574,7 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 	}
 	resetAdaptiveSettleForKey(currentSettleKey(att.drop))
 	dpiEvasionPrewarmPool.onSSLFail(currentCacheNetKey(), att.host)
+	dpiEvasionExpReusePool.onSSLFail(currentCacheNetKey(), att.host)
 	if c.method != "hex" && c.allowFallback && !c.isForcedStrategy() && att.sni != "" {
 		if errClass == "alert" || errClass == "reset" || (errClass == "eof" && rx == 0) {
 			dpiEvasionDecoyPool.recordFailure(currentDecoyPoolKey(att.host), att.sni)

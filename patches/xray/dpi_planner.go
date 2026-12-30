@@ -524,6 +524,31 @@ func (p *dpiPlanner) isCoolingDown(key, strategy string) bool {
 	return s.inCooldown(now)
 }
 
+// decoyFailureState reports whether decoy has recorded a failure (not merely
+// a cold start or short clean close) for key, returning plannerStateEscalation
+// when escalation-only experiments (such as bounded dial race) are eligible.
+func (p *dpiPlanner) decoyFailureState(key string) (plannerState, bool) {
+	if p == nil || key == "" {
+		return plannerStateColdStart, false
+	}
+	now := p.now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b, ok := p.entries[key]
+	if !ok {
+		return plannerStateColdStart, false
+	}
+	s, ok := b.strategies[plannerStrategyDecoy]
+	if !ok {
+		return plannerStateColdStart, false
+	}
+	p.decayLocked(s, now)
+	if s.fails > plannerScoreEpsilon || s.stallFails > plannerScoreEpsilon {
+		return plannerStateEscalation, true
+	}
+	return plannerStateColdStart, false
+}
+
 func ladderIndex(ladder []string, strategy string) int {
 	for i, s := range ladder {
 		if s == strategy {

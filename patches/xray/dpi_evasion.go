@@ -320,6 +320,10 @@ type dpiEvasionTuning struct {
 	shardDelayMaxMs  int
 	shardBudgetMs    int
 	shardMaxSegments int
+	// Debug-gated, default-off experimental flags (prewarm_max stays user tuning).
+	expDialRace    bool
+	expReuse       bool
+	expKernelDrain bool
 }
 
 func defaultDpiEvasionTuning() dpiEvasionTuning {
@@ -481,12 +485,29 @@ func applyDpiEvasionTuningKV(t dpiEvasionTuning, kv map[string]string) dpiEvasio
 	if n, ok := parseInt("shard_max_segments"); ok {
 		t.shardMaxSegments = clampInt(n, dpiShardMaxSegsLo, dpiShardMaxSegsHi)
 	}
+	parseBool := func(key string) (bool, bool) {
+		raw, ok := kv[key]
+		if !ok || raw == "" {
+			return false, false
+		}
+		v := strings.ToLower(strings.TrimSpace(raw))
+		return v == "1" || v == "true" || v == "yes" || v == "on", true
+	}
+	if b, ok := parseBool("exp_race"); ok {
+		t.expDialRace = b
+	}
+	if b, ok := parseBool("exp_reuse"); ok {
+		t.expReuse = b
+	}
+	if b, ok := parseBool("exp_kdrain"); ok {
+		t.expKernelDrain = b
+	}
 	return clampDpiEvasionTuning(t)
 }
 
 func formatEffectiveDpiTuning(cid uint64, t dpiEvasionTuning) string {
 	ct := clampDpiEvasionTuning(t)
-	return fmt.Sprintf(
+	base := fmt.Sprintf(
 		"cid=%d settle_floor_ms=%d settle_rtt_pct=%d burst_rx=%d burst_tx=%d sustained_rx=%d sustained_tx=%d prewarm_max=%d prewarm_idle_s=%d force_strategy=%s shard_chunk_min=%d shard_chunk_max=%d shard_delay_min_ms=%d shard_delay_max_ms=%d shard_budget_ms=%d shard_max_segments=%d",
 		cid,
 		int(ct.settleFloor/time.Millisecond),
@@ -505,6 +526,11 @@ func formatEffectiveDpiTuning(cid uint64, t dpiEvasionTuning) string {
 		ct.shardBudgetMs,
 		ct.shardMaxSegments,
 	)
+	if ct.expDialRace || ct.expReuse || ct.expKernelDrain {
+		return fmt.Sprintf("%s exp_race=%t exp_reuse=%t exp_kdrain=%t",
+			base, ct.expDialRace, ct.expReuse, ct.expKernelDrain)
+	}
+	return base
 }
 
 type dpiEvasionConfig struct {

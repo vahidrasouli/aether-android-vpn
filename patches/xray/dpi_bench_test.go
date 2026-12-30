@@ -2,7 +2,13 @@
 
 package internet
 
-import "testing"
+import (
+	"context"
+	"io"
+	"net"
+	"testing"
+	"time"
+)
 
 func BenchmarkDpiEvasionPlannerDecision(b *testing.B) {
 	dc := newTTLCache(dpiEvasionDropCacheMax)
@@ -77,4 +83,78 @@ func BenchmarkDpiEvasionClientHelloParse(b *testing.B) {
 			}
 		}
 	})
+}
+
+func BenchmarkDpiEvasionExpDialRaceColdStart(b *testing.B) {
+	r := newDpiExpDialRace()
+	prevLvl := dpiEvasionLogLevel.Load()
+	dpiEvasionLogLevel.Store(dpiLogDebug)
+	defer dpiEvasionLogLevel.Store(prevLvl)
+	dialFn := func(ctx context.Context, addr string) (net.Conn, error) {
+		return nil, nil
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _, _ = r.dial(context.Background(), false, "198.51.100.1", "198.51.100.1:443", plannerStateColdStart, false, dialFn)
+	}
+}
+
+func BenchmarkDpiEvasionExpReusePool(b *testing.B) {
+	pool := newDpiExpReusePool(5 * time.Second)
+	prevLvl := dpiEvasionLogLevel.Load()
+	dpiEvasionLogLevel.Store(dpiLogWarn)
+	defer dpiEvasionLogLevel.Store(prevLvl)
+	now := time.Now()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _ = pool.take(false, "wlan0|wifi", "198.51.100.1", "198.51.100.1:443", "dns.auto.chatgpt.com", 1, now)
+	}
+}
+
+func BenchmarkDpiEvasionExpKernelDrain(b *testing.B) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		buf := make([]byte, 256)
+		for {
+			if _, err := conn.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	cli, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer cli.Close()
+	sc := unwrapSyscallConn(cli)
+	raw, err := sc.SyscallConn()
+	if err != nil {
+		b.Fatal(err)
+	}
+	k := &dpiExpKernelDrain{}
+	prevLvl := dpiEvasionLogLevel.Load()
+	prevWriter := dpiEvasionDiagWriter.Load()
+	var discard io.Writer = io.Discard
+	dpiEvasionDiagWriter.Store(&discard)
+	dpiEvasionLogLevel.Store(dpiLogDebug)
+	defer func() {
+		dpiEvasionLogLevel.Store(prevLvl)
+		dpiEvasionDiagWriter.Store(prevWriter)
+	}()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _ = k.wait(true, raw, 10*time.Millisecond, 5*time.Millisecond, time.Now(), time.Now().Add(time.Second), nil, tcpBaseline{}, false, 0)
+	}
 }

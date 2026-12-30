@@ -186,7 +186,13 @@ func sendDecoyAndSwapCtxWithTuning(extDeadline time.Time, isClosed func() bool, 
 	tPost := time.Now()
 	err = buf.send(raw)
 	if err == nil {
-		okFlush, flushErr := waitDecoyFlushedWithBaselineDeadline(raw, settle, pollCap, tPost, extDeadline, isClosed, base, hasBase, len(decoyPart))
+		var okFlush bool
+		var flushErr error
+		if isDpiExpActive(tuning.expKernelDrain) {
+			okFlush, flushErr = dpiEvasionExpKernelDrain.wait(tuning.expKernelDrain, raw, settle, pollCap, tPost, extDeadline, isClosed, base, hasBase, len(decoyPart))
+		} else {
+			okFlush, flushErr = waitDecoyFlushedWithBaselineDeadline(raw, settle, pollCap, tPost, extDeadline, isClosed, base, hasBase, len(decoyPart))
+		}
 		if !okFlush {
 			buf.discard = true
 			if flushErr != nil {
