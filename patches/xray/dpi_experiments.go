@@ -146,13 +146,14 @@ func (r *dpiExpDialRace) dial(
 	// with the winning connection while still closing any late loser conn cleanly.
 	if received < limit {
 		remaining := limit - received
+		// Account for cancelled loser overhead immediately so Debug log & counters are accurate at return.
+		r.counters.wastedBytes.Add(int64(remaining) * dpiExpRaceCancelledWasteBytes)
 		go func() {
 			for i := 0; i < remaining; i++ {
 				res := <-resCh
 				if res.conn != nil {
 					_ = res.conn.Close()
 				}
-				r.counters.wastedBytes.Add(dpiExpRaceCancelledWasteBytes)
 			}
 			wg.Wait()
 			cancel()

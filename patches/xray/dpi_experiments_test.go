@@ -301,6 +301,7 @@ func TestDpiEvasionExpKernelDrainPrototype(t *testing.T) {
 	if werr != nil || !ok {
 		t.Fatalf("expected kernel drain success on loopback, got ok=%t err=%v", ok, werr)
 	}
+	_ = cli.Close()
 	<-srvDone
 
 	att, wins, _ := k.counters.snapshot()
