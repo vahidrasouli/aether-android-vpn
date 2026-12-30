@@ -1,0 +1,514 @@
+22:14:09.284 [HYBRID][TUNNEL] [Chain] TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (tcp+tls)
+22:14:09.325 [XRAY][DPI_EVASION] [Xray] Starting xray-core on 127.0.0.1:1825 [dpiEvasion=Decoy SNI (chatgpt.com, swap, TTL 10, DNS redirect)] [iface=wlan0 netType=wifi epoch=1]
+22:14:09.492 [XRAY][XRAY] [Xray] Xray 26.12.22 (Xray, Penetrates Everything.) 26.12.22 (go1.27.5 android/arm64)
+22:14:09.494 [XRAY][XRAY] [Xray] A unified platform for anti-censorship.
+22:14:09.497 [XRAY][XRAY] [Xray] 2026/12/30 21:14:09.496073 [Info] infra/conf/serial: Reading config: &{Name:/data/user/0/io.aethervpn.android/files/xray/xray-config.json Format:json}
+22:14:09.513 [XRAY][XRAY] [Xray] 2026/12/30 21:14:09.512771 [Debug] app/log: Logger started
+22:14:09.543 [XRAY][XRAY] [Xray] 2026/12/30 21:14:09.542471 [Info] transport/internet/raw: listening tcp on 127.0.0.1:1825
+22:14:09.545 [XRAY][XRAY] [Xray] 2026/12/30 21:14:09.543224 [Warning] core: Xray 26.12.22 started
+22:14:09.649 [XRAY][XRAY] [Xray] Ready on 127.0.0.1:1825
+22:14:09.650 [XRAY][ERROR] [Xray] 2026/12/30 21:14:09.649455 [Info] [3613195848] app/proxyman/inbound: connection ends > proxy/socks: failed to read request > proxy/socks: failed to read request > EOF
+22:14:09.651 [XRAY][ERROR] [Xray] 2026/12/30 21:14:09.649302 from tcp:127.0.0.1:38880 rejected  proxy/socks: failed to read request > EOF
+22:14:09.656 [APP][TUNNEL] [Tunnel] HEV mapdns active (198.18.0.2:53)
+22:14:09.660 [APP][TUNNEL] [Tunnel] Per-app routing before establish(): mode=ALL_APPS, selfExcluded=true
+22:14:09.661 [APP][TUNNEL] [Tunnel] Split tunnel: All apps (self io.aethervpn.android excluded)
+22:14:09.908 [APP][TUNNEL] [Tunnel] HEV config (Xray Only): mtu=1500 (cellular=false), tcpBuf=262144, socks=127.0.0.1:1825, mapdns=true
+22:14:09.959 [XRAY][XRAY] [Xray] 2026/12/30 21:14:09.958325 [Info] [506005805] proxy/socks: TCP Connect request to tcp:1.1.1.1:443
+22:14:09.969 [XRAY][XRAY] [Xray] 2026/12/30 21:14:09.967751 [Info] [506005805] app/dispatcher: sniffed domain: cloudflare.com
+22:14:09.976 [XRAY][XRAY] [Xray] 2026/12/30 21:14:09.967869 [Info] [506005805] app/dispatcher: default route for tcp:cloudflare.com:443
+22:14:09.991 [XRAY][XRAY] [Xray] 2026/12/30 21:14:09.967913 from tcp:127.0.0.1:38882 accepted tcp:1.1.1.1:443 [socks-in >> proxy]
+22:14:09.995 [XRAY][XRAY] [Xray] 2026/12/30 21:14:09.972478 [Debug] [506005805] transport/internet/splithttp: XMUX: creating xmuxClient because xmuxClients is empty
+22:14:10.007 [XRAY][XRAY] [Xray] 2026/12/30 21:14:09.998384 [Info] [506005805] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:14:10.010 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.000278 [Debug] [506005805] transport/internet: dialing to tcp:188.114.99.0:443
+22:14:10.013 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=loaded-spec epoch=0 iface=wlan0 loaded mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=auto strict=false dns_redirect=true
+22:14:10.150 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 iface=wlan0 dns-redirect target=188.114.99.0:443 resolved=172.64.155.209:443 sni=chatgpt.com
+22:14:10.208 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=planner epoch=0 iface=wlan0 key=a7782510 chosen=decoy reason=cold_start cooldowns=0
+22:14:10.211 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=172.64.155.209 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached
+22:14:10.213 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=decoy-pool epoch=0 iface=wlan0 cid=1 host=172.64.155.209 chosen_sni=chatgpt.com user_sni=chatgpt.com auto=false reason=user_sni fp=http11_x25519
+22:14:10.232 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=wlan0 cid=1 ip=172.64.155.209:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl cfg_drop=auto
+22:14:10.240 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=tuning epoch=0 iface=wlan0 cid=1 settle_floor_ms=10 settle_rtt_pct=10 burst_rx=16384 burst_tx=4096 sustained_rx=4096 sustained_tx=2048 prewarm_max=0 prewarm_idle_s=5 force_strategy=auto shard_chunk_min=3 shard_chunk_max=8 shard_delay_min_ms=2 shard_delay_max_ms=8 shard_budget_ms=100 shard_max_segments=128
+22:14:10.259 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=stream epoch=0 iface=wlan0 event=complete bytes=1964 records=1 collect_ms=0 reason=ok
+22:14:10.269 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=coverage epoch=0 iface=wlan0 ech=true outer_sni=true reason=ech_outer action=decoy
+22:14:10.276 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=wlan0 swap_ms=11 settle_ms=10 settle_capped=false rtt_ms=70 pre_ms=1 post_ms=10 wmem_ms=1
+22:14:10.279 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=wlan0 fired cid=1 tcp=172.64.155.209:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl path=memfd+ttl real_bytes=1964 swap_ms=11 settle_ms=10
+22:14:10.285 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.247431 [Info] [3322018507] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+22:14:10.286 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.255636 [Info] [3322018507] app/dispatcher: sniffed domain: mtalk.google.com
+22:14:10.287 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.255741 [Info] [3322018507] app/dispatcher: default route for tcp:mtalk.google.com:5228
+22:14:10.288 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.255817 from tcp:127.0.0.1:38902 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+22:14:10.290 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.257508 [Info] [3322018507] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:14:10.451 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=wlan0 first_rx_ms=226 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+22:14:10.508 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.506770 [Info] [506005805] proxy/vless/outbound: tunneling request to tcp:1.1.1.1:443 via 188.114.99.0:443
+22:14:10.511 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.506883 [Info] [3322018507] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+22:14:10.583 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.582727 [Info] [738028418] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+22:14:10.610 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.609536 [Info] [738028418] app/dispatcher: sniffed domain: mtalk.google.com
+22:14:10.613 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.609670 [Info] [738028418] app/dispatcher: default route for tcp:mtalk.google.com:5228
+22:14:10.618 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.609860 from tcp:127.0.0.1:38908 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+22:14:10.621 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.610070 [Info] [738028418] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:14:10.626 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.611472 [Info] [738028418] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+22:14:10.921 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.920440 [Info] [3126927557] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+22:14:10.925 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.922861 [Info] [3126927557] app/dispatcher: default route for tcp:149.154.167.92:443
+22:14:10.929 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.922973 [Info] [3126927557] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:14:10.933 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.923027 from tcp:127.0.0.1:38912 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+22:14:10.937 [XRAY][XRAY] [Xray] 2026/12/30 21:14:10.924333 [Info] [3126927557] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+22:14:14.008 [XRAY][XRAY] [Xray] 2026/12/30 21:14:14.007268 [Info] [3062340283] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+22:14:14.019 [XRAY][XRAY] [Xray] 2026/12/30 21:14:14.013381 [Info] [3062340283] app/dispatcher: default route for tcp:149.154.167.92:443
+22:14:14.022 [XRAY][XRAY] [Xray] 2026/12/30 21:14:14.013736 from tcp:127.0.0.1:38930 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+22:14:14.025 [XRAY][XRAY] [Xray] 2026/12/30 21:14:14.015154 [Info] [3062340283] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:14:14.035 [XRAY][XRAY] [Xray] 2026/12/30 21:14:14.021952 [Info] [3062340283] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+22:14:14.875 [XRAY][XRAY] [Xray] Connected (Xray Only • Decoy222 🇺🇸 USA | VLESS | XHTTP • TLS 74 | 02acea) | IP=107.148.225.155 | WARP=off | Colo=SJC | 4907ms
+22:14:17.868 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=hops-measured epoch=0 iface=wlan0 host=172.64.155.209 sni=chatgpt.com cfg_ttl=10 measured=14 ceiling=10 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=cached prev_ttl=10
+22:14:17.870 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=hops-measured epoch=0 iface=wlan0 hops host=172.64.155.209 measured=14 eff_ttl=10 mark=0
+22:14:24.565 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.564595 [Info] [1011111635] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+22:14:24.570 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.565601 [Info] [1011111635] app/dispatcher: default route for tcp:149.154.165.136:443
+22:14:24.572 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.566029 from tcp:127.0.0.1:38950 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+22:14:24.575 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.566512 [Info] [1011111635] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:14:24.578 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.567291 [Info] [1011111635] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+22:14:24.603 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.602179 [Info] [1842112690] proxy/socks: TCP Connect request to tcp:91.108.56.195:443
+22:14:24.606 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.603467 [Info] [1842112690] app/dispatcher: default route for tcp:91.108.56.195:443
+22:14:24.609 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.603572 [Info] [1842112690] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:14:24.612 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.603658 from tcp:127.0.0.1:38954 accepted tcp:91.108.56.195:443 [socks-in >> proxy]
+22:14:24.615 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.604042 [Info] [1842112690] proxy/vless/outbound: tunneling request to tcp:91.108.56.195:443 via 188.114.99.0:443
+22:14:24.629 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.628478 [Info] [1323591431] proxy/socks: TCP Connect request to tcp:149.154.167.222:443
+22:14:24.637 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.632871 [Info] [1323591431] app/dispatcher: default route for tcp:149.154.167.222:443
+22:14:24.639 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.632984 [Info] [2098698996] proxy/socks: TCP Connect request to tcp:149.154.165.136:443
+22:14:24.641 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.633083 from tcp:127.0.0.1:38960 accepted tcp:149.154.167.222:443 [socks-in >> proxy]
+22:14:24.644 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.633213 [Info] [1323591431] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:14:24.647 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.633646 [Info] [1323591431] proxy/vless/outbound: tunneling request to tcp:149.154.167.222:443 via 188.114.99.0:443
+22:14:24.649 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.633706 [Info] [2098698996] app/dispatcher: default route for tcp:149.154.165.136:443
+22:14:24.652 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.633726 [Info] [2098698996] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:14:24.654 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.633975 from tcp:127.0.0.1:38962 accepted tcp:149.154.165.136:443 [socks-in >> proxy]
+22:14:24.657 [XRAY][XRAY] [Xray] 2026/12/30 21:14:24.634463 [Info] [2098698996] proxy/vless/outbound: tunneling request to tcp:149.154.165.136:443 via 188.114.99.0:443
+22:15:14.262 [XRAY][XRAY] [Xray] 2026/12/30 21:15:14.260992 [Info] [528791428] proxy/socks: TCP Connect request to tcp:www.googleapis.com:443
+22:15:14.266 [XRAY][XRAY] [Xray] 2026/12/30 21:15:14.262125 [Info] [528791428] app/dispatcher: sniffed domain: www.googleapis.com
+22:15:14.268 [XRAY][XRAY] [Xray] 2026/12/30 21:15:14.262227 [Info] [528791428] app/dispatcher: default route for tcp:www.googleapis.com:443
+22:15:14.271 [XRAY][XRAY] [Xray] 2026/12/30 21:15:14.262438 from tcp:127.0.0.1:38990 accepted tcp:www.googleapis.com:443 [socks-in >> proxy]
+22:15:14.273 [XRAY][XRAY] [Xray] 2026/12/30 21:15:14.262739 [Debug] [528791428] transport/internet/splithttp: XMUX: creating xmuxClient because maxConcurrency was hit, xmuxClients = 1
+22:15:14.276 [XRAY][XRAY] [Xray] 2026/12/30 21:15:14.263030 [Info] [528791428] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:15:14.279 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=INFO comp=dns-redirect epoch=0 iface=wlan0 dns-redirect target=188.114.99.0:443 resolved=172.64.155.209:443 sni=chatgpt.com
+22:15:14.282 [XRAY][XRAY] [Xray] 2026/12/30 21:15:14.264605 [Debug] [528791428] transport/internet: dialing to tcp:188.114.99.0:443
+22:15:14.313 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=planner epoch=0 iface=wlan0 key=a7782510 chosen=decoy reason=cold_start cooldowns=0
+22:15:14.315 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=ttl-pick epoch=0 iface=wlan0 host=172.64.155.209 sni=chatgpt.com drop=ttl cfg_ttl=10 measured=14 ceiling=12 cached_ttl=10 eof_fails=0 final_eff_ttl=10 src=measured
+22:15:14.318 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=decoy-pool epoch=0 iface=wlan0 cid=2 host=172.64.155.209 chosen_sni=chatgpt.com user_sni=chatgpt.com auto=false reason=user_sni fp=h2_http11_x25519
+22:15:14.321 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=wrap-decoy epoch=0 iface=wlan0 cid=2 ip=172.64.155.209:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl cfg_drop=auto
+22:15:14.324 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=tuning epoch=0 iface=wlan0 cid=2 settle_floor_ms=10 settle_rtt_pct=10 burst_rx=16384 burst_tx=4096 sustained_rx=4096 sustained_tx=2048 prewarm_max=0 prewarm_idle_s=5 force_strategy=auto shard_chunk_min=3 shard_chunk_max=8 shard_delay_min_ms=2 shard_delay_max_ms=8 shard_budget_ms=100 shard_max_segments=128
+22:15:14.328 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=stream epoch=0 iface=wlan0 event=complete bytes=1932 records=1 collect_ms=0 reason=ok
+22:15:14.331 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=coverage epoch=0 iface=wlan0 ech=true outer_sni=true reason=ech_outer action=decoy
+22:15:14.334 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=swap-timing epoch=0 iface=wlan0 swap_ms=10 settle_ms=10 settle_capped=false rtt_ms=52 pre_ms=0 post_ms=10 wmem_ms=0
+22:15:14.336 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=fire-decoy epoch=0 iface=wlan0 fired cid=2 tcp=172.64.155.209:443 mode=decoy_sni method=swap sni=chatgpt.com ttl=10 drop=ttl path=memfd+ttl real_bytes=1932 swap_ms=10 settle_ms=10
+22:15:14.439 [XRAY][DPI_EVASION] [Xray] [DpiEvasion] lvl=DEBUG comp=sh-classify epoch=0 iface=wlan0 first_rx_ms=118 srv_sid_len=32 decoy_sid_len=32 real_sid_len=32 match=real
+22:15:14.504 [XRAY][XRAY] [Xray] 2026/12/30 21:15:14.501356 [Info] [528791428] proxy/vless/outbound: tunneling request to tcp:www.googleapis.com:443 via 188.114.99.0:443
+22:15:19.697 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.696096 [Info] [3181757796] proxy/socks: client UDP connection from udp:127.0.0.1:34288
+22:15:19.700 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.696243 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 1250 bytes
+22:15:19.704 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.696319 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:19.706 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.696367 [Info] [3181757796] app/routing: establishing new connection for udp:android.googleapis.com:443
+22:15:19.709 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.696398 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 1250 bytes
+22:15:19.712 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.696422 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:19.715 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.696446 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 1250 bytes
+22:15:19.718 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.696469 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:19.720 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.696651 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 81 bytes
+22:15:19.723 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.696735 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:19.726 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.698892 [Info] [3181757796] app/dispatcher: sniffed domain: android.googleapis.com
+22:15:19.729 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.699005 [Info] [3181757796] app/dispatcher: taking detour [proxy] for [udp:android.googleapis.com:443]
+22:15:19.731 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.699038 [Info] [3181757796] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:15:19.734 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.699098 from udp:127.0.0.1:34288 accepted udp:android.googleapis.com:443 [socks-in -> proxy]
+22:15:19.737 [XRAY][XRAY] [Xray] 2026/12/30 21:15:19.699687 [Info] [3181757796] proxy/vless/outbound: tunneling request to udp:android.googleapis.com:443 via 188.114.99.0:443
+22:15:20.540 [XRAY][XRAY] [Xray] 2026/12/30 21:15:20.539637 [Debug] [3181757796] proxy/socks: writing back UDP response with 40 bytes
+22:15:21.405 [XRAY][XRAY] [Xray] 2026/12/30 21:15:21.403575 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 1250 bytes
+22:15:21.412 [XRAY][XRAY] [Xray] 2026/12/30 21:15:21.403813 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:22.116 [XRAY][XRAY] [Xray] 2026/12/30 21:15:22.115246 [Debug] [3181757796] proxy/socks: writing back UDP response with 42 bytes
+22:15:22.120 [XRAY][XRAY] [Xray] 2026/12/30 21:15:22.118995 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 1250 bytes
+22:15:22.123 [XRAY][XRAY] [Xray] 2026/12/30 21:15:22.119118 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:22.811 [XRAY][XRAY] [Xray] 2026/12/30 21:15:22.810031 [Info] [2729143518] proxy/socks: TCP Connect request to tcp:149.154.167.222:443
+22:15:22.815 [XRAY][XRAY] [Xray] 2026/12/30 21:15:22.811053 [Info] [2729143518] app/dispatcher: default route for tcp:149.154.167.222:443
+22:15:22.818 [XRAY][XRAY] [Xray] 2026/12/30 21:15:22.811144 [Info] [2729143518] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:15:22.821 [XRAY][XRAY] [Xray] 2026/12/30 21:15:22.811203 from tcp:127.0.0.1:39004 accepted tcp:149.154.167.222:443 [socks-in >> proxy]
+22:15:22.824 [XRAY][XRAY] [Xray] 2026/12/30 21:15:22.811735 [Info] [2729143518] proxy/vless/outbound: tunneling request to tcp:149.154.167.222:443 via 188.114.99.0:443
+22:15:22.958 [XRAY][XRAY] [Xray] 2026/12/30 21:15:22.957390 [Debug] [3181757796] proxy/socks: writing back UDP response with 1250 bytes
+22:15:23.238 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.236709 [Debug] [3181757796] proxy/socks: writing back UDP response with 1250 bytes
+22:15:23.262 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.260831 [Debug] [3181757796] proxy/socks: writing back UDP response with 1250 bytes
+22:15:23.271 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.269175 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 1250 bytes
+22:15:23.277 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.269454 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:23.403 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.400843 [Debug] [3181757796] proxy/socks: writing back UDP response with 294 bytes
+22:15:23.409 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.401319 [Debug] [3181757796] proxy/socks: writing back UDP response with 956 bytes
+22:15:23.416 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.401881 [Debug] [3181757796] proxy/socks: writing back UDP response with 57 bytes
+22:15:23.422 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.410490 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 40 bytes
+22:15:23.425 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.410952 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:23.428 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.411122 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 89 bytes
+22:15:23.433 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.411204 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:23.436 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.411956 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 281 bytes
+22:15:23.438 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.412112 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:23.442 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.414166 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 31 bytes
+22:15:23.447 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.414389 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:23.450 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.421313 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 1246 bytes
+22:15:23.453 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.421421 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:23.456 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.440020 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 537 bytes
+22:15:23.458 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.440125 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:23.544 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.543370 [Debug] [3181757796] proxy/socks: writing back UDP response with 26 bytes
+22:15:23.735 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.733642 [Debug] [3181757796] proxy/socks: writing back UDP response with 121 bytes
+22:15:23.739 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.733786 [Debug] [3181757796] proxy/socks: writing back UDP response with 29 bytes
+22:15:23.743 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.740045 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 31 bytes
+22:15:23.746 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.740157 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:23.842 [XRAY][XRAY] [Xray] 2026/12/30 21:15:23.840520 [Debug] [3181757796] proxy/socks: writing back UDP response with 27 bytes
+22:15:24.481 [XRAY][XRAY] [Xray] 2026/12/30 21:15:24.479024 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 1246 bytes
+22:15:24.489 [XRAY][XRAY] [Xray] 2026/12/30 21:15:24.479254 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:24.905 [XRAY][XRAY] [Xray] 2026/12/30 21:15:24.900536 [Debug] [3181757796] proxy/socks: writing back UDP response with 25 bytes
+22:15:24.911 [XRAY][XRAY] [Xray] 2026/12/30 21:15:24.901263 [Debug] [3181757796] proxy/socks: writing back UDP response with 311 bytes
+22:15:24.917 [XRAY][XRAY] [Xray] 2026/12/30 21:15:24.902311 [Debug] [3181757796] proxy/socks: writing back UDP response with 135 bytes
+22:15:24.922 [XRAY][XRAY] [Xray] 2026/12/30 21:15:24.903915 [Debug] [3181757796] proxy/socks: writing back UDP response with 34 bytes
+22:15:24.928 [XRAY][XRAY] [Xray] 2026/12/30 21:15:24.904072 [Debug] [3181757796] proxy/socks: writing back UDP response with 184 bytes
+22:15:24.935 [XRAY][XRAY] [Xray] 2026/12/30 21:15:24.911129 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 35 bytes
+22:15:24.939 [XRAY][XRAY] [Xray] 2026/12/30 21:15:24.911319 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:24.944 [XRAY][XRAY] [Xray] 2026/12/30 21:15:24.916667 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 31 bytes
+22:15:24.948 [XRAY][XRAY] [Xray] 2026/12/30 21:15:24.916851 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:25.073 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.071155 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 71 bytes
+22:15:25.076 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.071293 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:25.080 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.071360 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 1246 bytes
+22:15:25.083 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.071395 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:25.086 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.071853 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 640 bytes
+22:15:25.090 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.071952 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:25.340 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.338360 [Debug] [3181757796] proxy/socks: writing back UDP response with 24 bytes
+22:15:25.612 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.611170 [Debug] [3181757796] proxy/socks: writing back UDP response with 27 bytes
+22:15:25.619 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.611395 [Debug] [3181757796] proxy/socks: writing back UDP response with 24 bytes
+22:15:25.642 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.640538 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 32 bytes
+22:15:25.647 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.640730 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:25.703 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.700925 [Debug] [3181757796] proxy/socks: writing back UDP response with 97 bytes
+22:15:25.708 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.701506 [Debug] [3181757796] proxy/socks: writing back UDP response with 854 bytes
+22:15:25.713 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.702164 [Debug] [3181757796] proxy/socks: writing back UDP response with 117 bytes
+22:15:25.719 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.707257 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 35 bytes
+22:15:25.723 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.707419 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:25.733 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.732533 [Debug] [3181757796] proxy/socks: send packet to udp:android.googleapis.com:443 with 32 bytes
+22:15:25.737 [XRAY][XRAY] [Xray] 2026/12/30 21:15:25.732709 [Debug] [3181757796] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:15:26.209 [XRAY][XRAY] [Xray] 2026/12/30 21:15:26.207316 [Debug] [3181757796] proxy/socks: writing back UDP response with 24 bytes
+22:15:31.210 [XRAY][XRAY] [Xray] 2026/12/30 21:15:31.209224 [Debug] [3181757796] app/routing: UDP input closed locally > io: read/write on closed pipe
+22:15:31.212 [XRAY][XRAY] [Xray] 2026/12/30 21:15:31.209369 [Info] [3181757796] app/proxyman/inbound: connection ends > read udp 127.0.0.1:44371: use of closed network connection
+22:15:42.237 [XRAY][XRAY] [Xray] 2026/12/30 21:15:42.236313 [Info] [928036013] proxy/socks: TCP Connect request to tcp:149.154.175.56:443
+22:15:42.241 [XRAY][XRAY] [Xray] 2026/12/30 21:15:42.237194 [Info] [928036013] app/dispatcher: default route for tcp:149.154.175.56:443
+22:15:42.245 [XRAY][XRAY] [Xray] 2026/12/30 21:15:42.237278 from tcp:127.0.0.1:39012 accepted tcp:149.154.175.56:443 [socks-in >> proxy]
+22:15:42.248 [XRAY][XRAY] [Xray] 2026/12/30 21:15:42.237329 [Info] [928036013] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:15:42.250 [XRAY][XRAY] [Xray] 2026/12/30 21:15:42.238081 [Info] [928036013] proxy/vless/outbound: tunneling request to tcp:149.154.175.56:443 via 188.114.99.0:443
+22:16:06.409 [XRAY][XRAY] [Xray] 2026/12/30 21:16:06.407924 [Info] [50753827] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+22:16:06.412 [XRAY][XRAY] [Xray] 2026/12/30 21:16:06.408308 [Info] [50753827] app/dispatcher: default route for tcp:149.154.167.92:443
+22:16:06.415 [XRAY][XRAY] [Xray] 2026/12/30 21:16:06.408403 from tcp:127.0.0.1:39026 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+22:16:06.418 [XRAY][XRAY] [Xray] 2026/12/30 21:16:06.408739 [Info] [50753827] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:16:06.421 [XRAY][XRAY] [Xray] 2026/12/30 21:16:06.409359 [Info] [50753827] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+22:16:07.519 [XRAY][ERROR] [Xray] 2026/12/30 21:16:07.516790 [Info] [3126927557] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > write tcp 127.0.0.1:1825->127.0.0.1:38912: write: broken pipe
+22:16:39.623 [XRAY][ERROR] [Xray] 2026/12/30 21:16:39.619878 [Info] [3062340283] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > stream error: stream ID 57; INTERNAL_ERROR; received from peer
+22:16:39.631 [XRAY][ERROR] [Xray] 2026/12/30 21:16:39.620942 [Info] [738028418] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > stream error: stream ID 9; INTERNAL_ERROR; received from peer
+22:16:43.642 [XRAY][XRAY] [Xray] 2026/12/30 21:16:43.641276 [Info] [751018665] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+22:16:43.645 [XRAY][XRAY] [Xray] 2026/12/30 21:16:43.642084 [Info] [751018665] app/dispatcher: default route for tcp:149.154.167.92:443
+22:16:43.648 [XRAY][XRAY] [Xray] 2026/12/30 21:16:43.642160 [Info] [751018665] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:16:43.651 [XRAY][XRAY] [Xray] 2026/12/30 21:16:43.642227 from tcp:127.0.0.1:39066 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+22:16:43.654 [XRAY][XRAY] [Xray] 2026/12/30 21:16:43.643098 [Info] [751018665] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+22:16:44.875 [XRAY][XRAY] [Xray] 2026/12/30 21:16:44.874527 [Info] [2882246418] proxy/socks: TCP Connect request to tcp:mtalk.google.com:5228
+22:16:44.898 [XRAY][XRAY] [Xray] 2026/12/30 21:16:44.896137 [Info] [2882246418] app/dispatcher: sniffed domain: mtalk.google.com
+22:16:44.901 [XRAY][XRAY] [Xray] 2026/12/30 21:16:44.896278 [Info] [2882246418] app/dispatcher: default route for tcp:mtalk.google.com:5228
+22:16:44.904 [XRAY][XRAY] [Xray] 2026/12/30 21:16:44.896362 from tcp:127.0.0.1:39070 accepted tcp:mtalk.google.com:5228 [socks-in >> proxy]
+22:16:44.907 [XRAY][XRAY] [Xray] 2026/12/30 21:16:44.896611 [Info] [2882246418] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:16:44.910 [XRAY][XRAY] [Xray] 2026/12/30 21:16:44.897078 [Info] [2882246418] proxy/vless/outbound: tunneling request to tcp:mtalk.google.com:5228 via 188.114.99.0:443
+22:17:01.720 [XRAY][XRAY] [Xray] 2026/12/30 21:17:01.718253 [Info] [1855977636] proxy/socks: TCP Connect request to tcp:149.154.167.92:443
+22:17:01.729 [XRAY][XRAY] [Xray] 2026/12/30 21:17:01.718947 [Info] [1855977636] app/dispatcher: default route for tcp:149.154.167.92:443
+22:17:01.737 [XRAY][XRAY] [Xray] 2026/12/30 21:17:01.719154 from tcp:127.0.0.1:39080 accepted tcp:149.154.167.92:443 [socks-in >> proxy]
+22:17:01.742 [XRAY][XRAY] [Xray] 2026/12/30 21:17:01.721395 [Info] [1855977636] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:17:01.748 [XRAY][XRAY] [Xray] 2026/12/30 21:17:01.721931 [Info] [1855977636] proxy/vless/outbound: tunneling request to tcp:149.154.167.92:443 via 188.114.99.0:443
+22:17:41.379 [XRAY][ERROR] [Xray] 2026/12/30 21:17:41.378276 [Info] [528791428] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > stream error: stream ID 1; INTERNAL_ERROR; received from peer
+22:18:17.809 [XRAY][XRAY] [Xray] 2026/12/30 21:18:17.806718 [Info] [2141868166] proxy/socks: TCP Connect request to tcp:xgapromomanager-pa.googleapis.com:443
+22:18:17.812 [XRAY][XRAY] [Xray] 2026/12/30 21:18:17.807537 [Info] [2141868166] app/dispatcher: sniffed domain: xgapromomanager-pa.googleapis.com
+22:18:17.815 [XRAY][XRAY] [Xray] 2026/12/30 21:18:17.807627 [Info] [2141868166] app/dispatcher: default route for tcp:xgapromomanager-pa.googleapis.com:443
+22:18:17.819 [XRAY][XRAY] [Xray] 2026/12/30 21:18:17.807662 [Info] [2141868166] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:18:17.822 [XRAY][XRAY] [Xray] 2026/12/30 21:18:17.807678 from tcp:127.0.0.1:39122 accepted tcp:xgapromomanager-pa.googleapis.com:443 [socks-in >> proxy]
+22:18:17.827 [XRAY][XRAY] [Xray] 2026/12/30 21:18:17.808520 [Info] [2141868166] proxy/vless/outbound: tunneling request to tcp:xgapromomanager-pa.googleapis.com:443 via 188.114.99.0:443
+22:18:18.063 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.062427 [Info] [78235225] proxy/socks: client UDP connection from udp:127.0.0.1:37210
+22:18:18.069 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.062685 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 1250 bytes
+22:18:18.082 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.062792 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:18.085 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.062838 [Info] [78235225] app/routing: establishing new connection for udp:android.googleapis.com:443
+22:18:18.088 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.062869 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 1250 bytes
+22:18:18.093 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.062895 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:18.101 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.062917 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 1250 bytes
+22:18:18.104 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.062934 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:18.106 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.062954 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 81 bytes
+22:18:18.116 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.062971 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:18.125 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.064791 [Info] [78235225] app/dispatcher: sniffed domain: android.googleapis.com
+22:18:18.136 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.064900 [Info] [78235225] app/dispatcher: taking detour [proxy] for [udp:android.googleapis.com:443]
+22:18:18.143 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.064945 [Info] [78235225] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:18:18.146 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.065017 from udp:127.0.0.1:37210 accepted udp:android.googleapis.com:443 [socks-in -> proxy]
+22:18:18.148 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.065595 [Info] [78235225] proxy/vless/outbound: tunneling request to udp:android.googleapis.com:443 via 188.114.99.0:443
+22:18:18.151 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.116511 [Info] [1248522940] proxy/socks: TCP Connect request to tcp:xgapromomanager-pa.googleapis.com:443
+22:18:18.153 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.121432 [Info] [1248522940] app/dispatcher: sniffed domain: xgapromomanager-pa.googleapis.com
+22:18:18.156 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.121565 [Info] [1248522940] app/dispatcher: default route for tcp:xgapromomanager-pa.googleapis.com:443
+22:18:18.158 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.122472 from tcp:127.0.0.1:39128 accepted tcp:xgapromomanager-pa.googleapis.com:443 [socks-in >> proxy]
+22:18:18.161 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.122916 [Info] [1248522940] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:18:18.164 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.123715 [Info] [1248522940] proxy/vless/outbound: tunneling request to tcp:xgapromomanager-pa.googleapis.com:443 via 188.114.99.0:443
+22:18:18.289 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.288477 [Info] [1630945987] proxy/socks: TCP Connect request to tcp:xgapromomanager-pa.googleapis.com:443
+22:18:18.293 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.290960 from tcp:127.0.0.1:39132 accepted tcp:xgapromomanager-pa.googleapis.com:443 [socks-in >> proxy]
+22:18:18.296 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.291114 [Info] [1630945987] app/dispatcher: sniffed domain: xgapromomanager-pa.googleapis.com
+22:18:18.298 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.291169 [Info] [1630945987] app/dispatcher: default route for tcp:xgapromomanager-pa.googleapis.com:443
+22:18:18.301 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.291212 [Info] [1630945987] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:18:18.304 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.291814 [Info] [1630945987] proxy/vless/outbound: tunneling request to tcp:xgapromomanager-pa.googleapis.com:443 via 188.114.99.0:443
+22:18:18.636 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.635558 [Info] [463016149] proxy/socks: TCP Connect request to tcp:xgapromomanager-pa.googleapis.com:443
+22:18:18.641 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.637848 [Info] [463016149] app/dispatcher: sniffed domain: xgapromomanager-pa.googleapis.com
+22:18:18.646 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.637938 [Info] [463016149] app/dispatcher: default route for tcp:xgapromomanager-pa.googleapis.com:443
+22:18:18.649 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.637987 [Info] [463016149] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:18:18.652 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.637940 from tcp:127.0.0.1:39136 accepted tcp:xgapromomanager-pa.googleapis.com:443 [socks-in >> proxy]
+22:18:18.655 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.638314 [Info] [463016149] proxy/vless/outbound: tunneling request to tcp:xgapromomanager-pa.googleapis.com:443 via 188.114.99.0:443
+22:18:18.850 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.849198 [Info] [271640695] proxy/socks: TCP Connect request to tcp:xgapromomanager-pa.googleapis.com:443
+22:18:18.859 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.850035 [Info] [271640695] app/dispatcher: sniffed domain: xgapromomanager-pa.googleapis.com
+22:18:18.868 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.850100 from tcp:127.0.0.1:39140 accepted tcp:xgapromomanager-pa.googleapis.com:443 [socks-in >> proxy]
+22:18:18.872 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.850140 [Info] [271640695] app/dispatcher: default route for tcp:xgapromomanager-pa.googleapis.com:443
+22:18:18.881 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.850686 [Info] [271640695] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:18:18.887 [XRAY][XRAY] [Xray] 2026/12/30 21:18:18.852037 [Info] [271640695] proxy/vless/outbound: tunneling request to tcp:xgapromomanager-pa.googleapis.com:443 via 188.114.99.0:443
+22:18:19.102 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.100047 [Info] [3303871069] proxy/socks: TCP Connect request to tcp:xgapromomanager-pa.googleapis.com:443
+22:18:19.105 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.100804 [Info] [3303871069] app/dispatcher: sniffed domain: xgapromomanager-pa.googleapis.com
+22:18:19.113 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.100912 [Info] [3303871069] app/dispatcher: default route for tcp:xgapromomanager-pa.googleapis.com:443
+22:18:19.116 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.101007 from tcp:127.0.0.1:39144 accepted tcp:xgapromomanager-pa.googleapis.com:443 [socks-in >> proxy]
+22:18:19.120 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.107396 [Info] [3303871069] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:18:19.123 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.107875 [Info] [3303871069] proxy/vless/outbound: tunneling request to tcp:xgapromomanager-pa.googleapis.com:443 via 188.114.99.0:443
+22:18:19.672 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.669942 [Debug] [78235225] proxy/socks: writing back UDP response with 40 bytes
+22:18:19.677 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.670080 [Debug] [78235225] proxy/socks: writing back UDP response with 40 bytes
+22:18:19.686 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.670110 [Debug] [78235225] proxy/socks: writing back UDP response with 1250 bytes
+22:18:19.701 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.678435 [Debug] [78235225] proxy/socks: writing back UDP response with 1250 bytes
+22:18:19.712 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.679808 [Debug] [78235225] proxy/socks: writing back UDP response with 1250 bytes
+22:18:19.715 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.679919 [Debug] [78235225] proxy/socks: writing back UDP response with 294 bytes
+22:18:19.717 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.679945 [Debug] [78235225] proxy/socks: writing back UDP response with 956 bytes
+22:18:19.721 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.681136 [Debug] [78235225] proxy/socks: writing back UDP response with 57 bytes
+22:18:19.724 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.683639 [Debug] [78235225] proxy/socks: writing back UDP response with 24 bytes
+22:18:19.726 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.687184 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 1250 bytes
+22:18:19.728 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.687297 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:19.731 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.689927 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 40 bytes
+22:18:19.734 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.690092 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:19.739 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.690179 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 89 bytes
+22:18:19.741 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.690218 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:19.744 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.691131 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 293 bytes
+22:18:19.750 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.691249 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:19.757 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.692525 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 71 bytes
+22:18:19.767 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.692618 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:19.769 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.693597 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 31 bytes
+22:18:19.770 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.693706 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:19.772 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.695752 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 1246 bytes
+22:18:19.773 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.695861 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:19.774 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.695919 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 674 bytes
+22:18:19.775 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.695958 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:19.777 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.695985 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 1246 bytes
+22:18:19.779 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.696007 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:19.780 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.696026 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 683 bytes
+22:18:19.782 [XRAY][XRAY] [Xray] 2026/12/30 21:18:19.696043 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:20.357 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.356083 [Debug] [78235225] proxy/socks: writing back UDP response with 121 bytes
+22:18:20.359 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.356529 [Debug] [78235225] proxy/socks: writing back UDP response with 29 bytes
+22:18:20.360 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.356945 [Debug] [78235225] proxy/socks: writing back UDP response with 29 bytes
+22:18:20.362 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.357025 [Debug] [78235225] proxy/socks: writing back UDP response with 25 bytes
+22:18:20.372 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.357518 [Debug] [78235225] proxy/socks: writing back UDP response with 27 bytes
+22:18:20.375 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.358335 [Debug] [78235225] proxy/socks: writing back UDP response with 311 bytes
+22:18:20.377 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.358427 [Debug] [78235225] proxy/socks: writing back UDP response with 178 bytes
+22:18:20.379 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.363092 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 32 bytes
+22:18:20.381 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.363259 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:20.384 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.363313 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 36 bytes
+22:18:20.387 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.363343 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:20.391 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.389140 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 32 bytes
+22:18:20.394 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.389255 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:20.405 [XRAY][ERROR] [Xray] 2026/12/30 21:18:20.404277 [Info] [1248522940] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > write tcp 127.0.0.1:1825->127.0.0.1:39128: write: broken pipe
+22:18:20.513 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.511929 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 72 bytes
+22:18:20.519 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.512050 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:20.522 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.512094 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 1246 bytes
+22:18:20.525 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.512117 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:20.531 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.530468 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 777 bytes
+22:18:20.537 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.530680 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:20.559 [XRAY][ERROR] [Xray] 2026/12/30 21:18:20.558445 [Info] [1630945987] app/proxyman/outbound: app/proxyman/outbound: failed to process outbound traffic > proxy/vless/outbound: connection ends > proxy/vless/outbound: failed to transfer response payload > write tcp 127.0.0.1:1825->127.0.0.1:39132: write: broken pipe
+22:18:20.946 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.944647 [Debug] [78235225] proxy/socks: writing back UDP response with 24 bytes
+22:18:20.951 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.944788 [Debug] [78235225] proxy/socks: writing back UDP response with 27 bytes
+22:18:20.956 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.953541 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 1245 bytes
+22:18:20.960 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.953685 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:20.980 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.976939 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 32 bytes
+22:18:20.984 [XRAY][XRAY] [Xray] 2026/12/30 21:18:20.977081 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:21.233 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.231962 [Debug] [78235225] proxy/socks: writing back UDP response with 24 bytes
+22:18:21.238 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.232553 [Debug] [78235225] proxy/socks: writing back UDP response with 97 bytes
+22:18:21.241 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.232636 [Debug] [78235225] proxy/socks: writing back UDP response with 880 bytes
+22:18:21.244 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.235413 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 35 bytes
+22:18:21.247 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.235512 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:21.827 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.821405 [Debug] [78235225] proxy/socks: writing back UDP response with 24 bytes
+22:18:21.833 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.821610 [Debug] [78235225] proxy/socks: writing back UDP response with 69 bytes
+22:18:21.835 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.821693 [Debug] [78235225] proxy/socks: writing back UDP response with 188 bytes
+22:18:21.839 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.826983 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 35 bytes
+22:18:21.842 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.827146 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:21.957 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.956675 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 72 bytes
+22:18:21.960 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.956778 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:21.962 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.956823 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 1246 bytes
+22:18:21.965 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.956851 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:21.985 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.983895 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 780 bytes
+22:18:21.994 [XRAY][XRAY] [Xray] 2026/12/30 21:18:21.984005 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:22.084 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.082993 [Info] [2958437183] proxy/socks: client UDP connection from udp:127.0.0.1:40962
+22:18:22.087 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.083126 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 1250 bytes
+22:18:22.090 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.083180 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:22.092 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.083209 [Info] [2958437183] app/routing: establishing new connection for udp:xgapromomanager-pa.googleapis.com:443
+22:18:22.094 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.083232 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 1250 bytes
+22:18:22.097 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.083276 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:22.100 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.099871 [Info] [2958437183] app/dispatcher: sniffed domain: xgapromomanager-pa.googleapis.com
+22:18:22.104 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.099979 [Info] [2958437183] app/dispatcher: taking detour [proxy] for [udp:xgapromomanager-pa.googleapis.com:443]
+22:18:22.108 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.100022 [Info] [2958437183] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:18:22.113 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.100088 from udp:127.0.0.1:40962 accepted udp:xgapromomanager-pa.googleapis.com:443 [socks-in -> proxy]
+22:18:22.118 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.100919 [Info] [2958437183] proxy/vless/outbound: tunneling request to udp:xgapromomanager-pa.googleapis.com:443 via 188.114.99.0:443
+22:18:22.296 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.295092 [Debug] [78235225] proxy/socks: writing back UDP response with 24 bytes
+22:18:22.376 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.374035 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 1250 bytes
+22:18:22.379 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.374211 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:22.552 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.549401 [Info] [3039687781] proxy/socks: client UDP connection from udp:127.0.0.1:41127
+22:18:22.559 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.549538 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 1250 bytes
+22:18:22.562 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.549617 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:22.568 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.549647 [Info] [3039687781] app/routing: establishing new connection for udp:www.google.com:443
+22:18:22.577 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.549671 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 1250 bytes
+22:18:22.580 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.549689 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:22.584 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.549708 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 80 bytes
+22:18:22.590 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.549724 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:22.610 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.551594 [Info] [3039687781] app/dispatcher: sniffed domain: www.google.com
+22:18:22.614 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.551666 from udp:127.0.0.1:41127 accepted udp:www.google.com:443 [socks-in -> proxy]
+22:18:22.618 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.551684 [Info] [3039687781] app/dispatcher: taking detour [proxy] for [udp:www.google.com:443]
+22:18:22.620 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.563003 [Info] [3039687781] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:18:22.625 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.563093 [Info] [3039687781] proxy/vless/outbound: tunneling request to udp:www.google.com:443 via 188.114.99.0:443
+22:18:22.628 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.563137 [Debug] [78235225] proxy/socks: writing back UDP response with 24 bytes
+22:18:22.630 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.563156 [Debug] [78235225] proxy/socks: writing back UDP response with 27 bytes
+22:18:22.633 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.563173 [Debug] [78235225] proxy/socks: writing back UDP response with 24 bytes
+22:18:22.636 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.563188 [Debug] [78235225] proxy/socks: writing back UDP response with 69 bytes
+22:18:22.639 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.563203 [Debug] [78235225] proxy/socks: writing back UDP response with 1016 bytes
+22:18:22.641 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.565053 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 35 bytes
+22:18:22.644 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.565158 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:22.647 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.565636 [Info] [2855454393] proxy/socks: TCP Connect request to tcp:www.google.com:443
+22:18:22.651 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.569715 [Info] [2855454393] app/dispatcher: sniffed domain: www.google.com
+22:18:22.654 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.569818 [Info] [2855454393] app/dispatcher: default route for tcp:www.google.com:443
+22:18:22.656 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.570127 from tcp:127.0.0.1:39156 accepted tcp:www.google.com:443 [socks-in >> proxy]
+22:18:22.658 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.570411 [Info] [2855454393] transport/internet/splithttp: XHTTP is dialing to tcp:188.114.99.0:443, mode packet-up, HTTP version auto, host proxy.csctvawtfagent.com
+22:18:22.659 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.572557 [Info] [2855454393] proxy/vless/outbound: tunneling request to tcp:www.google.com:443 via 188.114.99.0:443
+22:18:22.660 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.592713 [Debug] [78235225] proxy/socks: send packet to udp:android.googleapis.com:443 with 32 bytes
+22:18:22.663 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.592811 [Debug] [78235225] app/routing: dispatch request to: udp:android.googleapis.com:443
+22:18:22.733 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.732486 [Debug] [2958437183] proxy/socks: writing back UDP response with 40 bytes
+22:18:22.735 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.732895 [Debug] [2958437183] proxy/socks: writing back UDP response with 1250 bytes
+22:18:22.801 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.799872 [Debug] [2958437183] proxy/socks: writing back UDP response with 1250 bytes
+22:18:22.806 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.805400 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 1250 bytes
+22:18:22.809 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.805531 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:22.840 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.837988 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 1250 bytes
+22:18:22.844 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.838108 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:22.849 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.838159 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 1250 bytes
+22:18:22.854 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.838180 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:22.921 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.920778 [Debug] [2958437183] proxy/socks: writing back UDP response with 1250 bytes
+22:18:22.926 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.924295 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 1250 bytes
+22:18:22.929 [XRAY][XRAY] [Xray] 2026/12/30 21:18:22.924414 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:23.031 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.030310 [Debug] [2958437183] proxy/socks: writing back UDP response with 1250 bytes
+22:18:23.035 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.034190 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 40 bytes
+22:18:23.041 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.034296 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:23.111 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.109254 [Debug] [2958437183] proxy/socks: writing back UDP response with 1250 bytes
+22:18:23.115 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.112919 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 40 bytes
+22:18:23.120 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.113058 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:23.176 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.175552 [Debug] [78235225] proxy/socks: writing back UDP response with 24 bytes
+22:18:23.443 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.441356 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 1250 bytes
+22:18:23.446 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.441486 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:23.538 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.537199 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 37 bytes
+22:18:23.543 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.537343 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:23.641 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.640139 [Debug] [2958437183] proxy/socks: writing back UDP response with 1250 bytes
+22:18:23.649 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.645917 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 40 bytes
+22:18:23.653 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.646085 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:24.000 [XRAY][XRAY] [Xray] 2026/12/30 21:18:23.999844 [Debug] [2958437183] proxy/socks: writing back UDP response with 199 bytes
+22:18:24.007 [XRAY][XRAY] [Xray] 2026/12/30 21:18:24.005635 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 184 bytes
+22:18:24.011 [XRAY][XRAY] [Xray] 2026/12/30 21:18:24.005770 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:24.295 [XRAY][XRAY] [Xray] 2026/12/30 21:18:24.294233 [Debug] [2958437183] proxy/socks: writing back UDP response with 1250 bytes
+22:18:24.300 [XRAY][XRAY] [Xray] 2026/12/30 21:18:24.294349 [Debug] [2958437183] proxy/socks: writing back UDP response with 113 bytes
+22:18:24.305 [XRAY][XRAY] [Xray] 2026/12/30 21:18:24.297191 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 179 bytes
+22:18:24.308 [XRAY][XRAY] [Xray] 2026/12/30 21:18:24.297302 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:24.311 [XRAY][XRAY] [Xray] 2026/12/30 21:18:24.299638 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 186 bytes
+22:18:24.314 [XRAY][XRAY] [Xray] 2026/12/30 21:18:24.299758 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:24.643 [XRAY][XRAY] [Xray] 2026/12/30 21:18:24.642251 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 1250 bytes
+22:18:24.647 [XRAY][XRAY] [Xray] 2026/12/30 21:18:24.642368 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:25.175 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.173755 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 1246 bytes
+22:18:25.181 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.173941 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:25.186 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.174036 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 828 bytes
+22:18:25.191 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.174082 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:25.195 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.183292 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 31 bytes
+22:18:25.198 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.183449 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:25.401 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.399741 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 172 bytes
+22:18:25.405 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.399873 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:25.456 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.454876 [Debug] [2958437183] proxy/socks: writing back UDP response with 1012 bytes
+22:18:25.462 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.455424 [Debug] [2958437183] proxy/socks: writing back UDP response with 128 bytes
+22:18:25.465 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.455791 [Debug] [2958437183] proxy/socks: writing back UDP response with 25 bytes
+22:18:25.469 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.460850 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 33 bytes
+22:18:25.472 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.460952 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:25.475 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.460978 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 32 bytes
+22:18:25.478 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.460997 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:25.695 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.694143 [Debug] [2958437183] proxy/socks: writing back UDP response with 27 bytes
+22:18:25.699 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.694715 [Debug] [2958437183] proxy/socks: writing back UDP response with 29 bytes
+22:18:25.702 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.695099 [Debug] [2958437183] proxy/socks: writing back UDP response with 29 bytes
+22:18:25.821 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.820703 [Debug] [2958437183] proxy/socks: writing back UDP response with 31 bytes
+22:18:25.826 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.822848 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 1246 bytes
+22:18:25.829 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.822969 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:25.941 [XRAY][XRAY] [Xray] 2026/12/30 21:18:25.940996 [Debug] [3039687781] proxy/socks: writing back UDP response with 40 bytes
+22:18:26.230 [XRAY][XRAY] [Xray] 2026/12/30 21:18:26.229276 [Debug] [2958437183] proxy/socks: writing back UDP response with 33 bytes
+22:18:26.235 [XRAY][XRAY] [Xray] 2026/12/30 21:18:26.229779 [Debug] [2958437183] proxy/socks: writing back UDP response with 977 bytes
+22:18:26.238 [XRAY][XRAY] [Xray] 2026/12/30 21:18:26.230000 [Debug] [2958437183] proxy/socks: writing back UDP response with 44 bytes
+22:18:26.241 [XRAY][XRAY] [Xray] 2026/12/30 21:18:26.236645 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 36 bytes
+22:18:26.244 [XRAY][XRAY] [Xray] 2026/12/30 21:18:26.236762 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:26.262 [XRAY][XRAY] [Xray] 2026/12/30 21:18:26.261621 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 36 bytes
+22:18:26.266 [XRAY][XRAY] [Xray] 2026/12/30 21:18:26.261753 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:26.597 [XRAY][XRAY] [Xray] 2026/12/30 21:18:26.597002 [Debug] [3039687781] proxy/socks: writing back UDP response with 1250 bytes
+22:18:26.775 [XRAY][XRAY] [Xray] 2026/12/30 21:18:26.774533 [Debug] [2958437183] proxy/socks: writing back UDP response with 23 bytes
+22:18:27.097 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.095338 [Debug] [3039687781] proxy/socks: writing back UDP response with 1250 bytes
+22:18:27.104 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.098306 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 1250 bytes
+22:18:27.107 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.098408 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:27.235 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.233606 [Debug] [3039687781] proxy/socks: writing back UDP response with 597 bytes
+22:18:27.240 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.233992 [Debug] [3039687781] proxy/socks: writing back UDP response with 653 bytes
+22:18:27.250 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.248943 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 40 bytes
+22:18:27.253 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.249092 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:27.260 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.249146 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 73 bytes
+22:18:27.262 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.249168 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:27.265 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.255308 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 31 bytes
+22:18:27.268 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.255430 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:27.285 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.279017 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 1250 bytes
+22:18:27.289 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.279116 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:27.291 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.280815 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 383 bytes
+22:18:27.294 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.280897 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:27.297 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.281899 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 30 bytes
+22:18:27.301 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.282079 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:27.732 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.728922 [Debug] [2958437183] proxy/socks: writing back UDP response with 24 bytes
+22:18:27.741 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.729498 [Debug] [2958437183] proxy/socks: writing back UDP response with 27 bytes
+22:18:27.746 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.730148 [Debug] [2958437183] proxy/socks: writing back UDP response with 915 bytes
+22:18:27.760 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.730271 [Debug] [2958437183] proxy/socks: writing back UDP response with 29 bytes
+22:18:27.769 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.735682 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 36 bytes
+22:18:27.776 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.735848 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:27.780 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.752973 [Debug] [3039687781] proxy/socks: writing back UDP response with 372 bytes
+22:18:27.786 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.753508 [Debug] [3039687781] proxy/socks: writing back UDP response with 24 bytes
+22:18:27.792 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.764123 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 36 bytes
+22:18:27.796 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.764253 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:27.800 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.781722 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 32 bytes
+22:18:27.803 [XRAY][XRAY] [Xray] 2026/12/30 21:18:27.781862 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:28.013 [XRAY][XRAY] [Xray] 2026/12/30 21:18:28.012785 [Debug] [3039687781] proxy/socks: writing back UDP response with 1250 bytes
+22:18:28.114 [XRAY][XRAY] [Xray] 2026/12/30 21:18:28.112587 [Debug] [2958437183] proxy/socks: writing back UDP response with 24 bytes
+22:18:28.118 [XRAY][XRAY] [Xray] 2026/12/30 21:18:28.112987 [Debug] [2958437183] proxy/socks: writing back UDP response with 24 bytes
+22:18:28.180 [XRAY][XRAY] [Xray] 2026/12/30 21:18:28.179586 [Debug] [78235225] app/routing: UDP input closed locally > io: read/write on closed pipe
+22:18:28.183 [XRAY][XRAY] [Xray] 2026/12/30 21:18:28.179765 [Info] [78235225] app/proxyman/inbound: connection ends > read udp 127.0.0.1:59909: use of closed network connection
+22:18:28.780 [XRAY][XRAY] [Xray] 2026/12/30 21:18:28.778247 [Debug] [3039687781] proxy/socks: writing back UDP response with 597 bytes
+22:18:28.783 [XRAY][XRAY] [Xray] 2026/12/30 21:18:28.780469 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 113 bytes
+22:18:28.786 [XRAY][XRAY] [Xray] 2026/12/30 21:18:28.780561 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:29.388 [XRAY][XRAY] [Xray] 2026/12/30 21:18:29.387949 [Debug] [3039687781] proxy/socks: writing back UDP response with 1250 bytes
+22:18:29.411 [XRAY][XRAY] [Xray] 2026/12/30 21:18:29.410323 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 1250 bytes
+22:18:29.414 [XRAY][XRAY] [Xray] 2026/12/30 21:18:29.410460 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:29.417 [XRAY][XRAY] [Xray] 2026/12/30 21:18:29.410970 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 499 bytes
+22:18:29.421 [XRAY][XRAY] [Xray] 2026/12/30 21:18:29.411057 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:29.425 [XRAY][XRAY] [Xray] 2026/12/30 21:18:29.419359 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 30 bytes
+22:18:29.428 [XRAY][XRAY] [Xray] 2026/12/30 21:18:29.419462 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:29.717 [XRAY][XRAY] [Xray] 2026/12/30 21:18:29.716425 [Debug] [3039687781] proxy/socks: writing back UDP response with 870 bytes
+22:18:29.723 [XRAY][XRAY] [Xray] 2026/12/30 21:18:29.718901 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 117 bytes
+22:18:29.729 [XRAY][XRAY] [Xray] 2026/12/30 21:18:29.719033 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:29.809 [XRAY][XRAY] [Xray] 2026/12/30 21:18:29.808484 [Debug] [2958437183] proxy/socks: writing back UDP response with 25 bytes
+22:18:29.813 [XRAY][XRAY] [Xray] 2026/12/30 21:18:29.808644 [Debug] [2958437183] proxy/socks: writing back UDP response with 25 bytes
+22:18:30.102 [XRAY][XRAY] [Xray] 2026/12/30 21:18:30.100621 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 1250 bytes
+22:18:30.109 [XRAY][XRAY] [Xray] 2026/12/30 21:18:30.100842 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:30.517 [XRAY][XRAY] [Xray] 2026/12/30 21:18:30.516397 [Debug] [2958437183] proxy/socks: writing back UDP response with 29 bytes
+22:18:30.519 [XRAY][XRAY] [Xray] 2026/12/30 21:18:30.516829 [Debug] [2958437183] proxy/socks: writing back UDP response with 895 bytes
+22:18:30.520 [XRAY][XRAY] [Xray] 2026/12/30 21:18:30.516906 [Debug] [2958437183] proxy/socks: writing back UDP response with 29 bytes
+22:18:30.522 [XRAY][XRAY] [Xray] 2026/12/30 21:18:30.519312 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 35 bytes
+22:18:30.524 [XRAY][XRAY] [Xray] 2026/12/30 21:18:30.519428 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:30.546 [XRAY][XRAY] [Xray] 2026/12/30 21:18:30.545271 [Debug] [2958437183] proxy/socks: send packet to udp:xgapromomanager-pa.googleapis.com:443 with 36 bytes
+22:18:30.550 [XRAY][XRAY] [Xray] 2026/12/30 21:18:30.545352 [Debug] [2958437183] app/routing: dispatch request to: udp:xgapromomanager-pa.googleapis.com:443
+22:18:30.905 [XRAY][XRAY] [Xray] 2026/12/30 21:18:30.905177 [Debug] [3039687781] proxy/socks: writing back UDP response with 1250 bytes
+22:18:31.060 [XRAY][XRAY] [Xray] 2026/12/30 21:18:31.059556 [Debug] [3039687781] proxy/socks: writing back UDP response with 589 bytes
+22:18:31.063 [XRAY][XRAY] [Xray] 2026/12/30 21:18:31.059844 [Debug] [3039687781] proxy/socks: writing back UDP response with 122 bytes
+22:18:31.068 [XRAY][XRAY] [Xray] 2026/12/30 21:18:31.068079 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 122 bytes
+22:18:31.070 [XRAY][XRAY] [Xray] 2026/12/30 21:18:31.068165 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:31.072 [XRAY][XRAY] [Xray] 2026/12/30 21:18:31.070281 [Debug] [3039687781] proxy/socks: send packet to udp:www.google.com:443 with 37 bytes
+22:18:31.074 [XRAY][XRAY] [Xray] 2026/12/30 21:18:31.070388 [Debug] [3039687781] app/routing: dispatch request to: udp:www.google.com:443
+22:18:31.277 [XRAY][XRAY] [Xray] 2026/12/30 21:18:31.276768 [Debug] [2958437183] proxy/socks: writing back UDP response with 24 bytes
+22:18:31.280 [XRAY][XRAY] [Xray] 2026/12/30 21:18:31.276891 [Debug] [2958437183] proxy/socks: writing back UDP response with 24 bytes
+22:18:32.501 [APP][SYSTEM] [System] User requested disconnect
