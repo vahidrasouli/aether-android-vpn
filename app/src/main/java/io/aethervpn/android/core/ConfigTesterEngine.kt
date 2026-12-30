@@ -1165,25 +1165,44 @@ class ConfigTesterRunner(
                                         var attempted = 0
                                         for (i in 0 until options.speedSamples.coerceAtLeast(1)) {
                                             if (!isActive) break
-                                            val remaining = stage2BudgetCap - stage2BudgetUsed.get()
-                                            if (remaining <= 0L) break
-                                            val sampleMaxBytes = options.speedMaxBytes.coerceAtMost(remaining)
-                                            attempted++
-                                            val res = withTimeoutOrNull(options.speedTimeoutMs + 500L) {
-                                                probeDriver.probeSpeed(
-                                                    socksPort = ps.socksPort,
-                                                    speedTestUrl = options.speedTestUrl,
-                                                    timeoutMs = options.speedTimeoutMs,
-                                                    maxBytes = sampleMaxBytes
-                                                )
+                                            var reserved = 0L
+                                            while (true) {
+                                                val used = stage2BudgetUsed.get()
+                                                val remaining = stage2BudgetCap - used
+                                                if (remaining <= 0L) {
+                                                    reserved = 0L
+                                                    break
+                                                }
+                                                val want = options.speedMaxBytes.coerceAtMost(remaining)
+                                                if (stage2BudgetUsed.compareAndSet(used, used + want)) {
+                                                    reserved = want
+                                                    break
+                                                }
                                             }
-                                            val ok = res?.getOrNull()
-                                            if (ok != null && ok.bytesDownloaded > 0) {
-                                                val counted = ok.bytesDownloaded.toLong()
-                                                samples.add(ok.kbPerSec)
-                                                downloadedTotal += counted
-                                                stage2BudgetUsed.addAndGet(counted)
-                                                bytesUsed.addAndGet(counted)
+                                            if (reserved <= 0L) break
+                                            attempted++
+                                            var actualDownloaded = 0L
+                                            try {
+                                                val res = withTimeoutOrNull(options.speedTimeoutMs + 500L) {
+                                                    probeDriver.probeSpeed(
+                                                        socksPort = ps.socksPort,
+                                                        speedTestUrl = options.speedTestUrl,
+                                                        timeoutMs = options.speedTimeoutMs,
+                                                        maxBytes = reserved
+                                                    )
+                                                }
+                                                val ok = res?.getOrNull()
+                                                if (ok != null && ok.bytesDownloaded > 0) {
+                                                    actualDownloaded = ok.bytesDownloaded.toLong()
+                                                    samples.add(ok.kbPerSec)
+                                                    downloadedTotal += actualDownloaded
+                                                    bytesUsed.addAndGet(actualDownloaded)
+                                                }
+                                            } finally {
+                                                val refund = reserved - actualDownloaded
+                                                if (refund != 0L) {
+                                                    stage2BudgetUsed.addAndGet(-refund)
+                                                }
                                             }
                                         }
                                         val medianKbps = ConfigTesterEngine.median(samples)

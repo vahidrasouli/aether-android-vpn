@@ -268,7 +268,7 @@ class ConfigTesterTest {
                 maxWorkers = 4,
                 speedTopK = 5,
                 speedSamples = 2,
-                speedMaxBytes = 2L * 1024L * 1024L,
+                speedMaxBytes = 1L * 1024L * 1024L,
                 stage2TotalMaxBytes = 5L * 1024L * 1024L,
                 grpcTimeoutSec = 3
             )
