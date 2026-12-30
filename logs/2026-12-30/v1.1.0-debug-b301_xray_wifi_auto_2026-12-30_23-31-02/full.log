@@ -1,0 +1,4 @@
+00:28:24.025 [APP][UPDATER] [Updater] App updated to v1.1.0-debug-b301; relaunching MainActivity
+00:28:25.744 [APP][SYSTEM] [System] Updated to v1.1.0-debug-b301 — cleared stale cache
+00:29:58.977 [XRAY][ERROR] [Xray] Persistent api-loop unavailable (ado error: Value 2026 of type java.lang.Integer cannot be converted to JSONObject); falling back to batched CLI API
+00:30:09.463 [XRAY][ERROR] [Xray] Tester summary: alive=7/42, apiSpawns=46, apiCalls=51, firstApiError=ado error: Value 2026 of type java.lang.Integer cannot be converted to JSONObject, bytes=98304, elapsedMs=19391
