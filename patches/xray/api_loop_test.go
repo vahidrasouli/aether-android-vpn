@@ -11,6 +11,8 @@ import (
 	"github.com/xtls/xray-core/app/proxyman/command"
 	"github.com/xtls/xray-core/core"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type fakeAPILoopHandler struct {
@@ -43,7 +45,10 @@ func (f *fakeAPILoopHandler) RemoveOutbound(_ context.Context, in *command.Remov
 func TestAPILoopRoundTripIsolationAndQuit(t *testing.T) {
 	fake := &fakeAPILoopHandler{
 		failAdd: map[string]error{"bad": errors.New("boom")},
-		failRmo: map[string]error{"missing": errors.New("not found")},
+		failRmo: map[string]error{
+			"missing":      errors.New("not found"),
+			apiLoopPingTag: errors.New("handler not found: " + apiLoopPingTag),
+		},
 	}
 	input := strings.Join([]string{
 		`{"id":1,"op":"ping"}`,
@@ -102,5 +107,30 @@ func TestAPILoopEOFShutdown(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"ok":true`) {
 		t.Fatalf("expected ok response before EOF, got: %s", out.String())
+	}
+}
+
+func TestAPILoopPingFailsWhenHandlerUnreachable(t *testing.T) {
+	fake := &fakeAPILoopHandler{
+		failRmo: map[string]error{
+			apiLoopPingTag: status.Error(codes.Unavailable, "connection refused"),
+		},
+	}
+	var out bytes.Buffer
+	err := runAPILoopStream(strings.NewReader(`{"id":1,"op":"ping","timeoutSec":2}`+"\n"), &out, fake, func(raw json.RawMessage) (*command.AddOutboundRequest, error) {
+		return nil, errors.New("unused")
+	})
+	if err != nil {
+		t.Fatalf("unexpected stream error: %v", err)
+	}
+	var resp apiLoopResponse
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &resp); err != nil {
+		t.Fatalf("invalid json response %q: %v", out.String(), err)
+	}
+	if resp.OK {
+		t.Fatalf("expected ping to fail when HandlerService is unavailable, got %+v", resp)
+	}
+	if !strings.Contains(resp.Error, "HandlerService unreachable") {
+		t.Fatalf("expected unreachable reason in ping error, got %q", resp.Error)
 	}
 }

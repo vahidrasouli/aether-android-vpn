@@ -14,7 +14,9 @@ import (
 	"github.com/xtls/xray-core/app/proxyman/command"
 	"github.com/xtls/xray-core/infra/conf"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 type apiLoopRequest struct {
@@ -118,6 +120,24 @@ func clampAPILoopTimeout(sec int) time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
+const apiLoopPingTag = "__aether_api_ping__"
+
+func isHandlerReachableError(err error) bool {
+	if err == nil {
+		return true
+	}
+	if st, ok := status.FromError(err); ok {
+		switch st.Code() {
+		case codes.NotFound, codes.InvalidArgument:
+			return true
+		case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled, codes.Unimplemented, codes.Internal:
+			return false
+		}
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "not found") || strings.Contains(lower, "does not exist")
+}
+
 func handleAPILoopRequest(
 	req apiLoopRequest,
 	client apiLoopHandler,
@@ -126,6 +146,12 @@ func handleAPILoopRequest(
 	timeout := clampAPILoopTimeout(req.TimeoutSec)
 	switch strings.ToLower(strings.TrimSpace(req.Op)) {
 	case "ping":
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		_, err := client.RemoveOutbound(ctx, &command.RemoveOutboundRequest{Tag: apiLoopPingTag})
+		cancel()
+		if !isHandlerReachableError(err) {
+			return apiLoopResponse{ID: req.ID, OK: false, Error: "HandlerService unreachable: " + err.Error()}, false
+		}
 		return apiLoopResponse{ID: req.ID, OK: true}, false
 	case "quit":
 		return apiLoopResponse{ID: req.ID, OK: true}, true

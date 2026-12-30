@@ -455,4 +455,71 @@ class ConfigTesterTest {
         assertEquals(1, fallbackAdded.get())
         assertEquals(1, fallbackRemoved.get())
     }
+
+    @Test
+    fun pingFailureTriggersFallbackOnceAndSurfacesFirstReason() = runBlocking {
+        val fallbackAdded = AtomicInteger(0)
+        val fallbackRemoved = AtomicInteger(0)
+        val startedCount = AtomicInteger(0)
+        val destroyed = AtomicBoolean(false)
+
+        val fakeProc = object : Process() {
+            private val out = java.io.ByteArrayOutputStream()
+            private val inp = java.io.ByteArrayInputStream(
+                """{"id":1,"ok":false,"error":"HandlerService unreachable: connection refused"}"""
+                    .plus("\n")
+                    .toByteArray(Charsets.UTF_8)
+            )
+            private val err = java.io.ByteArrayInputStream(ByteArray(0))
+            override fun getOutputStream(): java.io.OutputStream = out
+            override fun getInputStream(): java.io.InputStream = inp
+            override fun getErrorStream(): java.io.InputStream = err
+            override fun waitFor(): Int = 0
+            override fun waitFor(timeout: Long, unit: java.util.concurrent.TimeUnit): Boolean = true
+            override fun exitValue(): Int = 0
+            override fun destroy() {
+                destroyed.set(true)
+            }
+            override fun isAlive(): Boolean = !destroyed.get()
+        }
+
+        val client = PersistentXrayApiClient(
+            xrayBinary = java.io.File("unused"),
+            workDir = java.io.File(System.getProperty("java.io.tmpdir")),
+            fallbackClient = object : XrayApiClient {
+                override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun addOutboundsBatch(apiPort: Int, outboundJsons: List<String>, timeoutSec: Int): Result<Unit> {
+                    fallbackAdded.addAndGet(outboundJsons.size)
+                    return Result.success(Unit)
+                }
+                override suspend fun removeOutboundsBatch(apiPort: Int, outboundTags: List<String>, timeoutSec: Int): Result<Unit> {
+                    fallbackRemoved.addAndGet(outboundTags.size)
+                    return Result.success(Unit)
+                }
+                override suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeRouteRule(apiPort: Int, ruleTag: String, timeoutSec: Int) = Result.success(Unit)
+            },
+            processStarter = {
+                startedCount.incrementAndGet()
+                fakeProc
+            }
+        )
+
+        client.use {
+            val addRes = it.addOutboundsBatch(19999, listOf("""{"tag":"w0"}"""), 2)
+            assertTrue("Fallback add should succeed", addRes.isSuccess)
+            val rmoRes = it.removeOutboundsBatch(19999, listOf("w0"), 2)
+            assertTrue("Fallback rmo should succeed", rmoRes.isSuccess)
+        }
+
+        assertEquals("Should only try starting api-loop once", 1, startedCount.get())
+        assertTrue("Failed ping must switch to fallback", client.usingFallback)
+        assertTrue(
+            "First failure reason should mention unreachable HandlerService, got: ${client.firstFailureReason}",
+            client.firstFailureReason?.contains("HandlerService unreachable") == true
+        )
+        assertEquals(1, fallbackAdded.get())
+        assertEquals(1, fallbackRemoved.get())
+    }
 }

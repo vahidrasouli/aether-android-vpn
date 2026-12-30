@@ -154,6 +154,7 @@ data class TesterRunOutcome(
     val elapsedMs: Long,
     val apiCalls: Int = 0,
     val apiSpawns: Int = 0,
+    val firstApiError: String? = null,
     val error: String? = null
 ) {
     val best: TesterResult? get() = results.firstOrNull { it.alive }
@@ -280,7 +281,14 @@ class TesterSubprocessGcController(
 class PersistentXrayApiClient(
     private val xrayBinary: File,
     private val workDir: File,
-    private val fallbackClient: XrayApiClient = CliXrayApiClient(xrayBinary, workDir)
+    private val fallbackClient: XrayApiClient = CliXrayApiClient(xrayBinary, workDir),
+    private val processStarter: (apiPort: Int) -> Process = { apiPort ->
+        workDir.mkdirs()
+        ProcessBuilder(xrayBinary.absolutePath, "api-loop", "127.0.0.1:$apiPort")
+            .directory(workDir)
+            .redirectErrorStream(false)
+            .start()
+    }
 ) : XrayApiClient, java.io.Closeable {
 
     private val mutex = kotlinx.coroutines.sync.Mutex()
@@ -301,8 +309,17 @@ class PersistentXrayApiClient(
     private var useFallback: Boolean = false
     @Volatile
     private var fallbackReason: String? = null
+    @Volatile
+    private var firstErr: String? = null
 
     val usingFallback: Boolean get() = useFallback
+    val firstFailureReason: String? get() = firstErr ?: fallbackReason
+
+    private fun recordFirstFailure(reason: String) {
+        if (firstErr == null && reason.isNotBlank()) {
+            firstErr = reason
+        }
+    }
 
     private fun ensureStartedLocked(apiPort: Int, timeoutSec: Int): Boolean {
         if (useFallback) return false
@@ -312,11 +329,7 @@ class PersistentXrayApiClient(
         }
         destroyProcessLocked(sendQuit = false)
         return try {
-            workDir.mkdirs()
-            val started = ProcessBuilder(xrayBinary.absolutePath, "api-loop", "127.0.0.1:$apiPort")
-                .directory(workDir)
-                .redirectErrorStream(false)
-                .start()
+            val started = processStarter(apiPort)
             spawns.incrementAndGet()
             val w = java.io.BufferedWriter(java.io.OutputStreamWriter(started.outputStream, Charsets.UTF_8))
             val r = BufferedReader(InputStreamReader(started.inputStream, Charsets.UTF_8))
@@ -332,11 +345,15 @@ class PersistentXrayApiClient(
             if (pingResp.optBoolean("ok", false)) {
                 true
             } else {
-                switchToFallbackLocked("ping failed: ${pingResp.optString("error").ifBlank { "empty" }}")
+                val reason = "ping failed: ${pingResp.optString("error").ifBlank { "empty" }}"
+                recordFirstFailure(reason)
+                switchToFallbackLocked(reason)
                 false
             }
         } catch (e: Exception) {
-            switchToFallbackLocked(e.message ?: e.javaClass.simpleName)
+            val reason = e.message ?: e.javaClass.simpleName
+            recordFirstFailure(reason)
+            switchToFallbackLocked(reason)
             false
         }
     }
@@ -344,7 +361,10 @@ class PersistentXrayApiClient(
     private fun switchToFallbackLocked(reason: String) {
         destroyProcessLocked(sendQuit = false)
         useFallback = true
-        fallbackReason = reason
+        if (fallbackReason == null) {
+            fallbackReason = reason
+        }
+        recordFirstFailure(reason)
         DiagnosticsLog.record("Xray", "Persistent api-loop unavailable ($reason); falling back to batched CLI API")
     }
 
@@ -385,14 +405,21 @@ class PersistentXrayApiClient(
             if (resp.optBoolean("ok", false)) {
                 Result.success(Unit)
             } else {
-                Result.failure(IllegalStateException(resp.optString("error").ifBlank { "api-loop ado failed" }))
+                val reason = "ado error: ${resp.optString("error").ifBlank { "api-loop ado failed" }}"
+                recordFirstFailure(reason)
+                switchToFallbackLocked(reason)
+                spawns.incrementAndGet()
+                fallbackClient.addOutboundsBatch(apiPort, outboundJsons, timeoutSec)
             }
         } catch (e: CancellationException) {
             destroyProcessLocked(sendQuit = false)
             throw e
         } catch (e: Exception) {
-            destroyProcessLocked(sendQuit = false)
-            Result.failure(e)
+            val reason = "ado error: ${e.message ?: e.javaClass.simpleName}"
+            recordFirstFailure(reason)
+            switchToFallbackLocked(reason)
+            spawns.incrementAndGet()
+            fallbackClient.addOutboundsBatch(apiPort, outboundJsons, timeoutSec)
         } finally {
             mutex.unlock()
         }
@@ -425,14 +452,21 @@ class PersistentXrayApiClient(
             if (resp.optBoolean("ok", false)) {
                 Result.success(Unit)
             } else {
-                Result.failure(IllegalStateException(resp.optString("error").ifBlank { "api-loop rmo failed" }))
+                val reason = "rmo error: ${resp.optString("error").ifBlank { "api-loop rmo failed" }}"
+                recordFirstFailure(reason)
+                switchToFallbackLocked(reason)
+                spawns.incrementAndGet()
+                fallbackClient.removeOutboundsBatch(apiPort, outboundTags, timeoutSec)
             }
         } catch (e: CancellationException) {
             destroyProcessLocked(sendQuit = false)
             throw e
         } catch (e: Exception) {
-            destroyProcessLocked(sendQuit = false)
-            Result.failure(e)
+            val reason = "rmo error: ${e.message ?: e.javaClass.simpleName}"
+            recordFirstFailure(reason)
+            switchToFallbackLocked(reason)
+            spawns.incrementAndGet()
+            fallbackClient.removeOutboundsBatch(apiPort, outboundTags, timeoutSec)
         } finally {
             mutex.unlock()
         }
@@ -1489,6 +1523,13 @@ class ConfigTesterRunner(
 
         val finalRanked = ConfigTesterEngine.rankResults(resultsMap.values.toList())
         val reportedSpawns = (apiClient as? PersistentXrayApiClient)?.spawnCount ?: apiCalls.get()
+        val firstApiErr = (apiClient as? PersistentXrayApiClient)?.firstFailureReason
+        val elapsedMs = System.currentTimeMillis() - startedAtMs
+        val aliveFinal = finalRanked.count { it.alive }
+        DiagnosticsLog.record(
+            "Xray",
+            "Tester summary: alive=$aliveFinal/${items.size}, apiSpawns=$reportedSpawns, apiCalls=${apiCalls.get()}, firstApiError=${firstApiErr ?: "none"}, bytes=${bytesUsed.get()}, elapsedMs=$elapsedMs"
+        )
         return TesterRunOutcome(
             cancelled = cancelled || !coroutineContext.isActive,
             results = finalRanked,
@@ -1496,9 +1537,10 @@ class ConfigTesterRunner(
             uniqueTested = resultsMap.size,
             duplicatesRemoved = duplicatesRemoved,
             bytesUsed = bytesUsed.get(),
-            elapsedMs = System.currentTimeMillis() - startedAtMs,
+            elapsedMs = elapsedMs,
             apiCalls = apiCalls.get(),
-            apiSpawns = reportedSpawns
+            apiSpawns = reportedSpawns,
+            firstApiError = firstApiErr
         )
     }
 
