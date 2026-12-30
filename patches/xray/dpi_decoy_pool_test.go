@@ -316,13 +316,30 @@ func TestDpiEvasionDecoyPoolDebugOnlyLogging(t *testing.T) {
 	logDpiEvasionDiag("decoy-pool", "cid=1 host=1.1.1.1 chosen_sni=cloudflare.com user_sni=chatgpt.com auto=true reason=pool_rotate fp=http11_x25519")
 
 	dpiEvasionLogLevelVal.Store(dpiLogDebug)
-	logDpiEvasionDiag("decoy-pool", "cid=2 host=1.1.1.1 chosen_sni=discord.com user_sni=chatgpt.com auto=true reason=pool_rotate fp=h2_http11_x25519")
+	logDpiEvasionDiag("decoy-pool", "cid=2 host=1.1.1.1 chosen_sni=grok.com user_sni=chatgpt.com auto=true reason=pool_rotate fp=h2_http11_x25519")
 
 	out := sb.String()
 	if strings.Contains(out, "cloudflare.com") {
 		t.Fatalf("expected decoy-pool log suppressed at Warn level, got: %s", out)
 	}
-	if !strings.Contains(out, "discord.com") || !strings.Contains(out, "comp=decoy-pool") {
+	if !strings.Contains(out, "grok.com") || !strings.Contains(out, "comp=decoy-pool") {
 		t.Fatalf("expected decoy-pool log emitted at Debug level, got: %s", out)
+	}
+}
+
+func TestDpiEvasionDecoyPoolDefaultMembers(t *testing.T) {
+	hasGrok := false
+	for _, s := range defaultDecoySNIPool {
+		switch s {
+		case "discord.com":
+			t.Fatalf("defaultDecoySNIPool must not contain filtered domain %q", s)
+		case "vercel.com":
+			t.Fatalf("defaultDecoySNIPool must not contain non-Cloudflare domain %q", s)
+		case "grok.com":
+			hasGrok = true
+		}
+	}
+	if !hasGrok {
+		t.Fatalf("defaultDecoySNIPool must contain grok.com, got %v", defaultDecoySNIPool)
 	}
 }

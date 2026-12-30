@@ -22,7 +22,7 @@ const (
 var defaultDecoySNIPool = []string{
 	dpiEvasionDefaultSni,
 	"cloudflare.com",
-	"discord.com",
+	"grok.com",
 	"speed.cloudflare.com",
 	"workers.dev",
 	"www.cloudflare.com",
