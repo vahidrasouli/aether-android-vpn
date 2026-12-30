@@ -116,7 +116,7 @@ data class DpiEvasionTuningParams(
 
     companion object {
         const val DEFAULT_SETTLE_FLOOR_MS = 10
-        const val DEFAULT_SETTLE_RTT_PCT = 25
+        const val DEFAULT_SETTLE_RTT_PCT = 10
         const val DEFAULT_BURST_RX_BYTES = 16384
         const val DEFAULT_BURST_TX_BYTES = 4096
         const val DEFAULT_SUSTAINED_RX_BYTES = 4096

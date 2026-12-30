@@ -49,7 +49,7 @@ const (
 	dpiEvasionSettleMax      = 50 * time.Millisecond
 	dpiEvasionSettleFloorMin = 5 * time.Millisecond
 	dpiEvasionSettleFloorMax = 50 * time.Millisecond
-	dpiEvasionSettleRttPctDef = 25
+	dpiEvasionSettleRttPctDef = 10
 	dpiEvasionSettleRttPctMin = 10
 	dpiEvasionSettleRttPctMax = 50
 	dpiEvasionSettleIPOptMin = 60 * time.Millisecond

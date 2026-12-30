@@ -1279,8 +1279,11 @@ class SingBoxTuningTest {
     @Test
     fun dpiEvasionTuningSpecRoundTripAndClamp() {
         val active = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "dns.auto.chatgpt.com")
-        // Default tuning keeps exact dot-syntax spec unchanged.
+        // Default tuning keeps exact dot-syntax spec unchanged (settle defaults 10ms / 10%).
+        assertEquals(10, DpiEvasionTuningParams.DEFAULT.settleFloorMs)
+        assertEquals(10, DpiEvasionTuningParams.DEFAULT.settleRttPct)
         assertEquals("dns.auto.chatgpt.com", active.toDpiEvasionSpec(DpiEvasionTuningParams.DEFAULT))
+        assertEquals("dns.auto.chatgpt.com", active.toDpiEvasionSpec(DpiEvasionTuningParams(settleFloorMs = 10, settleRttPct = 10)))
         assertEquals("dns.auto.chatgpt.com", XrayConfigBuilder.formatDpiEvasionSpec(active))
 
         // Only overridden parameters are appended.

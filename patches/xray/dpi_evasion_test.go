@@ -257,8 +257,8 @@ func TestDpiEvasionRTTTimerClamping(t *testing.T) {
 	if got := rttHopWait(160 * time.Millisecond); got != 580*time.Millisecond {
 		t.Fatalf("expected 160ms RTT hopWait 580ms, got %v", got)
 	}
-	if got := rttSettleDuration(160 * time.Millisecond); got != 40*time.Millisecond {
-		t.Fatalf("expected 160ms RTT settle 40ms (rtt/4), got %v", got)
+	if got := rttSettleDuration(160 * time.Millisecond); got != 20*time.Millisecond {
+		t.Fatalf("expected 160ms RTT settle 20ms (floor rtt/8 with 10%% default), got %v", got)
 	}
 
 	// High RTT clamps to maximums.
@@ -328,10 +328,10 @@ func TestDpiEvasionSkipPrivateAndPort80(t *testing.T) {
 func TestDpiEvasionRTTSettleDurationForDrop(t *testing.T) {
 	resetAdaptiveSettle()
 	defer resetAdaptiveSettle()
-	// Fast ttl path stays clamped to [10ms, 50ms].
+	// Fast ttl path stays clamped to [10ms, 50ms]; with 10% default, 136ms*10% clamps up to rtt/8=17ms floor.
 	sTtl, maxTtl := rttSettleDurationForDrop(136*time.Millisecond, "ttl")
-	if sTtl != 34*time.Millisecond || maxTtl != dpiEvasionSettleMax {
-		t.Fatalf("expected ttl settle=34ms max=%v, got %v max=%v", dpiEvasionSettleMax, sTtl, maxTtl)
+	if sTtl != 17*time.Millisecond || maxTtl != dpiEvasionSettleMax {
+		t.Fatalf("expected ttl settle=17ms max=%v, got %v max=%v", dpiEvasionSettleMax, sTtl, maxTtl)
 	}
 	// ipopt gets safer floor/ceiling [60ms, 120ms].
 	sIPOpt0, maxIPOpt := rttSettleDurationForDrop(0, "ipopt")
@@ -416,14 +416,17 @@ func TestDpiEvasionAdaptiveSettleFloorAndReset(t *testing.T) {
 	resetAdaptiveSettle()
 	defer resetAdaptiveSettle()
 
-	base := rttSettleDuration(160 * time.Millisecond) // 40ms
+	tuning := defaultDpiEvasionTuning()
+	tuning.settleRttPct = 25
+	key := currentSettleKey("ttl")
+	base := rttSettleDurationForKeyWithTuning(160*time.Millisecond, key, tuning) // 40ms
 	if base != 40*time.Millisecond {
 		t.Fatalf("expected initial settle 40ms, got %v", base)
 	}
 	for i := 0; i < dpiEvasionSettleStableAfter+2; i++ {
 		recordSettleSuccess()
 	}
-	reduced := rttSettleDuration(160 * time.Millisecond)
+	reduced := rttSettleDurationForKeyWithTuning(160*time.Millisecond, key, tuning)
 	if reduced >= base {
 		t.Fatalf("expected adaptive settle < %v after streak, got %v", base, reduced)
 	}
@@ -431,7 +434,7 @@ func TestDpiEvasionAdaptiveSettleFloorAndReset(t *testing.T) {
 		t.Fatalf("expected adaptive settle >= floor %v, got %v", dpiEvasionSettleMin, reduced)
 	}
 	resetAdaptiveSettle()
-	if afterReset := rttSettleDuration(160 * time.Millisecond); afterReset != base {
+	if afterReset := rttSettleDurationForKeyWithTuning(160*time.Millisecond, key, tuning); afterReset != base {
 		t.Fatalf("expected settle reset to %v after ssl-fail, got %v", base, afterReset)
 	}
 }
@@ -449,29 +452,34 @@ func TestDpiEvasionKeyedAdaptiveSettleIsolation(t *testing.T) {
 
 	wifiKey := settleKey{iface: "wlan0", netType: "wifi", drop: "ttl"}
 	cellKey := settleKey{iface: "rmnet0", netType: "cellular", drop: "ttl"}
+	tuning := defaultDpiEvasionTuning()
+	tuning.settleRttPct = 25
 
-	base := rttSettleDurationForKey(160*time.Millisecond, wifiKey)
+	base := rttSettleDurationForKeyWithTuning(160*time.Millisecond, wifiKey, tuning)
 	for i := 0; i < dpiEvasionSettleStableAfter+2; i++ {
 		recordSettleSuccessForKey(wifiKey)
 		recordSettleSuccessForKey(cellKey)
 	}
-	wifiReduced := rttSettleDurationForKey(160*time.Millisecond, wifiKey)
-	cellReduced := rttSettleDurationForKey(160*time.Millisecond, cellKey)
+	wifiReduced := rttSettleDurationForKeyWithTuning(160*time.Millisecond, wifiKey, tuning)
+	cellReduced := rttSettleDurationForKeyWithTuning(160*time.Millisecond, cellKey, tuning)
 	if wifiReduced >= base || cellReduced >= base {
 		t.Fatalf("expected both keys reduced below %v, got wifi=%v cell=%v", base, wifiReduced, cellReduced)
 	}
 	// Resetting wifiKey must NOT reset cellKey.
 	resetAdaptiveSettleForKey(wifiKey)
-	if got := rttSettleDurationForKey(160*time.Millisecond, wifiKey); got != base {
+	if got := rttSettleDurationForKeyWithTuning(160*time.Millisecond, wifiKey, tuning); got != base {
 		t.Fatalf("expected wifiKey reset to %v, got %v", base, got)
 	}
-	if got := rttSettleDurationForKey(160*time.Millisecond, cellKey); got != cellReduced {
+	if got := rttSettleDurationForKeyWithTuning(160*time.Millisecond, cellKey, tuning); got != cellReduced {
 		t.Fatalf("expected cellKey unchanged at %v, got %v", cellReduced, got)
 	}
 }
 
 func TestDpiEvasionTuningDefaultsClampAndInvalid(t *testing.T) {
 	def := defaultDpiEvasionTuning()
+	if def.settleFloor != 10*time.Millisecond || def.settleRttPct != 10 {
+		t.Fatalf("expected default settle=(10ms, 10%%), got (%v, %d%%)", def.settleFloor, def.settleRttPct)
+	}
 	cfg, err := parseDpiEvasionSpec("dns.auto.chatgpt.com")
 	if err != nil {
 		t.Fatalf("parse dot spec failed: %v", err)
