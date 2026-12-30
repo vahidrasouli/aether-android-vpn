@@ -57,6 +57,11 @@ if [ -d "${DPI_PATCH_DIR}" ]; then
   cp -f "${DPI_GO_FILES[@]}" "transport/internet/"
   cp -f "${DPI_TEST_FILES[@]}" "transport/internet/"
   echo "[*] Copied ${#DPI_GO_FILES[@]} Go file(s) (incl. ${#DPI_TEST_FILES[@]} test file(s)) into transport/internet/."
+  if [ -f "${DPI_PATCH_DIR}/api_loop.go" ]; then
+    cp -f "${DPI_PATCH_DIR}/api_loop.go" "main/"
+    cp -f "${DPI_PATCH_DIR}/api_loop_test.go" "main/"
+    echo "[*] Copied api_loop.go + api_loop_test.go into main/."
+  fi
   if git apply --reverse --check "${DPI_PATCH_DIR}/apply-hook.patch" >/dev/null 2>&1; then
     echo "[*] DPI Evasion hook already applied."
   elif git apply --check "${DPI_PATCH_DIR}/apply-hook.patch" >/dev/null 2>&1; then
@@ -70,6 +75,10 @@ fi
 
 echo "[*] Running host unit tests for DPI Evasion (with -race)..."
 GOTOOLCHAIN=local CGO_ENABLED=1 go test -race -count=1 ./transport/internet -run TestDpiEvasion
+if [ -f "main/api_loop_test.go" ]; then
+  GOTOOLCHAIN=local CGO_ENABLED=1 go test -race -count=1 ./main -run TestAPILoop
+  echo "[+] Host TestAPILoop (-race) passed."
+fi
 echo "[+] Host TestDpiEvasion (-race) passed."
 
 LDFLAGS="-s -w -buildid= -X github.com/xtls/xray-core/core.build=${XRAY_VERSION#v}"

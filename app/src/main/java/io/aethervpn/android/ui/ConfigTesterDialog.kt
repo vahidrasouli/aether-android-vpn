@@ -12,10 +12,10 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.aethervpn.android.R
 import io.aethervpn.android.core.AndroidThermalGuard
-import io.aethervpn.android.core.CliXrayApiClient
 import io.aethervpn.android.core.ConfigTesterEngine
 import io.aethervpn.android.core.ConfigTesterRunner
 import io.aethervpn.android.core.DefaultTesterProbeDriver
+import io.aethervpn.android.core.PersistentXrayApiClient
 import io.aethervpn.android.core.ProcessTesterHostLifecycle
 import io.aethervpn.android.core.SingBoxEngineManager
 import io.aethervpn.android.core.SingBoxProfile
@@ -262,7 +262,7 @@ object ConfigTesterDialog {
             val workDir = File(context.cacheDir, "xray-tester").apply { mkdirs() }
             val runner = ConfigTesterRunner(
                 hostLifecycle = ProcessTesterHostLifecycle(xrayBin, workDir),
-                apiClient = CliXrayApiClient(xrayBin, workDir),
+                apiClient = PersistentXrayApiClient(xrayBin, workDir),
                 probeDriver = DefaultTesterProbeDriver(),
                 thermalGuard = AndroidThermalGuard(context)
             )

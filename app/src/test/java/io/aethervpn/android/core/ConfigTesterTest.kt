@@ -391,4 +391,68 @@ class ConfigTesterTest {
         assertTrue(cancelHostStopped.get())
         assertEquals(100, cancelGc.activeGcPercent)
     }
+
+    @Test
+    fun closeableApiClientIsClosedOnFinishAndCancelAndReportsFallbackOnMissingBinary() = runBlocking {
+        val closed = AtomicBoolean(false)
+        val items = listOf(
+            TesterConfigItem("p1", "S1", "VLESS", sampleVless("z1.example.com"), "k1")
+        )
+        val runner = ConfigTesterRunner(
+            hostLifecycle = object : TesterHostLifecycle {
+                override suspend fun startHost(apiPort: Int, workerPorts: List<Int>, logLevel: String, gcPercent: Int) =
+                    Result.success(Unit)
+                override fun stopHost() = Unit
+            },
+            apiClient = object : XrayApiClient, java.io.Closeable {
+                override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeRouteRule(apiPort: Int, ruleTag: String, timeoutSec: Int) = Result.success(Unit)
+                override fun close() {
+                    closed.set(true)
+                }
+            },
+            probeDriver = object : TesterProbeDriver {
+                override suspend fun probeLatency(socksPort: Int, testUrl: String, timeoutMs: Long) = Result.success(42L)
+                override suspend fun probeSpeed(socksPort: Int, speedTestUrl: String, timeoutMs: Long, maxBytes: Long) =
+                    Result.success(SpeedProbeResult(1024, 100L, 10L))
+            },
+            portAllocator = { n -> Result.success((22200 until 22200 + n).toList()) }
+        )
+        runner.run(items, TesterOptions(maxWorkers = 1, speedTopK = 0))
+        assertTrue("Persistent API client must be closed on finish", closed.get())
+
+        // Missing binary triggers fallback cleanly without crashing.
+        val fallbackAdded = AtomicInteger(0)
+        val fallbackRemoved = AtomicInteger(0)
+        val missingBin = java.io.File("nonexistent-xray-binary-for-test")
+        val persistent = PersistentXrayApiClient(
+            xrayBinary = missingBin,
+            workDir = java.io.File(System.getProperty("java.io.tmpdir")),
+            fallbackClient = object : XrayApiClient {
+                override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun addOutboundsBatch(apiPort: Int, outboundJsons: List<String>, timeoutSec: Int): Result<Unit> {
+                    fallbackAdded.addAndGet(outboundJsons.size)
+                    return Result.success(Unit)
+                }
+                override suspend fun removeOutboundsBatch(apiPort: Int, outboundTags: List<String>, timeoutSec: Int): Result<Unit> {
+                    fallbackRemoved.addAndGet(outboundTags.size)
+                    return Result.success(Unit)
+                }
+                override suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeRouteRule(apiPort: Int, ruleTag: String, timeoutSec: Int) = Result.success(Unit)
+            }
+        )
+        persistent.use { client ->
+            val addRes = client.addOutboundsBatch(19999, listOf("""{"tag":"w0"}"""), 2)
+            assertTrue(addRes.isSuccess)
+            assertTrue("Should fall back when api-loop fails to start", client.usingFallback)
+            val rmoRes = client.removeOutboundsBatch(19999, listOf("w0"), 2)
+            assertTrue(rmoRes.isSuccess)
+        }
+        assertEquals(1, fallbackAdded.get())
+        assertEquals(1, fallbackRemoved.get())
+    }
 }

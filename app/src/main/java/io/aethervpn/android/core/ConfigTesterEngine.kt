@@ -153,6 +153,7 @@ data class TesterRunOutcome(
     val bytesUsed: Long,
     val elapsedMs: Long,
     val apiCalls: Int = 0,
+    val apiSpawns: Int = 0,
     val error: String? = null
 ) {
     val best: TesterResult? get() = results.firstOrNull { it.alive }
@@ -264,6 +265,213 @@ class TesterSubprocessGcController(
         val prev = previousGcPercent ?: ConfigTesterEngine.normalizeGcPercent(defaultGcPercent)
         activeGcPercent = prev
         previousGcPercent = null
+    }
+}
+
+/**
+ * Persistent line-delimited JSON API client over a single `libxray.so api-loop 127.0.0.1:<port>`
+ * subprocess per tester run (1 spawn total instead of 2 per batch).
+ *
+ * - Serializes requests over stdin/stdout with a Mutex so responses never interleave.
+ * - Cleanly shuts down on `quit` + stdin EOF in [close].
+ * - If the persistent helper fails to start (e.g. older binary without `api-loop`),
+ *   logs the exact reason and falls back to [fallbackClient] transparently.
+ */
+class PersistentXrayApiClient(
+    private val xrayBinary: File,
+    private val workDir: File,
+    private val fallbackClient: XrayApiClient = CliXrayApiClient(xrayBinary, workDir)
+) : XrayApiClient, java.io.Closeable {
+
+    private val mutex = kotlinx.coroutines.sync.Mutex()
+    private val nextId = AtomicLong(1L)
+    private val spawns = AtomicInteger(0)
+
+    val spawnCount: Int get() = spawns.get()
+
+    @Volatile
+    private var process: Process? = null
+    @Volatile
+    private var writer: java.io.BufferedWriter? = null
+    @Volatile
+    private var reader: BufferedReader? = null
+    @Volatile
+    private var activePort: Int = -1
+    @Volatile
+    private var useFallback: Boolean = false
+    @Volatile
+    private var fallbackReason: String? = null
+
+    val usingFallback: Boolean get() = useFallback
+
+    private fun ensureStartedLocked(apiPort: Int, timeoutSec: Int): Boolean {
+        if (useFallback) return false
+        val proc = process
+        if (proc != null && proc.isAlive && activePort == apiPort && writer != null && reader != null) {
+            return true
+        }
+        destroyProcessLocked(sendQuit = false)
+        return try {
+            workDir.mkdirs()
+            val started = ProcessBuilder(xrayBinary.absolutePath, "api-loop", "127.0.0.1:$apiPort")
+                .directory(workDir)
+                .redirectErrorStream(false)
+                .start()
+            spawns.incrementAndGet()
+            val w = java.io.BufferedWriter(java.io.OutputStreamWriter(started.outputStream, Charsets.UTF_8))
+            val r = BufferedReader(InputStreamReader(started.inputStream, Charsets.UTF_8))
+            process = started
+            writer = w
+            reader = r
+            activePort = apiPort
+
+            val pingResp = sendLocked(
+                JSONObject().put("id", nextId.getAndIncrement()).put("op", "ping").put("timeoutSec", timeoutSec),
+                timeoutMs = (timeoutSec.coerceAtLeast(1) * 1000L)
+            )
+            if (pingResp.optBoolean("ok", false)) {
+                true
+            } else {
+                switchToFallbackLocked("ping failed: ${pingResp.optString("error").ifBlank { "empty" }}")
+                false
+            }
+        } catch (e: Exception) {
+            switchToFallbackLocked(e.message ?: e.javaClass.simpleName)
+            false
+        }
+    }
+
+    private fun switchToFallbackLocked(reason: String) {
+        destroyProcessLocked(sendQuit = false)
+        useFallback = true
+        fallbackReason = reason
+        DiagnosticsLog.record("Xray", "Persistent api-loop unavailable ($reason); falling back to batched CLI API")
+    }
+
+    private fun sendLocked(req: JSONObject, timeoutMs: Long): JSONObject {
+        val w = writer ?: throw IllegalStateException("api-loop writer closed")
+        val r = reader ?: throw IllegalStateException("api-loop reader closed")
+        w.write(req.toString())
+        w.newLine()
+        w.flush()
+        val line = r.readLine() ?: throw IllegalStateException("api-loop closed stdout unexpectedly")
+        return JSONObject(line)
+    }
+
+    override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int): Result<Unit> {
+        return addOutboundsBatch(apiPort, listOf(outboundJson), timeoutSec)
+    }
+
+    override suspend fun addOutboundsBatch(
+        apiPort: Int,
+        outboundJsons: List<String>,
+        timeoutSec: Int
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (outboundJsons.isEmpty()) return@withContext Result.success(Unit)
+        mutex.lock()
+        try {
+            if (!ensureStartedLocked(apiPort, timeoutSec)) {
+                spawns.incrementAndGet()
+                return@withContext fallbackClient.addOutboundsBatch(apiPort, outboundJsons, timeoutSec)
+            }
+            val arr = JSONArray()
+            for (j in outboundJsons) arr.put(JSONObject(j))
+            val req = JSONObject()
+                .put("id", nextId.getAndIncrement())
+                .put("op", "ado")
+                .put("timeoutSec", timeoutSec)
+                .put("outbounds", arr)
+            val resp = sendLocked(req, timeoutSec.coerceAtLeast(1) * 1000L)
+            if (resp.optBoolean("ok", false)) {
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException(resp.optString("error").ifBlank { "api-loop ado failed" }))
+            }
+        } catch (e: CancellationException) {
+            destroyProcessLocked(sendQuit = false)
+            throw e
+        } catch (e: Exception) {
+            destroyProcessLocked(sendQuit = false)
+            Result.failure(e)
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int): Result<Unit> {
+        return removeOutboundsBatch(apiPort, listOf(outboundTag), timeoutSec)
+    }
+
+    override suspend fun removeOutboundsBatch(
+        apiPort: Int,
+        outboundTags: List<String>,
+        timeoutSec: Int
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (outboundTags.isEmpty()) return@withContext Result.success(Unit)
+        mutex.lock()
+        try {
+            if (!ensureStartedLocked(apiPort, timeoutSec)) {
+                spawns.incrementAndGet()
+                return@withContext fallbackClient.removeOutboundsBatch(apiPort, outboundTags, timeoutSec)
+            }
+            val arr = JSONArray()
+            for (t in outboundTags) arr.put(t)
+            val req = JSONObject()
+                .put("id", nextId.getAndIncrement())
+                .put("op", "rmo")
+                .put("timeoutSec", timeoutSec)
+                .put("tags", arr)
+            val resp = sendLocked(req, timeoutSec.coerceAtLeast(1) * 1000L)
+            if (resp.optBoolean("ok", false)) {
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException(resp.optString("error").ifBlank { "api-loop rmo failed" }))
+            }
+        } catch (e: CancellationException) {
+            destroyProcessLocked(sendQuit = false)
+            throw e
+        } catch (e: Exception) {
+            destroyProcessLocked(sendQuit = false)
+            Result.failure(e)
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    override suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int): Result<Unit> =
+        fallbackClient.addRouteRule(apiPort, ruleJson, timeoutSec)
+
+    override suspend fun removeRouteRule(apiPort: Int, ruleTag: String, timeoutSec: Int): Result<Unit> =
+        fallbackClient.removeRouteRule(apiPort, ruleTag, timeoutSec)
+
+    override fun close() {
+        destroyProcessLocked(sendQuit = true)
+    }
+
+    private fun destroyProcessLocked(sendQuit: Boolean) {
+        val p = process
+        val w = writer
+        val r = reader
+        process = null
+        writer = null
+        reader = null
+        activePort = -1
+        if (sendQuit && w != null && p?.isAlive == true) {
+            runCatching {
+                w.write("""{"id":${nextId.getAndIncrement()},"op":"quit"}""")
+                w.newLine()
+                w.flush()
+            }
+        }
+        runCatching { w?.close() }
+        runCatching { r?.close() }
+        if (p != null) {
+            runCatching {
+                if (!p.waitFor(200, TimeUnit.MILLISECONDS)) {
+                    p.destroyForcibly()
+                }
+            }
+        }
     }
 }
 
@@ -1260,6 +1468,7 @@ class ConfigTesterRunner(
             throw e
         } finally {
             gcController.restorePrevious()
+            runCatching { (apiClient as? java.io.Closeable)?.close() }
             hostLifecycle.stopHost()
             val ranked = ConfigTesterEngine.rankResults(resultsMap.values.toList())
             onProgress(
@@ -1279,6 +1488,7 @@ class ConfigTesterRunner(
         }
 
         val finalRanked = ConfigTesterEngine.rankResults(resultsMap.values.toList())
+        val reportedSpawns = (apiClient as? PersistentXrayApiClient)?.spawnCount ?: apiCalls.get()
         return TesterRunOutcome(
             cancelled = cancelled || !coroutineContext.isActive,
             results = finalRanked,
@@ -1287,7 +1497,8 @@ class ConfigTesterRunner(
             duplicatesRemoved = duplicatesRemoved,
             bytesUsed = bytesUsed.get(),
             elapsedMs = System.currentTimeMillis() - startedAtMs,
-            apiCalls = apiCalls.get()
+            apiCalls = apiCalls.get(),
+            apiSpawns = reportedSpawns
         )
     }
 
