@@ -540,13 +540,22 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 				return conn
 			}
 		}
+		chosenSNI := cfg.sni
+		poolReason := "hex"
+		fpProfile := defaultDecoyTemplateProfile()
+		if cfg.method != "hex" {
+			chosenSNI, poolReason = dpiEvasionDecoyPool.pick(currentDecoyPoolKey(host), cfg.sni, cfg.autoSni)
+			fpProfile = selectDecoyTemplateProfile(dpiEvasionConnSeq.Load())
+		}
 		if !cfg.dnsRedirect {
-			warnIfUnrelatedDecoyTarget(cfg.sni, targetIP)
+			warnIfUnrelatedDecoyTarget(chosenSNI, targetIP)
 		}
 		cid := dpiEvasionConnSeq.Add(1)
-		effDrop, effTtl, effHops := dpiEvasionDropCache.pickWithHopsForSNIMode(host, cfg.sni, cfg.drop, cfg.ttl, ipv6, cfg.drop == "auto" && !ipv6 && !isForced)
+		effDrop, effTtl, effHops := dpiEvasionDropCache.pickWithHopsForSNIMode(host, chosenSNI, cfg.drop, cfg.ttl, ipv6, cfg.drop == "auto" && !ipv6 && !isForced)
+		logDpiEvasionDiag("decoy-pool", "cid=%d host=%s chosen_sni=%s user_sni=%s auto=%t reason=%s fp=%s",
+			cid, host, chosenSNI, cfg.sni, cfg.autoSni, poolReason, fpProfile.id)
 		logDpiEvasionThrottled("wrap-decoy", "cid=%d ip=%v mode=decoy_sni method=%s sni=%s ttl=%d drop=%s cfg_drop=%s",
-			cid, conn.RemoteAddr(), cfg.method, cfg.sni, effTtl, effDrop, cfg.drop)
+			cid, conn.RemoteAddr(), cfg.method, chosenSNI, effTtl, effDrop, cfg.drop)
 		logDpiEvasionDiag("tuning", "%s", formatEffectiveDpiTuning(cid, cfg.tuning))
 		return &decoySniConn{
 			Conn:          conn,
@@ -554,7 +563,10 @@ func wrapDpiEvasion(conn net.Conn, spec string) net.Conn {
 			raw:           raw,
 			ipv6:          ipv6,
 			host:          host,
-			sni:           cfg.sni,
+			sni:           chosenSNI,
+			userSni:       cfg.sni,
+			autoSni:       cfg.autoSni,
+			fpProfile:     fpProfile,
 			ttl:           effTtl,
 			cfgTtl:        cfg.ttl,
 			cachedHops:    effHops,
@@ -802,6 +814,9 @@ type decoySniConn struct {
 	ipv6          bool
 	host          string
 	sni           string
+	userSni       string
+	autoSni       bool
+	fpProfile     decoyTemplateProfile
 	cfgTtl        int
 	method        string
 	allowFallback bool
@@ -1337,6 +1352,9 @@ func (c *decoySniConn) recordShortCleanWin(att *decoyAttempt, reason string) boo
 	}
 	c.stopVerdictTimer()
 	dpiEvasionDropCache.workedWithReasonSource(att.host, att.drop, att.ttl, reason, c.fromPrewarm.Load())
+	if c.method != "hex" && c.allowFallback && !c.isForcedStrategy() && att.sni != "" {
+		dpiEvasionDecoyPool.recordWin(currentDecoyPoolKey(att.host), att.sni)
+	}
 	c.recordPlannerOutcome(att, false)
 	return true
 }
@@ -1350,6 +1368,9 @@ func (c *decoySniConn) maybeRecordWorked(att *decoyAttempt, reason string) bool 
 	}
 	c.stopVerdictTimer()
 	dpiEvasionDropCache.workedWithReasonSource(att.host, att.drop, att.ttl, reason, c.fromPrewarm.Load())
+	if c.method != "hex" && c.allowFallback && !c.isForcedStrategy() && att.sni != "" {
+		dpiEvasionDecoyPool.recordWin(currentDecoyPoolKey(att.host), att.sni)
+	}
 	c.recordPlannerOutcome(att, false)
 	return true
 }
@@ -1535,6 +1556,11 @@ func (c *decoySniConn) emitSSLFail(att *decoyAttempt, err error, rst bool) {
 	}
 	resetAdaptiveSettleForKey(currentSettleKey(att.drop))
 	dpiEvasionPrewarmPool.onSSLFail(currentCacheNetKey(), att.host)
+	if c.method != "hex" && c.allowFallback && !c.isForcedStrategy() && att.sni != "" {
+		if errClass == "alert" || errClass == "reset" || (errClass == "eof" && rx == 0) {
+			dpiEvasionDecoyPool.recordFailure(currentDecoyPoolKey(att.host), att.sni)
+		}
+	}
 	c.recordPlannerOutcome(att, true)
 	diag := dpiEvasionDropCache.diagFields(att.host, rttMs, errClass)
 	logDpiEvasionThrottled("ssl-fail",
@@ -1981,6 +2007,9 @@ func (c *decoySniConn) onDecoyReached(att *decoyAttempt, reason string) {
 	}
 	c.stopVerdictTimer()
 	statReached.Add(1)
+	if c.method != "hex" && c.allowFallback && !c.isForcedStrategy() && att.sni != "" {
+		dpiEvasionDecoyPool.recordFailure(currentDecoyPoolKey(att.host), att.sni)
+	}
 	newTtl, adjusted := dpiEvasionDropCache.reached(att.host, att.drop, att.ttl)
 	logDpiEvasionThrottled("reached", "reached tcp=%v sni=%s drop=%s by=%s ttl=%d next_ttl=%d adjusted=%t",
 		c.RemoteAddr(), att.sni, att.drop, reason, att.ttl, newTtl, adjusted)
@@ -2358,7 +2387,7 @@ func (c *decoySniConn) spoof(p []byte, skip int) (int, error) {
 		}
 	}
 	if !ok {
-		plan, ok = buildDecoyPlan(p[skip:], c.method, c.sni, c.rawHex, c.fresh)
+		plan, ok = buildDecoyPlanWithFP(p[skip:], c.method, c.sni, c.rawHex, c.fresh, c.fpProfile)
 	}
 	if !ok {
 		return c.fallback(p, plan.why)

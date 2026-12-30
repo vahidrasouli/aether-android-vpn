@@ -22,13 +22,17 @@ type decoyPlan struct {
 }
 
 func buildDecoyPlan(data []byte, method, decoySni string, rawHex []byte, fresh [][2]int) (decoyPlan, bool) {
+	return buildDecoyPlanWithFP(data, method, decoySni, rawHex, fresh, defaultDecoyTemplateProfile())
+}
+
+func buildDecoyPlanWithFP(data []byte, method, decoySni string, rawHex []byte, fresh [][2]int, fp decoyTemplateProfile) (decoyPlan, bool) {
 	start, end, found := findTlsSniSpan(data)
 	if !found {
 		return decoyPlan{why: "first write is not a complete TLS ClientHello with SNI"}, false
 	}
 	switch method {
 	case "hello":
-		p := buildHelloPlan(data, start, end, decoySni)
+		p := buildHelloPlanWithFP(data, start, end, decoySni, fp)
 		return p, len(p.real) > 0
 	case "get":
 		p := buildRequestPlan(data, "GET", "/", "get", decoySni)
@@ -84,7 +88,11 @@ func buildDecoySwapPlan(data []byte, decoySni string) (realPart, decoyPart, tail
 }
 
 func buildHelloPlan(data []byte, start, end int, decoySni string) decoyPlan {
-	decoy, err := freshDecoyHello(decoySni)
+	return buildHelloPlanWithFP(data, start, end, decoySni, defaultDecoyTemplateProfile())
+}
+
+func buildHelloPlanWithFP(data []byte, start, end int, decoySni string, fp decoyTemplateProfile) decoyPlan {
+	decoy, err := freshDecoyHelloWithProfile(decoySni, fp)
 	if err != nil {
 		fallback := buildSwapPlan(data, start, end, decoySni)
 		fallback.why = appendReason(fallback.why, "hello: failed to generate decoy ClientHello: "+err.Error())
@@ -622,15 +630,23 @@ type helloTemplate struct {
 	fresh [][2]int
 }
 
-func smallDecoyHello(name string) ([]byte, error) {
+func smallDecoyHelloWithProfile(name string, fp decoyTemplateProfile) ([]byte, error) {
+	alpn := fp.alpn
+	if len(alpn) == 0 {
+		alpn = []string{"http/1.1"}
+	}
+	curves := fp.curves
+	if len(curves) == 0 {
+		curves = []tls.CurveID{tls.X25519}
+	}
 	client, server := net.Pipe()
 	defer server.Close()
 	go func() {
 		c := tls.Client(client, &tls.Config{
 			ServerName:         name,
 			InsecureSkipVerify: true,
-			CurvePreferences:   []tls.CurveID{tls.X25519},
-			NextProtos:         []string{"http/1.1"},
+			CurvePreferences:   curves,
+			NextProtos:         alpn,
 		})
 		_ = c.Handshake()
 		_ = client.Close()
@@ -647,14 +663,26 @@ func smallDecoyHello(name string) ([]byte, error) {
 	return append(head, body...), nil
 }
 
+func smallDecoyHello(name string) ([]byte, error) {
+	return smallDecoyHelloWithProfile(name, defaultDecoyTemplateProfile())
+}
+
 func freshDecoyHello(name string) ([]byte, error) {
-	v, ok := dpiEvasionHelloCache.Load(name)
+	return freshDecoyHelloWithProfile(name, defaultDecoyTemplateProfile())
+}
+
+func freshDecoyHelloWithProfile(name string, fp decoyTemplateProfile) ([]byte, error) {
+	cacheKey := name
+	if fp.id != "" && fp.id != defaultDecoyTemplateProfile().id {
+		cacheKey = name + "|" + fp.id
+	}
+	v, ok := dpiEvasionHelloCache.Load(cacheKey)
 	if !ok {
-		h, err := smallDecoyHello(name)
+		h, err := smallDecoyHelloWithProfile(name, fp)
 		if err != nil {
 			return nil, err
 		}
-		v, _ = dpiEvasionHelloCache.LoadOrStore(name, &helloTemplate{hello: h, fresh: freshHelloSpans(h)})
+		v, _ = dpiEvasionHelloCache.LoadOrStore(cacheKey, &helloTemplate{hello: h, fresh: freshHelloSpans(h)})
 	}
 	t := v.(*helloTemplate)
 	return refreshedBytes(t.hello, t.fresh), nil

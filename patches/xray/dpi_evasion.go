@@ -509,6 +509,7 @@ func formatEffectiveDpiTuning(cid uint64, t dpiEvasionTuning) string {
 type dpiEvasionConfig struct {
 	mode        dpiEvasionMode
 	sni         string
+	autoSni     bool
 	ttl         int
 	method      string
 	drop        string
@@ -522,6 +523,7 @@ type dpiEvasionConfig struct {
 
 type parsedUpstreamDecoy struct {
 	sni         string
+	autoSni     bool
 	ttl         int
 	drop        string
 	method      string
@@ -549,6 +551,7 @@ func parseUpstreamDecoySpec(spec string, fallbackTtl int) (parsedUpstreamDecoy, 
 	}
 	if trimmed == "" || strings.EqualFold(trimmed, "auto") {
 		out.sni = dpiEvasionDefaultSni
+		out.autoSni = true
 		return out, nil
 	}
 	word, rest, _ := strings.Cut(trimmed, ".")
@@ -608,6 +611,11 @@ func parseUpstreamDecoySpec(spec string, fallbackTtl int) (parsedUpstreamDecoy, 
 		out.raw = raw
 		out.fresh = freshHelloSpans(raw)
 		out.sni = "hex"
+		return out, nil
+	}
+	if strings.EqualFold(name, "auto") {
+		out.sni = dpiEvasionDefaultSni
+		out.autoSni = true
 		return out, nil
 	}
 	if !isValidDecoyDomain(name) {
@@ -1244,6 +1252,7 @@ func parseDpiEvasionSpec(raw string) (*dpiEvasionConfig, error) {
 		return &dpiEvasionConfig{
 			mode:        dpiEvasionDecoySni,
 			sni:         parsed.sni,
+			autoSni:     parsed.autoSni,
 			ttl:         parsed.ttl,
 			method:      parsed.method,
 			drop:        parsed.drop,
@@ -1293,6 +1302,7 @@ func parseDpiEvasionSpec(raw string) (*dpiEvasionConfig, error) {
 		return &dpiEvasionConfig{
 			mode:        dpiEvasionDecoySni,
 			sni:         parsed.sni,
+			autoSni:     parsed.autoSni,
 			ttl:         parsed.ttl,
 			method:      parsed.method,
 			drop:        parsed.drop,
@@ -1366,6 +1376,7 @@ func parseDpiEvasionSpec(raw string) (*dpiEvasionConfig, error) {
 		return &dpiEvasionConfig{
 			mode:        dpiEvasionDecoySni,
 			sni:         parsed.sni,
+			autoSni:     parsed.autoSni,
 			ttl:         finalTtl,
 			method:      method,
 			drop:        drop,

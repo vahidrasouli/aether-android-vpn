@@ -1926,6 +1926,7 @@ func (dc *ttlCache) reset() {
 func resetDpiEvasionCaches() {
 	dpiEvasionDropCache.reset()
 	dpiEvasionPlanner.reset()
+	dpiEvasionDecoyPool.reset()
 	dpiEvasionPrewarmPool.clearAll("net_change")
 	dpiEvasionDnsCacheMu.Lock()
 	clear(dpiEvasionDnsCache)
