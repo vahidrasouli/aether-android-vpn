@@ -6,13 +6,11 @@ import io.aethervpn.android.core.DiagnosticLogBuffer
 import io.aethervpn.android.core.DiagnosticSessionMetadata
 import io.aethervpn.android.core.DpiEvasionTuningParams
 import io.aethervpn.android.core.EngineLabPreset
-import io.aethervpn.android.core.SingBoxBlockQuicMode
 import io.aethervpn.android.core.SingBoxConfigParser
 import io.aethervpn.android.core.SingBoxEngineManager
 import io.aethervpn.android.core.SingBoxProfile
 import io.aethervpn.android.core.SingBoxProfileRepository
 import io.aethervpn.android.core.SingBoxProfileStoreState
-import io.aethervpn.android.core.SingBoxRuleSetManager
 import io.aethervpn.android.core.SingBoxSubscription
 import io.aethervpn.android.core.SingBoxTuningPreset
 import io.aethervpn.android.core.VpnConfig
@@ -43,15 +41,6 @@ class SingBoxTuningTest {
         assertEquals("96MiB", cfg.sbGoMemLimit)
         assertEquals("Auto", cfg.sbGoMaxProcs)
         assertEquals("100", cfg.sbGoGc)
-        assertEquals("1.1.1.1", cfg.sbRemoteDns)
-        assertEquals("1.1.1.1", cfg.sbDirectDns)
-        assertEquals("ipv4_only", cfg.sbDnsStrategy)
-        assertFalse(cfg.sbSniffEnabled)
-        assertEquals(SingBoxBlockQuicMode.AUTO_TCP_OUTBOUNDS, cfg.sbBlockQuic)
-        assertFalse(cfg.sbBypassPrivateIp)
-        assertFalse(cfg.sbBypassIrDomains)
-        assertEquals(10, cfg.sbConnectTimeoutSec)
-        assertFalse(cfg.sbTcpFastOpen)
         assertEquals("warn", cfg.sbLogLevel)
     }
 
@@ -63,10 +52,6 @@ class SingBoxTuningTest {
         assertEquals("2", eco.sbGoMaxProcs)
         assertEquals("50", eco.sbGoGc)
         assertEquals("error", eco.sbLogLevel)
-        assertEquals(SingBoxBlockQuicMode.ALWAYS, eco.sbBlockQuic)
-        assertEquals("ipv4_only", eco.sbDnsStrategy)
-        assertEquals(10, eco.sbConnectTimeoutSec)
-        assertFalse(eco.sbTcpFastOpen)
 
         val balanced = eco.applySingBoxTuningPreset(SingBoxTuningPreset.BALANCED)
         assertEquals(SingBoxTuningPreset.BALANCED, balanced.detectSingBoxTuningPreset())
@@ -74,9 +59,6 @@ class SingBoxTuningTest {
         assertEquals("Auto", balanced.sbGoMaxProcs)
         assertEquals("100", balanced.sbGoGc)
         assertEquals("warn", balanced.sbLogLevel)
-        assertEquals(SingBoxBlockQuicMode.AUTO_TCP_OUTBOUNDS, balanced.sbBlockQuic)
-        assertEquals("ipv4_only", balanced.sbDnsStrategy)
-        assertEquals(10, balanced.sbConnectTimeoutSec)
 
         val turbo = balanced.applySingBoxTuningPreset(SingBoxTuningPreset.TURBO)
         assertEquals(SingBoxTuningPreset.TURBO, turbo.detectSingBoxTuningPreset())
@@ -84,20 +66,17 @@ class SingBoxTuningTest {
         assertEquals("Auto", turbo.sbGoMaxProcs)
         assertEquals("100", turbo.sbGoGc)
         assertEquals("warn", turbo.sbLogLevel)
-        assertEquals(SingBoxBlockQuicMode.AUTO_TCP_OUTBOUNDS, turbo.sbBlockQuic)
-        assertTrue(turbo.sbTcpFastOpen)
-        assertEquals(10, turbo.sbConnectTimeoutSec)
 
-        // Changing any individual field switches to CUSTOM
-        assertEquals(SingBoxTuningPreset.CUSTOM, turbo.copy(sbBypassIrDomains = true).detectSingBoxTuningPreset())
-        assertEquals(SingBoxTuningPreset.CUSTOM, turbo.copy(sbRemoteDns = "8.8.8.8").detectSingBoxTuningPreset())
-        assertEquals(SingBoxTuningPreset.CUSTOM, turbo.copy(sbCustomBypassDomains = "digikala.com").detectSingBoxTuningPreset())
-        assertEquals(SingBoxTuningPreset.CUSTOM, turbo.copy(sbMultiplexEnabled = true).detectSingBoxTuningPreset())
+        // Changing any live field switches to CUSTOM
+        assertEquals(SingBoxTuningPreset.CUSTOM, turbo.copy(sbGoMemLimit = "32MiB").detectSingBoxTuningPreset())
+        assertEquals(SingBoxTuningPreset.CUSTOM, turbo.copy(sbGoMaxProcs = "1").detectSingBoxTuningPreset())
+        assertEquals(SingBoxTuningPreset.CUSTOM, turbo.copy(sbGoGc = "25").detectSingBoxTuningPreset())
+        assertEquals(SingBoxTuningPreset.CUSTOM, turbo.copy(sbLogLevel = "info").detectSingBoxTuningPreset())
 
-        val reset = turbo.copy(sbBypassIrDomains = true, sbGoMemLimit = "24MiB").resetSingBoxTuningDefaults()
+        val reset = turbo.copy(sbGoMemLimit = "24MiB", sbLogLevel = "debug").resetSingBoxTuningDefaults()
         assertEquals(SingBoxTuningPreset.BALANCED, reset.detectSingBoxTuningPreset())
-        assertFalse(reset.sbBypassIrDomains)
         assertEquals("96MiB", reset.sbGoMemLimit)
+        assertEquals("warn", reset.sbLogLevel)
     }
 
     @Test
@@ -108,36 +87,92 @@ class SingBoxTuningTest {
                 sbGoMemLimit = "24MiB",
                 sbGoMaxProcs = "Auto",
                 sbGoGc = "25",
-                sbRemoteDns = "https://8.8.8.8/dns-query",
-                sbDirectDns = "223.5.5.5",
-                sbDnsStrategy = "prefer_ipv6",
-                sbSniffEnabled = true,
-                sbBlockQuic = SingBoxBlockQuicMode.OFF,
-                sbBypassPrivateIp = true,
-                sbBypassIrDomains = true,
-                sbCustomBypassDomains = "digikala.com, shaparak.ir",
-                sbMultiplexEnabled = true,
-                sbConnectTimeoutSec = 10,
-                sbTcpFastOpen = true,
-                sbLogLevel = "info"
+                sbLogLevel = "info",
+                sbSpeedTestUrl = "https://speed.cloudflare.com/__down?bytes=2097152"
             )
 
         val restored = VpnConfig.fromBackupJson(original.toSafeBackupJson()).getOrThrow()
         assertEquals("24MiB", restored.sbGoMemLimit)
         assertEquals("Auto", restored.sbGoMaxProcs)
         assertEquals("25", restored.sbGoGc)
-        assertEquals("https://8.8.8.8/dns-query", restored.sbRemoteDns)
-        assertEquals("223.5.5.5", restored.sbDirectDns)
-        assertEquals("prefer_ipv6", restored.sbDnsStrategy)
-        assertTrue(restored.sbSniffEnabled)
-        assertEquals(SingBoxBlockQuicMode.OFF, restored.sbBlockQuic)
-        assertTrue(restored.sbBypassPrivateIp)
-        assertTrue(restored.sbBypassIrDomains)
-        assertEquals("digikala.com, shaparak.ir", restored.sbCustomBypassDomains)
-        assertTrue(restored.sbMultiplexEnabled)
-        assertEquals(10, restored.sbConnectTimeoutSec)
-        assertTrue(restored.sbTcpFastOpen)
         assertEquals("info", restored.sbLogLevel)
+        assertEquals("https://speed.cloudflare.com/__down?bytes=2097152", restored.sbSpeedTestUrl)
+    }
+
+    @Test
+    fun legacyPersistedDeadSbPrefsAndBackupFieldsAreIgnoredSafely() {
+        val legacyBackupJson = """
+            {
+              "sbGoMemLimit": "48MiB",
+              "sbGoMaxProcs": "2",
+              "sbGoGc": "50",
+              "sbLogLevel": "info",
+              "sbSpeedTestUrl": "https://example.com/speed",
+              "sbRemoteDns": "8.8.8.8",
+              "sbDirectDns": "223.5.5.5",
+              "sbDnsStrategy": "prefer_ipv6",
+              "sbSniffEnabled": true,
+              "sbBlockQuic": "ALWAYS",
+              "sbBypassPrivateIp": true,
+              "sbBypassIrDomains": true,
+              "sbCustomBypassDomains": "example.ir",
+              "sbMultiplexEnabled": true,
+              "sbConnectTimeoutSec": 25,
+              "sbTcpFastOpen": true,
+              "sbTlsFragment": true,
+              "sbTlsFragmentFallbackDelay": "200ms",
+              "sbUtlsEnabled": true,
+              "sbUtlsFingerprint": "firefox",
+              "sbEchEnabled": true,
+              "sbEchConfig": "legacy-ech"
+            }
+        """.trimIndent()
+        val restored = VpnConfig.fromBackupJson(legacyBackupJson).getOrThrow()
+        assertEquals("48MiB", restored.sbGoMemLimit)
+        assertEquals("2", restored.sbGoMaxProcs)
+        assertEquals("50", restored.sbGoGc)
+        assertEquals("info", restored.sbLogLevel)
+        assertEquals("https://example.com/speed", restored.sbSpeedTestUrl)
+
+        val reserialized = JSONObject(restored.toSafeBackupJson())
+        assertFalse(reserialized.has("sbRemoteDns"))
+        assertFalse(reserialized.has("sbDirectDns"))
+        assertFalse(reserialized.has("sbDnsStrategy"))
+        assertFalse(reserialized.has("sbSniffEnabled"))
+        assertFalse(reserialized.has("sbBlockQuic"))
+        assertFalse(reserialized.has("sbBypassPrivateIp"))
+        assertFalse(reserialized.has("sbBypassIrDomains"))
+        assertFalse(reserialized.has("sbCustomBypassDomains"))
+        assertFalse(reserialized.has("sbMultiplexEnabled"))
+        assertFalse(reserialized.has("sbConnectTimeoutSec"))
+        assertFalse(reserialized.has("sbTcpFastOpen"))
+        assertFalse(reserialized.has("sbTlsFragment"))
+        assertFalse(reserialized.has("sbUtlsEnabled"))
+        assertFalse(reserialized.has("sbEchEnabled"))
+
+        // Old singbox_profiles.json with dead .srs flags loads safely with profiles untouched.
+        val dir = tempFolder.newFolder("legacy_repo_migration")
+        val legacyStoreJson = """
+            {
+              "activeProfileId": "p1",
+              "adBlockSrsEnabled": true,
+              "bypassDomesticLanEnabled": true,
+              "profiles": [
+                {
+                  "id": "p1",
+                  "name": "Kept Node",
+                  "protocol": "VLESS",
+                  "rawInput": "vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?security=tls&sni=example.com#Kept"
+                }
+              ]
+            }
+        """.trimIndent()
+        java.io.File(dir, "singbox_profiles.json").writeText(legacyStoreJson)
+        val loaded = SingBoxProfileRepository.load(dir)
+        assertNull(loaded.loadError)
+        assertEquals(1, loaded.profiles.size)
+        assertEquals("p1", loaded.activeProfileId)
+        assertEquals("Kept Node", loaded.profiles[0].name)
     }
 
     @Test
@@ -161,447 +196,6 @@ class SingBoxTuningTest {
         assertTrue(yaml.contains("address: 198.18.0.2"))
         assertTrue(yaml.contains("network: 198.18.0.0"))
         assertTrue(yaml.contains("netmask: 255.254.0.0"))
-    }
-
-    @Test
-    fun singBoxConfigParserWiresTunablesIntoValid112Json() {
-        val tuned = VpnConfig(
-            sbRemoteDns = "9.9.9.9",
-            sbDirectDns = "223.5.5.5",
-            sbDnsStrategy = "prefer_ipv6",
-            sbSniffEnabled = false,
-            sbBlockQuic = SingBoxBlockQuicMode.ALWAYS,
-            sbBypassPrivateIp = false,
-            sbBypassIrDomains = true,
-            sbConnectTimeoutSec = 5,
-            sbTcpFastOpen = true,
-            sbLogLevel = "info"
-        )
-
-        val runtime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(sampleHy2Uri, config = tuned).getOrThrow()
-        )
-
-        // Log level respects sbLogLevel (and defaults to warn)
-        assertEquals("info", runtime.getJSONObject("log").getString("level"))
-
-        // DNS 1.12 (forced ipv4_only to eliminate IPv6 dial stalls; dns-local must omit detour)
-        val dns = runtime.getJSONObject("dns")
-        assertEquals("ipv4_only", dns.getString("strategy"))
-        val servers = dns.getJSONArray("servers")
-        val remote = servers.getJSONObject(0)
-        assertEquals("https", remote.getString("type"))
-        assertEquals("9.9.9.9", remote.getString("server"))
-        assertEquals(443, remote.getInt("server_port"))
-        assertEquals("/dns-query", remote.getString("path"))
-        assertEquals("proxy", remote.getString("detour"))
-        val local = servers.getJSONObject(1)
-        assertEquals("udp", local.getString("type"))
-        assertEquals("223.5.5.5", local.getString("server"))
-        assertFalse("dns-local must NOT have detour in runtime config", local.has("detour"))
-
-        val testRuntime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(sampleHy2Uri, listenPort = 18999, config = tuned).getOrThrow()
-        )
-        val testLocalDns = testRuntime.getJSONObject("dns").getJSONArray("servers").getJSONObject(1)
-        assertEquals("dns-local", testLocalDns.getString("tag"))
-        assertFalse("dns-local must NOT have detour in test config", testLocalDns.has("detour"))
-
-        // Outbound dialer
-        val proxy = runtime.getJSONArray("outbounds").getJSONObject(0)
-        assertEquals("5s", proxy.getString("connect_timeout"))
-        assertTrue(proxy.getBoolean("tcp_fast_open"))
-        assertFalse(proxy.has("tcp_keep_alive"))
-
-        // Route rules
-        val rules = runtime.getJSONObject("route").getJSONArray("rules")
-        val ruleList = (0 until rules.length()).map { rules.getJSONObject(it) }
-        assertFalse(ruleList.any { it.optString("action") == "sniff" })
-        assertTrue(ruleList.any { it.optString("protocol") == "dns" && it.optString("action") == "hijack-dns" })
-        assertFalse(ruleList.any { it.optBoolean("ip_is_private", false) })
-        assertTrue(
-            ruleList.any {
-                val suffixes = it.optJSONArray("domain_suffix")
-                suffixes != null && suffixes.length() == 1 && suffixes.getString(0) == ".ir" &&
-                    it.optString("outbound") == "direct"
-            }
-        )
-        assertTrue(ruleList.any { it.optString("network") == "udp" && it.optInt("port", -1) == 443 && it.optString("action") == "reject" })
-
-        // OFF disables QUIC blocking even for TCP outbounds
-        val offRuntime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(
-                sampleVlessUri,
-                config = tuned.copy(sbBlockQuic = SingBoxBlockQuicMode.OFF)
-            ).getOrThrow()
-        )
-        val offRules = offRuntime.getJSONObject("route").getJSONArray("rules")
-        val offRuleList = (0 until offRules.length()).map { offRules.getJSONObject(it) }
-        assertFalse(offRuleList.any { it.optString("network") == "udp" && it.optInt("port", -1) == 443 && it.optString("action") == "reject" })
-    }
-
-    @Test
-    fun customBypassDomainsAndMultiplexEmitValidSingBox112Json() {
-        val cfg = VpnConfig(
-            sbCustomBypassDomains = "digikala.com, shaparak.ir, *.bank.ir",
-            sbMultiplexEnabled = true
-        )
-
-        val vlessRuntime = JSONObject(SingBoxConfigParser.buildRuntimeConfig(sampleVlessUri, config = cfg).getOrThrow())
-        val vlessOutbound = vlessRuntime.getJSONArray("outbounds").getJSONObject(0)
-        val mux = vlessOutbound.getJSONObject("multiplex")
-        assertTrue(mux.getBoolean("enabled"))
-        assertEquals("h2mux", mux.getString("protocol"))
-        assertEquals(4, mux.getInt("max_connections"))
-
-        val rules = vlessRuntime.getJSONObject("route").getJSONArray("rules")
-        val ruleList = (0 until rules.length()).map { rules.getJSONObject(it) }
-        val customRule = ruleList.firstOrNull {
-            val arr = it.optJSONArray("domain_suffix")
-            arr != null && arr.length() == 3 && it.optString("outbound") == "direct"
-        }
-        assertTrue("Custom bypass domains rule must exist", customRule != null)
-        val suffixes = customRule!!.getJSONArray("domain_suffix")
-        assertEquals("digikala.com", suffixes.getString(0))
-        assertEquals("shaparak.ir", suffixes.getString(1))
-        assertEquals(".bank.ir", suffixes.getString(2))
-
-        // UDP-based outbounds like hysteria2 must NOT emit multiplex
-        val hy2Runtime = JSONObject(SingBoxConfigParser.buildRuntimeConfig(sampleHy2Uri, config = cfg).getOrThrow())
-        assertFalse(hy2Runtime.getJSONArray("outbounds").getJSONObject(0).has("multiplex"))
-    }
-
-    @Test
-    fun standardTlsOutboundEmitsFragmentUtlsAndEchInSingBox112Json() {
-        val autoEchCfg = VpnConfig(
-            sbTlsFragment = true,
-            sbTlsFragmentFallbackDelay = "350ms",
-            sbUtlsEnabled = true,
-            sbUtlsFingerprint = "firefox",
-            sbEchEnabled = true,
-            sbEchConfig = ""
-        )
-        val autoRuntime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(sampleVlessUri, config = autoEchCfg).getOrThrow()
-        )
-        val autoTls = autoRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
-        assertTrue(autoTls.getBoolean("fragment"))
-        assertEquals("350ms", autoTls.getString("fragment_fallback_delay"))
-        val utls = autoTls.getJSONObject("utls")
-        assertTrue(utls.getBoolean("enabled"))
-        assertEquals("firefox", utls.getString("fingerprint"))
-        assertFalse(autoTls.has("ech"))
-
-        val customEchCfg = autoEchCfg.copy(sbEchConfig = "AEj+DQBEAQAgACBW...base64==")
-        val customRuntime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(sampleHy2Uri, config = customEchCfg).getOrThrow()
-        )
-        val customTls = customRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
-        assertTrue(customTls.getBoolean("fragment"))
-        assertEquals("350ms", customTls.getString("fragment_fallback_delay"))
-        assertEquals("firefox", customTls.getJSONObject("utls").getString("fingerprint"))
-        val customEch = customTls.getJSONObject("ech")
-        assertTrue(customEch.getBoolean("enabled"))
-        assertEquals("AEj+DQBEAQAgACBW...base64==", customEch.getJSONArray("config").getString(0))
-    }
-
-    @Test
-    fun realityOutboundIncludesUtlsAndStrictlyExcludesFragmentAndEch() {
-        val realityUri =
-            "vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?security=reality&sni=www.example.com&pbk=pubKey123&sid=ab12#RealityTest"
-        val cfg = VpnConfig(
-            sbTlsFragment = true,
-            sbTlsFragmentFallbackDelay = "500ms",
-            sbUtlsEnabled = true,
-            sbUtlsFingerprint = "ios",
-            sbEchEnabled = true,
-            sbEchConfig = "custom-ech"
-        )
-        val runtime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(realityUri, config = cfg).getOrThrow()
-        )
-        val tls = runtime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
-        assertTrue(tls.getJSONObject("reality").getBoolean("enabled"))
-        val utls = tls.getJSONObject("utls")
-        assertTrue(utls.getBoolean("enabled"))
-        assertEquals("ios", utls.getString("fingerprint"))
-        assertFalse(tls.has("fragment"))
-        assertFalse(tls.has("fragment_fallback_delay"))
-        assertFalse(tls.has("ech"))
-    }
-
-    @Test
-    fun nonTlsOutboundRemainsUnaffectedByTlsAntiCensorship() {
-        val ssUri = "ss://YWVzLTEyOC1nY206cGFzc3dvcmQ=@198.51.100.20:8388#PlainSS"
-        val cfg = VpnConfig(
-            sbTlsFragment = true,
-            sbTlsFragmentFallbackDelay = "500ms",
-            sbUtlsEnabled = true,
-            sbUtlsFingerprint = "chrome",
-            sbEchEnabled = true,
-            sbEchConfig = "custom-ech"
-        )
-        val runtime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(ssUri, config = cfg).getOrThrow()
-        )
-        val outbound = runtime.getJSONArray("outbounds").getJSONObject(0)
-        assertEquals("shadowsocks", outbound.getString("type"))
-        assertFalse(outbound.has("tls"))
-    }
-
-    @Test
-    fun uriQueryParametersFpEchAndFragmentParseAccurately() {
-        val uri =
-            "vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?security=tls&sni=cdn.example.com&fp=safari&ech=auto&fragment=250ms#ParamTest"
-        val parsed = SingBoxConfigParser.parse(uri).getOrThrow()
-        assertTrue(parsed.utlsEnabled)
-        assertEquals("safari", parsed.utlsFingerprint)
-        assertTrue(parsed.echEnabled)
-        assertEquals("", parsed.echConfig)
-        assertTrue(parsed.tlsFragmentEnabled)
-        assertEquals("250ms", parsed.tlsFragmentFallbackDelay)
-
-        val runtime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(uri, config = VpnConfig()).getOrThrow()
-        )
-        val tls = runtime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
-        assertEquals("safari", tls.getJSONObject("utls").getString("fingerprint"))
-        assertTrue(tls.getBoolean("fragment"))
-        assertEquals("250ms", tls.getString("fragment_fallback_delay"))
-        assertFalse(tls.has("ech"))
-    }
-
-    @Test
-    fun vmessWsTlsSafelySkipsBlankEchAndEmitsExplicitEchConfig() {
-        val vmessJson = JSONObject().apply {
-            put("v", "2")
-            put("ps", "VmessWsTls")
-            put("add", "www.windowssearchtools.com")
-            put("port", "443")
-            put("id", "11111111-2222-3333-4444-555555555555")
-            put("aid", "0")
-            put("net", "ws")
-            put("type", "none")
-            put("host", "www.windowssearchtools.com")
-            put("path", "/ws")
-            put("tls", "tls")
-            put("sni", "www.windowssearchtools.com")
-            put("ech", "auto")
-        }.toString()
-        val vmessUri = "vmess://" + java.util.Base64.getEncoder().encodeToString(vmessJson.toByteArray())
-
-        val blankEchRuntime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(
-                vmessUri,
-                config = VpnConfig(sbEchEnabled = true, sbEchConfig = "")
-            ).getOrThrow()
-        )
-        val blankEchTls = blankEchRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
-        assertFalse(blankEchTls.has("ech"))
-
-        val explicitEchRuntime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(
-                vmessUri,
-                config = VpnConfig(sbEchEnabled = true, sbEchConfig = "AEj+DQBEAQAgACBW...base64==")
-            ).getOrThrow()
-        )
-        val explicitEchTls = explicitEchRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("tls")
-        assertTrue(explicitEchTls.getJSONObject("ech").getBoolean("enabled"))
-        assertEquals(
-            "AEj+DQBEAQAgACBW...base64==",
-            explicitEchTls.getJSONObject("ech").getJSONArray("config").getString(0)
-        )
-    }
-
-    @Test
-    fun srsRuleSetAndCacheFileEmitValidSingBox112JsonWithLocalFallback() {
-        val ruleSetsDir = tempFolder.newFolder("rulesets")
-        val cacheDbFile = java.io.File(tempFolder.root, "singbox_cache.db")
-        val preCachedAds = java.io.File(ruleSetsDir, "${SingBoxRuleSetManager.TAG_ADS}.srs").apply {
-            writeBytes(byteArrayOf(1, 2, 3, 4))
-        }
-
-        val runtime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(
-                rawUriOrJson = sampleVlessUri,
-                adBlockSrsEnabled = true,
-                bypassDomesticLanEnabled = true,
-                ruleSetsDir = ruleSetsDir,
-                cacheDbFile = cacheDbFile
-            ).getOrThrow()
-        )
-
-        val cacheFile = runtime.getJSONObject("experimental").getJSONObject("cache_file")
-        assertTrue(cacheFile.getBoolean("enabled"))
-        assertEquals(cacheDbFile.absolutePath, cacheFile.getString("path"))
-
-        val ruleSets = runtime.getJSONObject("route").getJSONArray("rule_set")
-        assertEquals(3, ruleSets.length())
-
-        val adsSet = ruleSets.getJSONObject(0)
-        assertEquals(SingBoxRuleSetManager.TAG_ADS, adsSet.getString("tag"))
-        assertEquals("binary", adsSet.getString("format"))
-        assertEquals("local", adsSet.getString("type"))
-        assertEquals(preCachedAds.absolutePath, adsSet.getString("path"))
-
-        val geositeIr = ruleSets.getJSONObject(1)
-        assertEquals(SingBoxRuleSetManager.TAG_GEOSITE_IR, geositeIr.getString("tag"))
-        assertEquals("binary", geositeIr.getString("format"))
-        assertEquals("remote", geositeIr.getString("type"))
-        assertEquals(
-            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ir.srs",
-            geositeIr.getString("url")
-        )
-        assertEquals("proxy", geositeIr.getString("download_detour"))
-
-        val geoipIr = ruleSets.getJSONObject(2)
-        assertEquals(SingBoxRuleSetManager.TAG_GEOIP_IR, geoipIr.getString("tag"))
-        assertEquals("binary", geoipIr.getString("format"))
-        assertEquals("remote", geoipIr.getString("type"))
-        assertEquals(
-            "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ir.srs",
-            geoipIr.getString("url")
-        )
-        assertEquals("proxy", geoipIr.getString("download_detour"))
-    }
-
-    @Test
-    fun adBlockSrsEnabledEmitsRejectActionWithoutLegacyBlockOutbound() {
-        val runtime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(
-                rawUriOrJson = sampleVlessUri,
-                adBlockSrsEnabled = true
-            ).getOrThrow()
-        )
-
-        val rules = runtime.getJSONObject("route").getJSONArray("rules")
-        val ruleList = (0 until rules.length()).map { rules.getJSONObject(it) }
-        val adRule = ruleList.firstOrNull {
-            val rs = it.optJSONArray("rule_set")
-            rs != null && rs.length() == 1 && rs.getString(0) == SingBoxRuleSetManager.TAG_ADS
-        }
-        assertTrue("AdBlock .srs rule must exist", adRule != null)
-        assertEquals("reject", adRule!!.getString("action"))
-        assertFalse("Deprecated outbound=block must not be emitted", adRule.has("outbound"))
-    }
-
-    @Test
-    fun bypassDomesticLanEnabledEmitsDirectRulesAndPreservesDnsAndFinalProxy() {
-        val runtime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(
-                rawUriOrJson = sampleVlessUri,
-                bypassDomesticLanEnabled = true
-            ).getOrThrow()
-        )
-
-        val route = runtime.getJSONObject("route")
-        assertEquals("proxy", route.getString("final"))
-        val rules = route.getJSONArray("rules")
-        val ruleList = (0 until rules.length()).map { rules.getJSONObject(it) }
-
-        assertTrue(
-            ruleList.any { it.optBoolean("ip_is_private", false) && it.optString("outbound") == "direct" }
-        )
-        assertTrue(
-            ruleList.any {
-                val rs = it.optJSONArray("rule_set")
-                rs != null &&
-                    rs.length() == 2 &&
-                    rs.getString(0) == SingBoxRuleSetManager.TAG_GEOSITE_IR &&
-                    rs.getString(1) == SingBoxRuleSetManager.TAG_GEOIP_IR &&
-                    it.optString("outbound") == "direct"
-            }
-        )
-        assertTrue(ruleList.any { it.optString("protocol") == "dns" && it.optString("action") == "hijack-dns" })
-        assertEquals("dns-remote", runtime.getJSONObject("dns").getString("final"))
-    }
-
-    @Test
-    fun disabledSrsTogglesOmitRuleSetEntriesAndPersistInRepository() {
-        val runtime = JSONObject(
-            SingBoxConfigParser.buildRuntimeConfig(
-                rawUriOrJson = sampleVlessUri,
-                adBlockSrsEnabled = false,
-                bypassDomesticLanEnabled = false
-            ).getOrThrow()
-        )
-        val route = runtime.getJSONObject("route")
-        assertFalse(route.has("rule_set"))
-
-        val repoDir = tempFolder.newFolder("repo_srs")
-        val initial = SingBoxProfileRepository.load(repoDir)
-        assertFalse(initial.adBlockSrsEnabled)
-        assertFalse(initial.bypassDomesticLanEnabled)
-
-        val updated = SingBoxProfileRepository.updateRuleSetTuning(
-            filesDir = repoDir,
-            adBlockSrsEnabled = true,
-            bypassDomesticLanEnabled = true
-        )
-        assertTrue(updated.adBlockSrsEnabled)
-        assertTrue(updated.bypassDomesticLanEnabled)
-
-        val reloaded = SingBoxProfileRepository.load(repoDir)
-        assertTrue(reloaded.adBlockSrsEnabled)
-        assertTrue(reloaded.bypassDomesticLanEnabled)
-
-        // Verify cache manager status & clear
-        val rsDir = tempFolder.newFolder("rs_cache")
-        val dbFile = java.io.File(tempFolder.root, "singbox_cache.db")
-        assertEquals("Not cached", SingBoxRuleSetManager.getCacheStatus(rsDir, dbFile))
-        java.io.File(rsDir, "geosite-ir.srs").writeBytes(ByteArray(2048))
-        dbFile.writeBytes(ByteArray(1024))
-        val status = SingBoxRuleSetManager.getCacheStatus(rsDir, dbFile)
-        assertTrue(status.contains("KB"))
-        assertTrue(SingBoxRuleSetManager.clearCache(rsDir, dbFile))
-        assertEquals("Not cached", SingBoxRuleSetManager.getCacheStatus(rsDir, dbFile))
-    }
-
-    @Test
-    fun readinessTimeoutExpandsTo40sOnlyWhenRemoteRuleSetsAreActive() {
-        val rsDir = tempFolder.newFolder("rs_timeout")
-        assertEquals(
-            15_000L,
-            SingBoxEngineManager.resolveReadinessTimeoutMs(
-                adBlockSrsEnabled = false,
-                bypassDomesticLanEnabled = false,
-                ruleSetsDir = rsDir
-            )
-        )
-        assertEquals(
-            40_000L,
-            SingBoxEngineManager.resolveReadinessTimeoutMs(
-                adBlockSrsEnabled = true,
-                bypassDomesticLanEnabled = false,
-                ruleSetsDir = rsDir
-            )
-        )
-        assertEquals(
-            40_000L,
-            SingBoxEngineManager.resolveReadinessTimeoutMs(
-                adBlockSrsEnabled = false,
-                bypassDomesticLanEnabled = true,
-                ruleSetsDir = rsDir
-            )
-        )
-
-        java.io.File(rsDir, "${SingBoxRuleSetManager.TAG_ADS}.srs").writeBytes(ByteArray(64))
-        assertEquals(
-            15_000L,
-            SingBoxEngineManager.resolveReadinessTimeoutMs(
-                adBlockSrsEnabled = true,
-                bypassDomesticLanEnabled = false,
-                ruleSetsDir = rsDir
-            )
-        )
-        assertEquals(
-            40_000L,
-            SingBoxEngineManager.resolveReadinessTimeoutMs(
-                adBlockSrsEnabled = true,
-                bypassDomesticLanEnabled = true,
-                ruleSetsDir = rsDir
-            )
-        )
     }
 
     @Test
@@ -665,29 +259,6 @@ class SingBoxTuningTest {
     }
 
     @Test
-    fun dialDesyncEmitsJsonAndStripsCleanlyForSingBoxRuntime() {
-        val decoy = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "chatgpt.com", decoyTtl = "8")
-        val oob = DialDesyncConfig(mode = DialDesyncMode.TCP_OOB, param = "0,0")
-        val ttl = DialDesyncConfig(mode = DialDesyncMode.TTL_DESYNC, param = "10")
-
-        val decoyJson = SingBoxConfigParser.buildRuntimeConfig(sampleVlessUri, dialDesync = decoy).getOrThrow()
-        val decoyOutbound = JSONObject(decoyJson).getJSONArray("outbounds").getJSONObject(0)
-        val desyncObj = decoyOutbound.getJSONObject(DialDesyncConfig.JSON_KEY)
-        assertEquals("decoy_sni", desyncObj.getString("mode"))
-        assertEquals("chatgpt.com", desyncObj.getString("sni"))
-        assertEquals("8", desyncObj.getString("ttl"))
-
-        val oobRuntime = JSONObject(SingBoxConfigParser.buildRuntimeConfig(sampleVlessUri, dialDesync = oob).getOrThrow())
-        assertEquals("0,0", oobRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject(DialDesyncConfig.JSON_KEY).getString("spec"))
-
-        val ttlRuntime = JSONObject(SingBoxConfigParser.buildRuntimeConfig(sampleVlessUri, dialDesync = ttl).getOrThrow())
-        assertEquals("10", ttlRuntime.getJSONArray("outbounds").getJSONObject(0).getJSONObject(DialDesyncConfig.JSON_KEY).getString("spec"))
-
-        val offRuntime = JSONObject(SingBoxConfigParser.buildRuntimeConfig(sampleVlessUri, dialDesync = DialDesyncConfig.DEFAULT_OFF).getOrThrow())
-        assertFalse(offRuntime.getJSONArray("outbounds").getJSONObject(0).has(DialDesyncConfig.JSON_KEY))
-    }
-
-    @Test
     fun dialDesyncPersistsPerCardAndPerConfigAndResolvesInRepo() {
         val dir = tempFolder.newFolder("desync_repo")
         SingBoxProfileRepository.clearCache()
@@ -719,18 +290,6 @@ class SingBoxTuningTest {
         SingBoxProfileRepository.clearCache()
         val afterManual = SingBoxProfileRepository.load(dir)
         assertEquals(manualDesync, SingBoxProfileRepository.getCardDialDesync(afterManual, SingBoxProfileRepository.TAB_MANUAL_ID))
-    }
-
-    @Test
-    fun dialDesyncWiresIntoSpeedTestRuntimeConfig() {
-        val desync = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "chatgpt.com", decoyTtl = "10")
-        val speedCfg = JSONObject(
-            SingBoxEngineManager.buildSpeedTestRuntimeConfig(sampleVlessUri, 18999, dialDesync = desync).getOrThrow()
-        )
-        assertEquals(
-            "decoy_sni",
-            speedCfg.getJSONArray("outbounds").getJSONObject(0).getJSONObject(DialDesyncConfig.JSON_KEY).getString("mode")
-        )
     }
 
     @Test

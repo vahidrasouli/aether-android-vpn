@@ -4,20 +4,15 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
-import android.widget.ArrayAdapter
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
-import com.google.android.material.tabs.TabLayout
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import io.aethervpn.android.R
 import io.aethervpn.android.core.DpiEvasionTuningParams
-import io.aethervpn.android.core.SingBoxBlockQuicMode
-import io.aethervpn.android.core.SingBoxProfileRepository
-import io.aethervpn.android.core.SingBoxRuleSetManager
 import io.aethervpn.android.core.SingBoxTuningPreset
 import io.aethervpn.android.core.TunnelPhase
 import io.aethervpn.android.core.VpnConfig
@@ -25,14 +20,12 @@ import io.aethervpn.android.core.VpnStateStore
 import io.aethervpn.android.databinding.ActivitySingboxTuningBinding
 import io.aethervpn.android.vpn.AetherVpnService
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * Dedicated Material 3 Xray Engine & Tuning Lab screen for configuring
- * Xray Go runtime caps, DNS/routing, and dialer/logging controls.
+ * wired Xray Go runtime caps, log level, DPI evasion debug tuning, and speed-test URL.
  */
 class SingBoxTuningActivity : AppCompatActivity() {
 
@@ -48,9 +41,6 @@ class SingBoxTuningActivity : AppCompatActivity() {
     private var configVersion = 0L
 
     private var activeSnackbar: Snackbar? = null
-    private var bypassDomainsDebounceJob: Job? = null
-    private var tlsFragmentDelayDebounceJob: Job? = null
-    private var echConfigDebounceJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,52 +59,20 @@ class SingBoxTuningActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 val base = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@SingBoxTuningActivity) }
                 val reset = base.resetSingBoxTuningDefaults()
-                withContext(Dispatchers.IO) {
-                    SingBoxProfileRepository.updateRuleSetTuning(
-                        filesDir = filesDir,
-                        adBlockSrsEnabled = false,
-                        bypassDomesticLanEnabled = false
-                    )
-                }
                 persistConfigAsync(reset)
                 bindConfigToUi(reset)
-                bindRuleSetUi(adBlockSrsEnabled = false, bypassDomesticLanEnabled = false)
             }
         }
 
-        setupTabs()
         setupListeners()
 
         lifecycleScope.launch {
-            val (cfg, repoState, cacheStatus) = withContext(Dispatchers.IO) {
-                Triple(
-                    VpnConfig.load(this@SingBoxTuningActivity),
-                    SingBoxProfileRepository.load(filesDir),
-                    SingBoxRuleSetManager.getCacheStatus(this@SingBoxTuningActivity)
-                )
+            val cfg = withContext(Dispatchers.IO) {
+                VpnConfig.load(this@SingBoxTuningActivity)
             }
             cachedConfig = cfg
             bindConfigToUi(cfg)
-            bindRuleSetUi(
-                adBlockSrsEnabled = repoState.adBlockSrsEnabled,
-                bypassDomesticLanEnabled = repoState.bypassDomesticLanEnabled,
-                cacheStatus = cacheStatus
-            )
         }
-    }
-
-    private fun setupTabs() {
-        binding.tabLayoutSingBoxTuning.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
-            override fun onTabSelected(tab: TabLayout.Tab?) {
-                val isCoreTab = (tab?.position ?: 0) == 0
-                binding.layoutSectionCoreEngine.visibility = if (isCoreTab) View.VISIBLE else View.GONE
-                binding.cardSbEngineDialerLogging.visibility = if (isCoreTab) View.VISIBLE else View.GONE
-                binding.layoutSectionConfigRouting.visibility = if (isCoreTab) View.GONE else View.VISIBLE
-            }
-
-            override fun onTabUnselected(tab: TabLayout.Tab?) = Unit
-            override fun onTabReselected(tab: TabLayout.Tab?) = Unit
-        })
     }
 
     private fun setupListeners() {
@@ -171,183 +129,6 @@ class SingBoxTuningActivity : AppCompatActivity() {
             }
             updateConfig { it.copy(sbGoGc = gc) }
         }
-
-        binding.chipGroupSbRemoteDns.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isBindingUi) return@setOnCheckedStateChangeListener
-            val remote = when (checkedIds.firstOrNull()) {
-                R.id.chipSbRemoteDnsCfDoh -> "https://1.1.1.1/dns-query"
-                R.id.chipSbRemoteDnsGoogleDoh -> "https://8.8.8.8/dns-query"
-                R.id.chipSbRemoteDnsGoogleUdp -> "8.8.8.8"
-                R.id.chipSbRemoteDnsQuad9Udp -> "9.9.9.9"
-                else -> "1.1.1.1"
-            }
-            updateConfig { it.copy(sbRemoteDns = remote) }
-        }
-
-        binding.chipGroupSbDirectDns.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isBindingUi) return@setOnCheckedStateChangeListener
-            val direct = when (checkedIds.firstOrNull()) {
-                R.id.chipSbDirectDnsGoogle -> "8.8.8.8"
-                R.id.chipSbDirectDnsAli -> "223.5.5.5"
-                else -> "1.1.1.1"
-            }
-            updateConfig { it.copy(sbDirectDns = direct) }
-        }
-
-        binding.chipGroupSbDnsStrategy.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isBindingUi) return@setOnCheckedStateChangeListener
-            val strategy = when (checkedIds.firstOrNull()) {
-                R.id.chipSbDnsV4Only -> "ipv4_only"
-                R.id.chipSbDnsPreferV6 -> "prefer_ipv6"
-                else -> "prefer_ipv4"
-            }
-            updateConfig { it.copy(sbDnsStrategy = strategy) }
-        }
-
-        binding.switchSbSniff.setOnCheckedChangeListener { _, isChecked ->
-            if (isBindingUi) return@setOnCheckedChangeListener
-            updateConfig { it.copy(sbSniffEnabled = isChecked) }
-        }
-
-        binding.chipGroupSbBlockQuic.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isBindingUi) return@setOnCheckedStateChangeListener
-            val mode = when (checkedIds.firstOrNull()) {
-                R.id.chipSbQuicAlways -> SingBoxBlockQuicMode.ALWAYS
-                R.id.chipSbQuicOff -> SingBoxBlockQuicMode.OFF
-                else -> SingBoxBlockQuicMode.AUTO_TCP_OUTBOUNDS
-            }
-            updateConfig { it.copy(sbBlockQuic = mode) }
-        }
-
-        binding.switchSbBypassPrivateIp.setOnCheckedChangeListener { _, isChecked ->
-            if (isBindingUi) return@setOnCheckedChangeListener
-            updateConfig { it.copy(sbBypassPrivateIp = isChecked) }
-        }
-
-        binding.switchSbBypassIrDomains.setOnCheckedChangeListener { _, isChecked ->
-            if (isBindingUi) return@setOnCheckedChangeListener
-            updateConfig { it.copy(sbBypassIrDomains = isChecked) }
-        }
-
-        binding.switchSbAdBlockSrs.setOnCheckedChangeListener { _, isChecked ->
-            if (isBindingUi) return@setOnCheckedChangeListener
-            updateRuleSetTuning(adBlockSrsEnabled = isChecked)
-        }
-
-        binding.switchSbBypassDomesticLan.setOnCheckedChangeListener { _, isChecked ->
-            if (isBindingUi) return@setOnCheckedChangeListener
-            updateRuleSetTuning(bypassDomesticLanEnabled = isChecked)
-        }
-
-        binding.btnSbClearRuleSetCache.setOnClickListener {
-            lifecycleScope.launch {
-                val status = withContext(Dispatchers.IO) {
-                    SingBoxRuleSetManager.clearCache(this@SingBoxTuningActivity)
-                    SingBoxRuleSetManager.getCacheStatus(this@SingBoxTuningActivity)
-                }
-                binding.tvSbRuleSetCacheStatus.text = status
-                Snackbar.make(
-                    binding.singBoxTuningRoot,
-                    "Rule-set cache cleared; will refresh on next connect",
-                    Snackbar.LENGTH_SHORT
-                ).show()
-            }
-        }
-
-        binding.etSbCustomBypassDomains.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                if (isBindingUi) return
-                val nextValue = s?.toString()?.trim().orEmpty()
-                bypassDomainsDebounceJob?.cancel()
-                bypassDomainsDebounceJob = lifecycleScope.launch {
-                    delay(450L)
-                    updateConfig { it.copy(sbCustomBypassDomains = nextValue) }
-                }
-            }
-        })
-
-        binding.chipGroupSbConnectTimeout.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isBindingUi) return@setOnCheckedStateChangeListener
-            val timeoutSec = when (checkedIds.firstOrNull()) {
-                R.id.chipSbTimeout5s -> 5
-                R.id.chipSbTimeout15s -> 15
-                else -> 10
-            }
-            updateConfig { it.copy(sbConnectTimeoutSec = timeoutSec) }
-        }
-
-        binding.switchSbTcpFastOpen.setOnCheckedChangeListener { _, isChecked ->
-            if (isBindingUi) return@setOnCheckedChangeListener
-            updateConfig { it.copy(sbTcpFastOpen = isChecked) }
-        }
-
-        binding.switchSbMultiplex.setOnCheckedChangeListener { _, isChecked ->
-            if (isBindingUi) return@setOnCheckedChangeListener
-            updateConfig { it.copy(sbMultiplexEnabled = isChecked) }
-        }
-
-        binding.switchSbTlsFragment.setOnCheckedChangeListener { _, isChecked ->
-            binding.tilSbTlsFragmentDelay.isEnabled = isChecked
-            binding.etSbTlsFragmentDelay.isEnabled = isChecked
-            if (isBindingUi) return@setOnCheckedChangeListener
-            updateConfig { it.copy(sbTlsFragment = isChecked) }
-        }
-
-        binding.etSbTlsFragmentDelay.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                if (isBindingUi) return
-                val nextValue = s?.toString()?.trim().orEmpty().ifBlank { "500ms" }
-                tlsFragmentDelayDebounceJob?.cancel()
-                tlsFragmentDelayDebounceJob = lifecycleScope.launch {
-                    delay(450L)
-                    updateConfig { it.copy(sbTlsFragmentFallbackDelay = nextValue) }
-                }
-            }
-        })
-
-        val utlsAdapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_dropdown_item_1line,
-            VpnConfig.UTLS_FINGERPRINTS
-        )
-        binding.actvSbUtlsFingerprint.setAdapter(utlsAdapter)
-        binding.actvSbUtlsFingerprint.setOnItemClickListener { _, _, position, _ ->
-            if (isBindingUi) return@setOnItemClickListener
-            val selected = VpnConfig.UTLS_FINGERPRINTS.getOrElse(position) { "chrome" }
-            updateConfig { it.copy(sbUtlsFingerprint = selected) }
-        }
-
-        binding.switchSbUtls.setOnCheckedChangeListener { _, isChecked ->
-            binding.tilSbUtlsFingerprint.isEnabled = isChecked
-            binding.actvSbUtlsFingerprint.isEnabled = isChecked
-            if (isBindingUi) return@setOnCheckedChangeListener
-            updateConfig { it.copy(sbUtlsEnabled = isChecked) }
-        }
-
-        binding.switchSbEch.setOnCheckedChangeListener { _, isChecked ->
-            binding.tilSbEchConfig.isEnabled = isChecked
-            binding.etSbEchConfig.isEnabled = isChecked
-            if (isBindingUi) return@setOnCheckedChangeListener
-            updateConfig { it.copy(sbEchEnabled = isChecked) }
-        }
-
-        binding.etSbEchConfig.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                if (isBindingUi) return
-                val nextValue = s?.toString()?.trim().orEmpty()
-                echConfigDebounceJob?.cancel()
-                echConfigDebounceJob = lifecycleScope.launch {
-                    delay(450L)
-                    updateConfig { it.copy(sbEchConfig = nextValue) }
-                }
-            }
-        })
 
         binding.chipGroupSbLogLevel.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingUi) return@setOnCheckedStateChangeListener
@@ -603,42 +384,6 @@ class SingBoxTuningActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun updateRuleSetTuning(
-        adBlockSrsEnabled: Boolean? = null,
-        bypassDomesticLanEnabled: Boolean? = null
-    ) {
-        lifecycleScope.launch {
-            binding.tvSbAutoSaveStatus.text = "Saving…"
-            withContext(Dispatchers.IO) {
-                SingBoxProfileRepository.updateRuleSetTuning(
-                    filesDir = filesDir,
-                    adBlockSrsEnabled = adBlockSrsEnabled,
-                    bypassDomesticLanEnabled = bypassDomesticLanEnabled
-                )
-            }
-            binding.tvSbAutoSaveStatus.text = "Saved"
-            notifyReconnectIfVpnActive()
-        }
-    }
-
-    private fun bindRuleSetUi(
-        adBlockSrsEnabled: Boolean,
-        bypassDomesticLanEnabled: Boolean,
-        cacheStatus: String? = null
-    ) {
-        val prev = isBindingUi
-        isBindingUi = true
-        try {
-            binding.switchSbAdBlockSrs.isChecked = adBlockSrsEnabled
-            binding.switchSbBypassDomesticLan.isChecked = bypassDomesticLanEnabled
-            if (cacheStatus != null) {
-                binding.tvSbRuleSetCacheStatus.text = cacheStatus
-            }
-        } finally {
-            isBindingUi = prev
-        }
-    }
-
     private fun updateConfig(transform: (VpnConfig) -> VpnConfig) {
         lifecycleScope.launch {
             val startVersion = configVersion
@@ -692,72 +437,6 @@ class SingBoxTuningActivity : AppCompatActivity() {
                     else -> R.id.chipSbGoGc50
                 }
             )
-
-            binding.chipGroupSbRemoteDns.check(
-                when (cfg.sbRemoteDns) {
-                    "https://1.1.1.1/dns-query" -> R.id.chipSbRemoteDnsCfDoh
-                    "https://8.8.8.8/dns-query" -> R.id.chipSbRemoteDnsGoogleDoh
-                    "8.8.8.8" -> R.id.chipSbRemoteDnsGoogleUdp
-                    "9.9.9.9" -> R.id.chipSbRemoteDnsQuad9Udp
-                    else -> R.id.chipSbRemoteDnsCfUdp
-                }
-            )
-            binding.chipGroupSbDirectDns.check(
-                when (cfg.sbDirectDns) {
-                    "8.8.8.8" -> R.id.chipSbDirectDnsGoogle
-                    "223.5.5.5" -> R.id.chipSbDirectDnsAli
-                    else -> R.id.chipSbDirectDnsCf
-                }
-            )
-            binding.chipGroupSbDnsStrategy.check(
-                when (cfg.sbDnsStrategy) {
-                    "ipv4_only" -> R.id.chipSbDnsV4Only
-                    "prefer_ipv6" -> R.id.chipSbDnsPreferV6
-                    else -> R.id.chipSbDnsPreferV4
-                }
-            )
-
-            binding.switchSbSniff.isChecked = cfg.sbSniffEnabled
-            binding.chipGroupSbBlockQuic.check(
-                when (cfg.sbBlockQuic) {
-                    SingBoxBlockQuicMode.ALWAYS -> R.id.chipSbQuicAlways
-                    SingBoxBlockQuicMode.OFF -> R.id.chipSbQuicOff
-                    SingBoxBlockQuicMode.AUTO_TCP_OUTBOUNDS -> R.id.chipSbQuicAuto
-                }
-            )
-            binding.switchSbBypassPrivateIp.isChecked = cfg.sbBypassPrivateIp
-            binding.switchSbBypassIrDomains.isChecked = cfg.sbBypassIrDomains
-            if (binding.etSbCustomBypassDomains.text?.toString().orEmpty() != cfg.sbCustomBypassDomains) {
-                binding.etSbCustomBypassDomains.setText(cfg.sbCustomBypassDomains)
-            }
-
-            binding.chipGroupSbConnectTimeout.check(
-                when (cfg.sbConnectTimeoutSec) {
-                    5 -> R.id.chipSbTimeout5s
-                    15 -> R.id.chipSbTimeout15s
-                    else -> R.id.chipSbTimeout10s
-                }
-            )
-            binding.switchSbTcpFastOpen.isChecked = cfg.sbTcpFastOpen
-            binding.switchSbMultiplex.isChecked = cfg.sbMultiplexEnabled
-            binding.switchSbTlsFragment.isChecked = cfg.sbTlsFragment
-            binding.tilSbTlsFragmentDelay.isEnabled = cfg.sbTlsFragment
-            binding.etSbTlsFragmentDelay.isEnabled = cfg.sbTlsFragment
-            if (binding.etSbTlsFragmentDelay.text?.toString().orEmpty() != cfg.sbTlsFragmentFallbackDelay) {
-                binding.etSbTlsFragmentDelay.setText(cfg.sbTlsFragmentFallbackDelay)
-            }
-            binding.switchSbUtls.isChecked = cfg.sbUtlsEnabled
-            binding.tilSbUtlsFingerprint.isEnabled = cfg.sbUtlsEnabled
-            binding.actvSbUtlsFingerprint.isEnabled = cfg.sbUtlsEnabled
-            if (binding.actvSbUtlsFingerprint.text?.toString().orEmpty() != cfg.sbUtlsFingerprint) {
-                binding.actvSbUtlsFingerprint.setText(cfg.sbUtlsFingerprint, false)
-            }
-            binding.switchSbEch.isChecked = cfg.sbEchEnabled
-            binding.tilSbEchConfig.isEnabled = cfg.sbEchEnabled
-            binding.etSbEchConfig.isEnabled = cfg.sbEchEnabled
-            if (binding.etSbEchConfig.text?.toString().orEmpty() != cfg.sbEchConfig) {
-                binding.etSbEchConfig.setText(cfg.sbEchConfig)
-            }
             binding.chipGroupSbLogLevel.check(
                 when (cfg.sbLogLevel) {
                     "error" -> R.id.chipSbLogError
@@ -787,10 +466,10 @@ class SingBoxTuningActivity : AppCompatActivity() {
                 }
             )
             binding.tvSbPresetSummary.text = when (preset) {
-                SingBoxTuningPreset.ECO -> "Eco: 48MiB, 2 cores, GOGC=50, Error log, QUIC=Always, IPv4 Only, 10s timeout."
-                SingBoxTuningPreset.BALANCED -> "Balanced: 96MiB, Auto cores, GOGC=100, Warn log, QUIC=Auto, IPv4 Only, 10s timeout."
-                SingBoxTuningPreset.TURBO -> "Turbo: Auto mem, Auto cores, GOGC=100, Warn log, QUIC=Auto, IPv4 Only, TFO=On, 10s timeout."
-                SingBoxTuningPreset.CUSTOM -> "Custom: ${cfg.sbGoMemLimit} • ${cfg.sbGoMaxProcs} cores • ${cfg.sbDnsStrategy} • ${cfg.sbConnectTimeoutSec}s dial"
+                SingBoxTuningPreset.ECO -> "Eco: 48MiB, 2 cores, GOGC=50, Error log"
+                SingBoxTuningPreset.BALANCED -> "Balanced: 96MiB, Auto cores, GOGC=100, Warn log"
+                SingBoxTuningPreset.TURBO -> "Turbo: Auto mem, Auto cores, GOGC=100, Warn log"
+                SingBoxTuningPreset.CUSTOM -> "Custom: ${cfg.sbGoMemLimit} • ${cfg.sbGoMaxProcs} cores • GOGC=${cfg.sbGoGc} • ${cfg.sbLogLevel}"
             }
         } finally {
             isBindingUi = prev

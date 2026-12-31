@@ -92,8 +92,6 @@ class SingBoxProfilesUpgradeTest {
     fun prettyPrintedSingBoxJsonExportMatchesParserRuntimeConfig() {
         val uri = "vless://11111111-2222-3333-4444-555555555555@198.51.100.55:443?type=ws&security=tls&sni=cdn.example.com&path=/ws#ExportTest"
         val cfg = VpnConfig(
-            sbRemoteDns = "8.8.8.8",
-            sbTlsFragment = true,
             sbLogLevel = "info"
         )
         val exported = SingBoxConfigParser.exportPrettyRuntimeConfig(uri, cfg).getOrThrow()

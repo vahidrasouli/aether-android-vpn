@@ -919,7 +919,6 @@ class MainActivity : AppCompatActivity() {
             sb.switchBypassIran,
             sb.switchBypassLan,
             sb.switchTlsFragment,
-            sb.switchSbTlsFragment,
             sb.switchEch,
             sb.switchTlsVerify,
             sb.switchUpstreamProxy
@@ -1129,7 +1128,6 @@ class MainActivity : AppCompatActivity() {
             noizeProfile = NoizeProfile.entries[sb.spinnerNoize.selectedItemPosition],
             h3OpenerMode = H3OpenerMode.entries[sb.spinnerH3Opener.selectedItemPosition.coerceIn(0, H3OpenerMode.entries.lastIndex)],
             tlsFragmentation = sb.switchTlsFragment.isChecked,
-            sbTlsFragment = sb.switchSbTlsFragment.isChecked,
             masqueSni = sb.etMasqueSni.text.toString().trim(),
             echEnabled = sb.switchEch.isChecked,
             tlsVerify = sb.switchTlsVerify.isChecked,
@@ -1204,7 +1202,6 @@ class MainActivity : AppCompatActivity() {
         isBindingUi = true
         try {
             sb.switchSingBoxEnabled.isChecked = cfg.singBoxEnabled
-            sb.switchSbTlsFragment.isChecked = cfg.sbTlsFragment
             sb.spinnerChainMode.setSelection(cfg.chainMode.ordinal, false)
             refreshSingBoxSummary(cfg)
             sb.tvEngineLabSummary.text =

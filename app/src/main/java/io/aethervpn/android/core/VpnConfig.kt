@@ -225,12 +225,6 @@ enum class SingBoxTuningPreset(val label: String) {
     CUSTOM("Custom")
 }
 
-enum class SingBoxBlockQuicMode(val label: String) {
-    AUTO_TCP_OUTBOUNDS("Auto (TCP Outbounds)"),
-    ALWAYS("Always"),
-    OFF("Off")
-}
-
 /**
  * Complete configuration model mapped 1:1 to verified CluvexStudio/Aether v2.5.0 capabilities.
  * Local SOCKS5 endpoint is permanently locked to loopback (127.0.0.1).
@@ -297,23 +291,6 @@ data class VpnConfig(
     val sbGoMemLimit: String = "96MiB",
     val sbGoMaxProcs: String = "Auto",
     val sbGoGc: String = "100",
-    val sbRemoteDns: String = "1.1.1.1",
-    val sbDirectDns: String = "1.1.1.1",
-    val sbDnsStrategy: String = "ipv4_only",
-    val sbSniffEnabled: Boolean = false,
-    val sbBlockQuic: SingBoxBlockQuicMode = SingBoxBlockQuicMode.AUTO_TCP_OUTBOUNDS,
-    val sbBypassPrivateIp: Boolean = false,
-    val sbBypassIrDomains: Boolean = false,
-    val sbCustomBypassDomains: String = "",
-    val sbMultiplexEnabled: Boolean = false,
-    val sbConnectTimeoutSec: Int = 10,
-    val sbTcpFastOpen: Boolean = false,
-    val sbTlsFragment: Boolean = false,
-    val sbTlsFragmentFallbackDelay: String = "500ms",
-    val sbUtlsEnabled: Boolean = false,
-    val sbUtlsFingerprint: String = "chrome",
-    val sbEchEnabled: Boolean = false,
-    val sbEchConfig: String = "",
     val sbLogLevel: String = "warn",
     val sbSpeedTestUrl: String = DEFAULT_SB_SPEED_TEST_URL,
     // Debug-tunable DpiEvasion numeric parameters (defaults match Go overlay constants)
@@ -463,43 +440,21 @@ data class VpnConfig(
     )
 
     fun detectSingBoxTuningPreset(): SingBoxTuningPreset {
-        val baseRoutingAndDnsDefaults =
-            sbRemoteDns == "1.1.1.1" &&
-                sbDirectDns == "1.1.1.1" &&
-                !sbSniffEnabled &&
-                !sbBypassPrivateIp &&
-                !sbBypassIrDomains &&
-                sbCustomBypassDomains.isBlank() &&
-                !sbMultiplexEnabled
-        if (!baseRoutingAndDnsDefaults) return SingBoxTuningPreset.CUSTOM
-
         return when {
             sbGoMemLimit == "48MiB" &&
                 sbGoMaxProcs == "2" &&
                 sbGoGc == "50" &&
-                sbLogLevel == "error" &&
-                sbBlockQuic == SingBoxBlockQuicMode.ALWAYS &&
-                sbDnsStrategy == "ipv4_only" &&
-                sbConnectTimeoutSec == 10 &&
-                !sbTcpFastOpen -> SingBoxTuningPreset.ECO
+                sbLogLevel == "error" -> SingBoxTuningPreset.ECO
 
             sbGoMemLimit == "96MiB" &&
                 sbGoMaxProcs == "Auto" &&
                 sbGoGc == "100" &&
-                sbLogLevel == "warn" &&
-                sbBlockQuic == SingBoxBlockQuicMode.AUTO_TCP_OUTBOUNDS &&
-                sbDnsStrategy == "ipv4_only" &&
-                sbConnectTimeoutSec == 10 &&
-                !sbTcpFastOpen -> SingBoxTuningPreset.BALANCED
+                sbLogLevel == "warn" -> SingBoxTuningPreset.BALANCED
 
             sbGoMemLimit == "Auto" &&
                 sbGoMaxProcs == "Auto" &&
                 sbGoGc == "100" &&
-                sbLogLevel == "warn" &&
-                sbBlockQuic == SingBoxBlockQuicMode.AUTO_TCP_OUTBOUNDS &&
-                sbDnsStrategy == "ipv4_only" &&
-                sbConnectTimeoutSec == 10 &&
-                sbTcpFastOpen -> SingBoxTuningPreset.TURBO
+                sbLogLevel == "warn" -> SingBoxTuningPreset.TURBO
 
             else -> SingBoxTuningPreset.CUSTOM
         }
@@ -510,17 +465,6 @@ data class VpnConfig(
             sbGoMemLimit = "48MiB",
             sbGoMaxProcs = "2",
             sbGoGc = "50",
-            sbRemoteDns = "1.1.1.1",
-            sbDirectDns = "1.1.1.1",
-            sbDnsStrategy = "ipv4_only",
-            sbSniffEnabled = false,
-            sbBlockQuic = SingBoxBlockQuicMode.ALWAYS,
-            sbBypassPrivateIp = false,
-            sbBypassIrDomains = false,
-            sbCustomBypassDomains = "",
-            sbMultiplexEnabled = false,
-            sbConnectTimeoutSec = 10,
-            sbTcpFastOpen = false,
             sbLogLevel = "error"
         )
 
@@ -528,17 +472,6 @@ data class VpnConfig(
             sbGoMemLimit = "96MiB",
             sbGoMaxProcs = "Auto",
             sbGoGc = "100",
-            sbRemoteDns = "1.1.1.1",
-            sbDirectDns = "1.1.1.1",
-            sbDnsStrategy = "ipv4_only",
-            sbSniffEnabled = false,
-            sbBlockQuic = SingBoxBlockQuicMode.AUTO_TCP_OUTBOUNDS,
-            sbBypassPrivateIp = false,
-            sbBypassIrDomains = false,
-            sbCustomBypassDomains = "",
-            sbMultiplexEnabled = false,
-            sbConnectTimeoutSec = 10,
-            sbTcpFastOpen = false,
             sbLogLevel = "warn"
         )
 
@@ -546,17 +479,6 @@ data class VpnConfig(
             sbGoMemLimit = "Auto",
             sbGoMaxProcs = "Auto",
             sbGoGc = "100",
-            sbRemoteDns = "1.1.1.1",
-            sbDirectDns = "1.1.1.1",
-            sbDnsStrategy = "ipv4_only",
-            sbSniffEnabled = false,
-            sbBlockQuic = SingBoxBlockQuicMode.AUTO_TCP_OUTBOUNDS,
-            sbBypassPrivateIp = false,
-            sbBypassIrDomains = false,
-            sbCustomBypassDomains = "",
-            sbMultiplexEnabled = false,
-            sbConnectTimeoutSec = 10,
-            sbTcpFastOpen = true,
             sbLogLevel = "warn"
         )
 
@@ -565,12 +487,6 @@ data class VpnConfig(
 
     fun resetSingBoxTuningDefaults(): VpnConfig =
         applySingBoxTuningPreset(SingBoxTuningPreset.BALANCED).copy(
-            sbTlsFragment = false,
-            sbTlsFragmentFallbackDelay = "500ms",
-            sbUtlsEnabled = false,
-            sbUtlsFingerprint = "chrome",
-            sbEchEnabled = false,
-            sbEchConfig = "",
             sbSpeedTestUrl = DEFAULT_SB_SPEED_TEST_URL,
             sbDpiSettleFloorMs = DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS,
             sbDpiSettleRttPct = DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT,
@@ -753,23 +669,6 @@ data class VpnConfig(
             put("sbGoMemLimit", sbGoMemLimit)
             put("sbGoMaxProcs", sbGoMaxProcs)
             put("sbGoGc", sbGoGc)
-            put("sbRemoteDns", sbRemoteDns)
-            put("sbDirectDns", sbDirectDns)
-            put("sbDnsStrategy", sbDnsStrategy)
-            put("sbSniffEnabled", sbSniffEnabled)
-            put("sbBlockQuic", sbBlockQuic.name)
-            put("sbBypassPrivateIp", sbBypassPrivateIp)
-            put("sbBypassIrDomains", sbBypassIrDomains)
-            put("sbCustomBypassDomains", sbCustomBypassDomains)
-            put("sbMultiplexEnabled", sbMultiplexEnabled)
-            put("sbConnectTimeoutSec", sbConnectTimeoutSec)
-            put("sbTcpFastOpen", sbTcpFastOpen)
-            put("sbTlsFragment", sbTlsFragment)
-            put("sbTlsFragmentFallbackDelay", sbTlsFragmentFallbackDelay)
-            put("sbUtlsEnabled", sbUtlsEnabled)
-            put("sbUtlsFingerprint", sbUtlsFingerprint)
-            put("sbEchEnabled", sbEchEnabled)
-            put("sbEchConfig", sbEchConfig)
             put("sbLogLevel", sbLogLevel)
             put("sbSpeedTestUrl", effectiveSbSpeedTestUrl())
             put("sbDpiSettleFloorMs", sbDpiSettleFloorMs)
@@ -799,16 +698,6 @@ data class VpnConfig(
                 protocol == AetherProtocol.GOOL ||
                 protocol == AetherProtocol.MIM
         }
-        val UTLS_FINGERPRINTS = listOf(
-            "chrome",
-            "firefox",
-            "safari",
-            "ios",
-            "android",
-            "edge",
-            "random",
-            "randomized"
-        )
 
         val LOOPBACK_INET4: InetAddress by lazy {
             try {
@@ -961,23 +850,6 @@ data class VpnConfig(
                 sbGoMemLimit = o.optString("sbGoMemLimit", "96MiB").ifBlank { "96MiB" },
                 sbGoMaxProcs = o.optString("sbGoMaxProcs", "Auto").ifBlank { "Auto" },
                 sbGoGc = o.optString("sbGoGc", "100").ifBlank { "100" },
-                sbRemoteDns = o.optString("sbRemoteDns", "1.1.1.1").ifBlank { "1.1.1.1" },
-                sbDirectDns = o.optString("sbDirectDns", "1.1.1.1").ifBlank { "1.1.1.1" },
-                sbDnsStrategy = o.optString("sbDnsStrategy", "ipv4_only").ifBlank { "ipv4_only" },
-                sbSniffEnabled = o.optBoolean("sbSniffEnabled", false),
-                sbBlockQuic = enumOrDefault(o.optString("sbBlockQuic"), SingBoxBlockQuicMode.AUTO_TCP_OUTBOUNDS),
-                sbBypassPrivateIp = o.optBoolean("sbBypassPrivateIp", false),
-                sbBypassIrDomains = o.optBoolean("sbBypassIrDomains", false),
-                sbCustomBypassDomains = o.optString("sbCustomBypassDomains", "").trim(),
-                sbMultiplexEnabled = o.optBoolean("sbMultiplexEnabled", false),
-                sbConnectTimeoutSec = o.optInt("sbConnectTimeoutSec", 10).coerceIn(3, 60),
-                sbTcpFastOpen = o.optBoolean("sbTcpFastOpen", false),
-                sbTlsFragment = o.optBoolean("sbTlsFragment", false),
-                sbTlsFragmentFallbackDelay = o.optString("sbTlsFragmentFallbackDelay", "500ms").trim().ifBlank { "500ms" },
-                sbUtlsEnabled = o.optBoolean("sbUtlsEnabled", false),
-                sbUtlsFingerprint = o.optString("sbUtlsFingerprint", "chrome").trim().ifBlank { "chrome" },
-                sbEchEnabled = o.optBoolean("sbEchEnabled", false),
-                sbEchConfig = o.optString("sbEchConfig", "").trim(),
                 sbLogLevel = o.optString("sbLogLevel", "warn").ifBlank { "warn" },
                 sbSpeedTestUrl = o.optString("sbSpeedTestUrl", DEFAULT_SB_SPEED_TEST_URL)
                     .trim()
@@ -1076,29 +948,6 @@ data class VpnConfig(
                 sbGoMemLimit = p.getString("sb_go_mem_limit", "96MiB").orEmpty().ifBlank { "96MiB" },
                 sbGoMaxProcs = p.getString("sb_go_max_procs", "Auto").orEmpty().ifBlank { "Auto" },
                 sbGoGc = p.getString("sb_go_gc", "100").orEmpty().ifBlank { "100" },
-                sbRemoteDns = p.getString("sb_remote_dns", "1.1.1.1").orEmpty().ifBlank { "1.1.1.1" },
-                sbDirectDns = p.getString("sb_direct_dns", "1.1.1.1").orEmpty().ifBlank { "1.1.1.1" },
-                sbDnsStrategy = p.getString("sb_dns_strategy", "ipv4_only").orEmpty().ifBlank { "ipv4_only" },
-                sbSniffEnabled = p.getBoolean("sb_sniff_enabled", false),
-                sbBlockQuic = enumOrDefault(p.getString("sb_block_quic", null), SingBoxBlockQuicMode.AUTO_TCP_OUTBOUNDS),
-                sbBypassPrivateIp = p.getBoolean("sb_bypass_private_ip", false),
-                sbBypassIrDomains = p.getBoolean("sb_bypass_ir_domains", false),
-                sbCustomBypassDomains = p.getString("sb_custom_bypass_domains", "").orEmpty(),
-                sbMultiplexEnabled = p.getBoolean("sb_multiplex_enabled", false),
-                sbConnectTimeoutSec = p.getInt("sb_connect_timeout_sec", 10).coerceIn(3, 60),
-                sbTcpFastOpen = p.getBoolean("sb_tcp_fast_open", false),
-                sbTlsFragment = p.getBoolean("sb_tls_fragment", false),
-                sbTlsFragmentFallbackDelay = p.getString("sb_tls_fragment_fallback_delay", "500ms")
-                    .orEmpty()
-                    .trim()
-                    .ifBlank { "500ms" },
-                sbUtlsEnabled = p.getBoolean("sb_utls_enabled", false),
-                sbUtlsFingerprint = p.getString("sb_utls_fingerprint", "chrome")
-                    .orEmpty()
-                    .trim()
-                    .ifBlank { "chrome" },
-                sbEchEnabled = p.getBoolean("sb_ech_enabled", false),
-                sbEchConfig = p.getString("sb_ech_config", "").orEmpty().trim(),
                 sbLogLevel = p.getString("sb_log_level", "warn").orEmpty().ifBlank { "warn" },
                 sbSpeedTestUrl = p.getString("sb_speed_test_url", DEFAULT_SB_SPEED_TEST_URL)
                     .orEmpty()
@@ -1198,23 +1047,6 @@ data class VpnConfig(
                 .putString("sb_go_mem_limit", config.sbGoMemLimit)
                 .putString("sb_go_max_procs", config.sbGoMaxProcs)
                 .putString("sb_go_gc", config.sbGoGc)
-                .putString("sb_remote_dns", config.sbRemoteDns)
-                .putString("sb_direct_dns", config.sbDirectDns)
-                .putString("sb_dns_strategy", config.sbDnsStrategy)
-                .putBoolean("sb_sniff_enabled", config.sbSniffEnabled)
-                .putString("sb_block_quic", config.sbBlockQuic.name)
-                .putBoolean("sb_bypass_private_ip", config.sbBypassPrivateIp)
-                .putBoolean("sb_bypass_ir_domains", config.sbBypassIrDomains)
-                .putString("sb_custom_bypass_domains", config.sbCustomBypassDomains.trim())
-                .putBoolean("sb_multiplex_enabled", config.sbMultiplexEnabled)
-                .putInt("sb_connect_timeout_sec", config.sbConnectTimeoutSec)
-                .putBoolean("sb_tcp_fast_open", config.sbTcpFastOpen)
-                .putBoolean("sb_tls_fragment", config.sbTlsFragment)
-                .putString("sb_tls_fragment_fallback_delay", config.sbTlsFragmentFallbackDelay.trim().ifBlank { "500ms" })
-                .putBoolean("sb_utls_enabled", config.sbUtlsEnabled)
-                .putString("sb_utls_fingerprint", config.sbUtlsFingerprint.trim().ifBlank { "chrome" })
-                .putBoolean("sb_ech_enabled", config.sbEchEnabled)
-                .putString("sb_ech_config", config.sbEchConfig.trim())
                 .putString("sb_log_level", config.sbLogLevel)
                 .putString("sb_speed_test_url", config.effectiveSbSpeedTestUrl())
                 .putInt("sb_dpi_settle_floor_ms", config.sbDpiSettleFloorMs.coerceIn(DpiEvasionTuningParams.SETTLE_FLOOR_MS_RANGE))

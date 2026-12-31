@@ -42,8 +42,6 @@ data class SingBoxProfileStoreState(
     val activeProfileId: String? = null,
     val profiles: List<SingBoxProfile> = emptyList(),
     val subscriptions: List<SingBoxSubscription> = emptyList(),
-    val adBlockSrsEnabled: Boolean = false,
-    val bypassDomesticLanEnabled: Boolean = false,
     val selectedTabId: String = SingBoxProfileRepository.TAB_ALL_ID,
     val manualTabName: String? = null,
     val testAllWorkers: Int = SingBoxProfileRepository.DEFAULT_TEST_ALL_WORKERS,
@@ -196,8 +194,6 @@ object SingBoxProfileRepository {
             val dialDesync = DialDesyncConfig.fromPersistenceJson(s.optJSONObject("dialDesync"))
             subs.add(SingBoxSubscription(id = id, name = name, url = url, dialDesync = dialDesync))
         }
-        val adBlockSrsEnabled = root.optBoolean("adBlockSrsEnabled", false)
-        val bypassDomesticLanEnabled = root.optBoolean("bypassDomesticLanEnabled", false)
         val selectedTabId = root.optString("selectedTabId").takeIf { it.isNotBlank() } ?: TAB_ALL_ID
         val manualTabName = root.optString("manualTabName").takeIf { it.isNotBlank() }
         val testAllWorkers = clampWorkerCount(
@@ -214,8 +210,6 @@ object SingBoxProfileRepository {
             activeProfileId = activeId,
             profiles = list,
             subscriptions = subs,
-            adBlockSrsEnabled = adBlockSrsEnabled,
-            bypassDomesticLanEnabled = bypassDomesticLanEnabled,
             selectedTabId = selectedTabId,
             manualTabName = manualTabName,
             testAllWorkers = testAllWorkers,
@@ -402,12 +396,6 @@ object SingBoxProfileRepository {
             put("profiles", arr)
             if (state.subscriptions.isNotEmpty()) {
                 put("subscriptions", subArr)
-            }
-            if (state.adBlockSrsEnabled) {
-                put("adBlockSrsEnabled", true)
-            }
-            if (state.bypassDomesticLanEnabled) {
-                put("bypassDomesticLanEnabled", true)
             }
             if (state.selectedTabId != TAB_ALL_ID) {
                 put("selectedTabId", state.selectedTabId)
@@ -1027,22 +1015,6 @@ object SingBoxProfileRepository {
         }
         val updated = current.copy(activeProfileId = nextActive, profiles = remaining)
         save(filesDir, updated)
-        return updated
-    }
-
-    fun updateRuleSetTuning(
-        filesDir: File,
-        adBlockSrsEnabled: Boolean? = null,
-        bypassDomesticLanEnabled: Boolean? = null
-    ): SingBoxProfileStoreState {
-        val current = load(filesDir)
-        val updated = current.copy(
-            adBlockSrsEnabled = adBlockSrsEnabled ?: current.adBlockSrsEnabled,
-            bypassDomesticLanEnabled = bypassDomesticLanEnabled ?: current.bypassDomesticLanEnabled
-        )
-        if (updated != current) {
-            save(filesDir, updated)
-        }
         return updated
     }
 

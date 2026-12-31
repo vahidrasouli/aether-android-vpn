@@ -294,41 +294,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         internal const val INITIAL_READINESS_DELAY_MS = 50L
         internal const val MAX_READINESS_ATTEMPTS = 100
         internal const val DEFAULT_READINESS_TIMEOUT_MS = 15_000L
-        internal const val REMOTE_RULESET_READINESS_TIMEOUT_MS = 40_000L
         internal const val EPHEMERAL_TEST_TIMEOUT_MS = 6_000L
-
-        private fun isRuleSetCached(ruleSetsDir: File?, tag: String): Boolean {
-            val file = ruleSetsDir?.let { File(it, "$tag.srs") } ?: return false
-            return file.isFile && file.length() > 0L
-        }
-
-        internal fun hasRemoteRuleSets(
-            adBlockSrsEnabled: Boolean,
-            bypassDomesticLanEnabled: Boolean,
-            ruleSetsDir: File? = null
-        ): Boolean {
-            if (adBlockSrsEnabled && !isRuleSetCached(ruleSetsDir, SingBoxRuleSetManager.TAG_ADS)) {
-                return true
-            }
-            if (bypassDomesticLanEnabled && (
-                    !isRuleSetCached(ruleSetsDir, SingBoxRuleSetManager.TAG_GEOSITE_IR) ||
-                    !isRuleSetCached(ruleSetsDir, SingBoxRuleSetManager.TAG_GEOIP_IR)
-                )
-            ) {
-                return true
-            }
-            return false
-        }
-
-        internal fun resolveReadinessTimeoutMs(
-            adBlockSrsEnabled: Boolean,
-            bypassDomesticLanEnabled: Boolean,
-            ruleSetsDir: File? = null
-        ): Long = if (hasRemoteRuleSets(adBlockSrsEnabled, bypassDomesticLanEnabled, ruleSetsDir)) {
-            REMOTE_RULESET_READINESS_TIMEOUT_MS
-        } else {
-            DEFAULT_READINESS_TIMEOUT_MS
-        }
 
         private val ANSI_ESCAPE_REGEX = Regex("\\u001B\\[[0-9;]*m")
         private val SINGBOX_PREFIX_REGEX = Regex(
@@ -617,25 +583,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         }
 
         /**
-         * Builds the ephemeral speed-test sing-box runtime JSON (direct outbound).
-         */
-        fun buildSpeedTestRuntimeConfig(
-            rawUriOrJson: String,
-            listenPort: Int,
-            config: VpnConfig = VpnConfig(),
-            dialDesync: DialDesyncConfig? = null
-        ): Result<String> {
-            return SingBoxConfigParser.buildRuntimeConfig(
-                rawUriOrJson = rawUriOrJson,
-                listenPort = listenPort,
-                upstreamSocksPort = null,
-                config = config,
-                dialDesync = dialDesync
-            )
-        }
-
-        /**
-         * Runs an isolated ephemeral sing-box trace test followed by a direct SOCKS5
+         * Runs an isolated ephemeral Xray trace test followed by a direct SOCKS5
          * throughput probe while VpnService is OFF (A/B isolation vs. VPN ON).
          */
         suspend fun runEphemeralTraceAndSpeedTest(
@@ -686,93 +634,6 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                     )
                 )
             }
-        }
-
-        private suspend fun runStallIsolationProbes(
-            context: Context,
-            rawUriOrJson: String,
-            timeoutMs: Int
-        ): List<String> {
-            val logs = mutableListOf<String>()
-
-            // 1. Bare-bones JSON check (no DNS, no sniff, no route rules) with debug logging
-            val bareConfigJson = SingBoxConfigParser.buildBareBonesConfig(
-                rawUriOrJson = rawUriOrJson,
-                logLevel = "debug"
-            )
-            if (bareConfigJson.isFailure) {
-                logs += "Bare-bones proxy probe: config error (${bareConfigJson.exceptionOrNull()?.message})"
-            } else {
-                var capturedDebugTail: List<String> = emptyList()
-                val bareResult = withEphemeralSingBoxJson(
-                    context = context,
-                    configJsonProvider = { port ->
-                        SingBoxConfigParser.buildBareBonesConfig(
-                            rawUriOrJson = rawUriOrJson,
-                            listenPort = port,
-                            logLevel = "debug"
-                        ).getOrThrow()
-                    },
-                    timeoutMs = EPHEMERAL_TEST_TIMEOUT_MS,
-                    maxLogLines = 30
-                ) { ephemeralPort, _, recentLogs ->
-                    val probeRes = runDirectSocks5SpeedProbe(
-                        socksPort = ephemeralPort,
-                        timeoutMs = timeoutMs
-                    )
-                    if (probeRes.isFailure) {
-                        capturedDebugTail = recentLogs().takeLast(5)
-                    }
-                    probeRes
-                }
-                logs += "Bare-bones proxy probe: ${formatIsolationOutcome(bareResult)}"
-                if (bareResult.isFailure) {
-                    val tailSummary = if (capturedDebugTail.isNotEmpty()) {
-                        capturedDebugTail.joinToString(" | ")
-                    } else {
-                        "<no debug output>"
-                    }
-                    logs += "Bare-bones debug tail (last ${capturedDebugTail.size}): $tailSummary"
-                }
-            }
-
-            // 2. Local Xray direct-outbound check (no remote proxy)
-            val directResult = withEphemeralSingBoxJson(
-                context = context,
-                configJsonProvider = { port ->
-                    SingBoxConfigParser.buildDirectOutboundConfig(
-                        listenPort = port,
-                        logLevel = "warn"
-                    )
-                },
-                timeoutMs = EPHEMERAL_TEST_TIMEOUT_MS,
-                maxLogLines = 15
-            ) { ephemeralPort, _, _ ->
-                val primary = runDirectSocks5SpeedProbe(
-                    socksPort = ephemeralPort,
-                    host = SPEED_PROBE_HOST,
-                    port = 80,
-                    path = "/__down?bytes=$SPEED_PROBE_BYTES",
-                    useTls = false,
-                    timeoutMs = timeoutMs
-                )
-                if (primary.isSuccess || extractStalledKb(primary.exceptionOrNull()) != null) {
-                    primary
-                } else {
-                    runDirectSocks5SpeedProbe(
-                        socksPort = ephemeralPort,
-                        host = "www.google.com",
-                        port = 443,
-                        path = "/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png",
-                        useTls = true,
-                        exactBytesRequired = false,
-                        timeoutMs = timeoutMs
-                    )
-                }
-            }
-            logs += "Direct-outbound probe: ${formatIsolationOutcome(directResult)}"
-
-            return logs
         }
 
         private suspend fun <T> withEphemeralSingBox(
@@ -988,20 +849,6 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 return bytes / 1024
             }
             return null
-        }
-
-        private fun formatIsolationOutcome(result: Result<SpeedProbeResult>): String {
-            return result.fold(
-                onSuccess = { probe -> "${probe.kbPerSec} KB/s" },
-                onFailure = { err ->
-                    val stalledKb = extractStalledKb(err)
-                    if (stalledKb != null) {
-                        "stalled at $stalledKb KB"
-                    } else {
-                        "failed (${err.message ?: err.javaClass.simpleName})"
-                    }
-                }
-            )
         }
 
         fun formatCompactSpeedBadge(result: Result<SpeedProbeResult>): String {
