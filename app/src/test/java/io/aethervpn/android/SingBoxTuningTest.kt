@@ -162,7 +162,7 @@ class SingBoxTuningTest {
                   "id": "p1",
                   "name": "Kept Node",
                   "protocol": "VLESS",
-                  "rawInput": "vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?security=tls&sni=example.com#Kept"
+                  "rawUriOrJson": "vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?security=tls&sni=example.com#Kept"
                 }
               ]
             }
