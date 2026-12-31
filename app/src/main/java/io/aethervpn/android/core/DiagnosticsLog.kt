@@ -18,7 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 object DiagnosticsLog {
     internal const val MAX_ENTRIES = 2000
     private const val UI_BURST_EMIT_INTERVAL_MS = 250L
-    internal const val IDENTICAL_LINE_RATE_WINDOW_MS = 1000L
+    internal const val IDENTICAL_LINE_RATE_WINDOW_MS = UI_BURST_EMIT_INTERVAL_MS
 
     private val lock = Any()
     private val ring = ArrayDeque<String>(MAX_ENTRIES)
