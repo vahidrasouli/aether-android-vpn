@@ -53,6 +53,7 @@ import io.aethervpn.android.core.SpeedProbeStalledException
 import io.aethervpn.android.core.TunnelPhase
 import io.aethervpn.android.core.VpnConfig
 import io.aethervpn.android.core.VpnStateStore
+import io.aethervpn.android.core.XrayConfigBuilder
 import io.aethervpn.android.databinding.ActivitySingboxProfilesBinding
 import io.aethervpn.android.databinding.DialogAddSingboxProfileBinding
 import io.aethervpn.android.databinding.DialogExportSingboxJsonBinding

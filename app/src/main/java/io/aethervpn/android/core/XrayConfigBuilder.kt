@@ -408,7 +408,7 @@ object XrayConfigBuilder {
         rawUriOrJson = rawUriOrJson,
         logLevel = config.sbLogLevel,
         dpiEvasion = dialDesync,
-        dpiTuning = config.dpiEvasionTuning
+        dpiTuning = config.dpiEvasionTuningParams()
     )
 
     private fun parseUriToOutbound(uriStr: String, dpiSpec: String?): Result<JSONObject> =
