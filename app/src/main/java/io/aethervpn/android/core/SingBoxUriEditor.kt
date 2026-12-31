@@ -37,7 +37,7 @@ data class SingBoxEditableConfig(
     val extraVmessFields: Map<String, Any?> = emptyMap()
 ) {
     val isQuicProtocol: Boolean
-        get() = scheme == "hy2" || scheme == "hysteria2" || scheme == "tuic"
+        get() = scheme == "hy2" || scheme == "hysteria2"
 
     val isShadowsocks: Boolean
         get() = scheme == "ss"
@@ -48,7 +48,7 @@ data class SingBoxEditableConfig(
 
 /**
  * Lossless parser & serializer for V2RayNG-style structured editing of
- * VLESS, VMess, Trojan, Hysteria2, TUIC, and Shadowsocks URIs.
+ * VLESS, VMess, Trojan, Hysteria2, and Shadowsocks URIs.
  */
 object SingBoxUriEditor {
 
@@ -75,7 +75,6 @@ object SingBoxUriEditor {
             "vless" -> parseUriBased(trimmed, "vless", "VLESS", customName)
             "trojan" -> parseUriBased(trimmed, "trojan", "Trojan", customName)
             "hy2", "hysteria2" -> parseUriBased(trimmed, scheme, "Hysteria2", customName)
-            "tuic" -> parseUriBased(trimmed, "tuic", "TUIC", customName)
             "vmess" -> parseVmess(trimmed, customName)
             "ss" -> parseShadowsocks(trimmed, customName)
             else -> SingBoxEditableConfig(

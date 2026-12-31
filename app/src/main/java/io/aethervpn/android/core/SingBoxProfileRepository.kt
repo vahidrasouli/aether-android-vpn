@@ -484,7 +484,7 @@ object SingBoxProfileRepository {
     ): Result<Pair<List<SingBoxProfile>, Int>> = runCatching {
         val bulk = SingBoxConfigParser.parseBulk(rawInput, customName)
         require(bulk.parsedItems.isNotEmpty()) {
-            "No valid Xray profiles found in input"
+            bulk.firstError ?: "No valid Xray profiles found in input"
         }
         saveParsedBulk(filesDir, bulk)
     }
@@ -498,7 +498,7 @@ object SingBoxProfileRepository {
     ): Result<Pair<List<SingBoxProfile>, Int>> = runCatching {
         val bulk = SingBoxConfigParser.parseSubscriptionPayload(rawPayload)
         require(bulk.parsedItems.isNotEmpty()) {
-            "No valid Xray profiles found in subscription"
+            bulk.firstError ?: "No valid Xray profiles found in subscription"
         }
         val resolvedSubId = subscriptionId?.takeIf { it.isNotBlank() }
             ?: if (!subscriptionName.isNullOrBlank() || !subscriptionUrl.isNullOrBlank()) {
@@ -526,7 +526,7 @@ object SingBoxProfileRepository {
     ): Result<Pair<List<SingBoxProfile>, Int>> = runCatching {
         val bulk = SingBoxConfigParser.parseSubscriptionPayload(rawPayload)
         require(bulk.parsedItems.isNotEmpty()) {
-            "No valid Xray profiles found in subscription"
+            bulk.firstError ?: "No valid Xray profiles found in subscription"
         }
         val current = load(filesDir)
         val subMeta = current.subscriptions.firstOrNull { it.id == subscriptionId }
@@ -632,7 +632,7 @@ object SingBoxProfileRepository {
     ): Result<Triple<List<SingBoxProfile>, Int, String>> = runCatching {
         val bulk = SingBoxConfigParser.parseBulkParallel(rawInput, customName)
         require(bulk.parsedItems.isNotEmpty()) {
-            "No valid Xray profiles found in input"
+            bulk.firstError ?: "No valid Xray profiles found in input"
         }
         withContext(Dispatchers.IO) {
             saveBulkToCard(filesDir, bulk, newCardName, existingTabId)
@@ -648,7 +648,7 @@ object SingBoxProfileRepository {
     ): Result<Pair<List<SingBoxProfile>, Int>> = runCatching {
         val bulk = SingBoxConfigParser.parseSubscriptionPayloadParallel(rawPayload)
         require(bulk.parsedItems.isNotEmpty()) {
-            "No valid Xray profiles found in subscription"
+            bulk.firstError ?: "No valid Xray profiles found in subscription"
         }
         val resolvedSubId = subscriptionId?.takeIf { it.isNotBlank() }
             ?: if (!subscriptionName.isNullOrBlank() || !subscriptionUrl.isNullOrBlank()) {
@@ -677,7 +677,7 @@ object SingBoxProfileRepository {
     ): Result<Pair<List<SingBoxProfile>, Int>> = runCatching {
         val bulk = SingBoxConfigParser.parseSubscriptionPayloadParallel(rawPayload)
         require(bulk.parsedItems.isNotEmpty()) {
-            "No valid Xray profiles found in subscription"
+            bulk.firstError ?: "No valid Xray profiles found in subscription"
         }
         withContext(Dispatchers.IO) {
             replaceParsedSubscription(filesDir, subscriptionId, bulk)
@@ -774,7 +774,7 @@ object SingBoxProfileRepository {
     ): Result<Triple<List<SingBoxProfile>, Int, String>> = runCatching {
         val bulk = SingBoxConfigParser.parseBulk(rawInput, customName)
         require(bulk.parsedItems.isNotEmpty()) {
-            "No valid Xray profiles found in input"
+            bulk.firstError ?: "No valid Xray profiles found in input"
         }
         saveBulkToCard(filesDir, bulk, newCardName, existingTabId)
     }

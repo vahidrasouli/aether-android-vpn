@@ -145,7 +145,7 @@
                 <com.google.android.material.textfield.TextInputLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="URI(s) — single or multi-line (vless://, vmess://, ss://, trojan://, hy2://, wg://) or JSON"
+                    android:hint="URI(s) — single or multi-line (vless://, vmess://, ss://, trojan://, hy2://) or JSON"
                     app:boxBackgroundColor="@color/surface_elevated"
                     app:boxStrokeColor="@color/card_border"
                     app:hintTextColor="@color/text_secondary">
@@ -543,7 +543,7 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- QUIC (Hysteria2 / TUIC) -->
+                <!-- QUIC (Hysteria2) -->
                 <LinearLayout
                     android:id="@+id/layoutSbQuicGroup"
                     android:layout_width="match_parent"

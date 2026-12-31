@@ -8,15 +8,16 @@ import java.util.Base64
 import java.util.Locale
 
 /**
- * Translates standard proxy share URIs (VLESS, VMess, Trojan, Shadowsocks) or raw Xray JSON
- * into valid `XTLS/Xray-core` v26.x runtime JSON configuration.
+ * Translates standard proxy share URIs (VLESS, VMess, Trojan, Shadowsocks, Hysteria2) or raw Xray JSON
+ * into valid `XTLS/Xray-core` v26.12.22 runtime JSON configuration.
  *
  * Supports:
  * - Standard URI import with zero special params.
  * - Full `type=xhttp` (`mode`, `host`, `path`, `extra`) + `tls`/`reality` + `fp` + `alpn` + `sni`.
  * - `ws`, `grpc`, `httpupgrade`, and `tcp`/`raw` transports.
- * - `streamSettings.sockopt.dpiEvasion` emitted **only** when DPI Evasion is enabled
- *   (omitted completely when Off or Inherit).
+ * - Hysteria2 (`hy2://`, `hysteria2://`) using Xray v26.12.22 `method: "hysteria"` + `hysteriaSettings`.
+ * - `streamSettings.sockopt.dpiEvasion` emitted **only** when DPI Evasion is enabled on TCP transports
+ *   (omitted completely when Off, Inherit, or UDP/Hysteria2).
  */
 object XrayConfigBuilder {
 
@@ -24,14 +25,14 @@ object XrayConfigBuilder {
     const val DPI_EVASION_ENV_VAR = "DISCOVERED_DPI_EVASION"
     const val SOCKOPT_DPI_EVASION_KEY = "dpiEvasion"
 
-    private val XRAY_URI_PREFIXES = listOf("vless://", "vmess://", "trojan://", "ss://")
-    private val XRAY_JSON_PROTOCOLS = setOf("vless", "vmess", "trojan", "shadowsocks")
+    private val XRAY_URI_PREFIXES = listOf("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://")
+    private val XRAY_JSON_PROTOCOLS = setOf("vless", "vmess", "trojan", "shadowsocks", "hysteria")
 
     /**
-     * Returns true when [rawUriOrJson] is a standard proxy config supported by `Xray-core`
-     * (`vless`, `vmess`, `trojan`, `ss`, or raw Xray JSON using `outbounds[0].protocol`).
-     * Legacy/non-Xray protocols (e.g. `hysteria2`, `tuic`, `wireguard`, `ssh`) and raw
-     * sing-box JSON (`outbounds[0].type`) return false so they fall back to `libsing-box.so`.
+     * Returns true when [rawUriOrJson] is a proxy config supported by `Xray-core` v26.12.22
+     * (`vless`, `vmess`, `trojan`, `ss`, `hy2`/`hysteria2`, or raw Xray JSON using `outbounds[0].protocol`).
+     * Unsupported protocols (e.g. `tuic`, `wireguard`, `ssh`, `socks`, `http`, `hysteria` v1) and raw
+     * sing-box JSON (`outbounds[0].type`) return false.
      */
     fun isXrayCompatible(rawUriOrJson: String): Boolean {
         val trimmed = rawUriOrJson.trim()
@@ -88,6 +89,12 @@ object XrayConfigBuilder {
             return Result.failure(proxyOutboundResult.exceptionOrNull()!!)
         }
         val proxyOutbound = proxyOutboundResult.getOrThrow()
+        val isHysteriaOutbound = isHysteriaOutbound(proxyOutbound)
+        if (isChainMode && isHysteriaOutbound) {
+            return Result.failure(
+                IllegalArgumentException("Chain mode is not supported for Hysteria2 (UDP/QUIC) in Xray-core v26.12.22")
+            )
+        }
         applyConservativeTransportDefaults(proxyOutbound)
 
         val outbounds = JSONArray().apply {
@@ -325,26 +332,42 @@ object XrayConfigBuilder {
         }
 
         // Ensure per-outbound sockopt.dpiEvasion and clear unsafe dialerProxy.
-        val streamSettings = outbound.optJSONObject("streamSettings") ?: JSONObject().also {
-            outbound.put("streamSettings", it)
-        }
-        val sockopt = streamSettings.optJSONObject("sockopt") ?: JSONObject().also {
-            streamSettings.put("sockopt", it)
-        }
-        val dialerProxy = sockopt.optString("dialerProxy").trim()
-        if (dialerProxy.equals("upstream-chain", ignoreCase = true) ||
-            dialerProxy.equals("tun", ignoreCase = true) ||
-            dialerProxy.equals("loopback", ignoreCase = true)
-        ) {
-            sockopt.remove("dialerProxy")
-        }
-        if (!dpiSpec.isNullOrBlank()) {
-            sockopt.put(SOCKOPT_DPI_EVASION_KEY, dpiSpec)
+        val isHysteria = isHysteriaOutbound(outbound)
+        val existingStream = outbound.optJSONObject("streamSettings")
+        if (isHysteria) {
+            // Hysteria2 is UDP/QUIC: never attach dpiEvasion sockopt, mux/xmux, or tcpKeepAliveInterval.
+            existingStream?.optJSONObject("sockopt")?.let { sockopt ->
+                val dialerProxy = sockopt.optString("dialerProxy").trim()
+                if (dialerProxy.equals("upstream-chain", ignoreCase = true) ||
+                    dialerProxy.equals("tun", ignoreCase = true) ||
+                    dialerProxy.equals("loopback", ignoreCase = true)
+                ) {
+                    sockopt.remove("dialerProxy")
+                }
+                sockopt.remove(SOCKOPT_DPI_EVASION_KEY)
+                if (sockopt.length() == 0) existingStream.remove("sockopt")
+            }
         } else {
-            sockopt.remove(SOCKOPT_DPI_EVASION_KEY)
+            val streamSettings = existingStream ?: JSONObject().also {
+                outbound.put("streamSettings", it)
+            }
+            val sockopt = streamSettings.optJSONObject("sockopt") ?: JSONObject().also {
+                streamSettings.put("sockopt", it)
+            }
+            val dialerProxy = sockopt.optString("dialerProxy").trim()
+            if (dialerProxy.equals("upstream-chain", ignoreCase = true) ||
+                dialerProxy.equals("tun", ignoreCase = true) ||
+                dialerProxy.equals("loopback", ignoreCase = true)
+            ) {
+                sockopt.remove("dialerProxy")
+            }
+            if (!dpiSpec.isNullOrBlank()) {
+                sockopt.put(SOCKOPT_DPI_EVASION_KEY, dpiSpec)
+            } else {
+                sockopt.remove(SOCKOPT_DPI_EVASION_KEY)
+            }
+            applyConservativeTransportDefaults(outbound)
         }
-
-        applyConservativeTransportDefaults(outbound)
         return Result.success(outbound)
     }
 
@@ -368,14 +391,131 @@ object XrayConfigBuilder {
         return false
     }
 
+    private fun isHysteriaOutbound(outbound: JSONObject): Boolean {
+        if (outbound.optString("protocol").trim().equals("hysteria", ignoreCase = true)) return true
+        val stream = outbound.optJSONObject("streamSettings") ?: return false
+        return stream.optString("method").trim().equals("hysteria", ignoreCase = true)
+    }
+
+    /**
+     * Generates pretty-printed Xray v26.12.22 runtime JSON suitable for export and re-import.
+     */
+    fun exportPrettyRuntimeConfig(
+        rawUriOrJson: String,
+        config: VpnConfig = VpnConfig(),
+        dialDesync: DialDesyncConfig? = null
+    ): Result<String> = buildRuntimeConfig(
+        rawUriOrJson = rawUriOrJson,
+        logLevel = config.sbLogLevel,
+        dpiEvasion = dialDesync,
+        dpiTuning = config.dpiEvasionTuning
+    )
+
     private fun parseUriToOutbound(uriStr: String, dpiSpec: String?): Result<JSONObject> =
         when {
             uriStr.startsWith("vless://", ignoreCase = true) -> buildVlessOutbound(uriStr, dpiSpec)
             uriStr.startsWith("trojan://", ignoreCase = true) -> buildTrojanOutbound(uriStr, dpiSpec)
             uriStr.startsWith("vmess://", ignoreCase = true) -> buildVmessOutbound(uriStr, dpiSpec)
             uriStr.startsWith("ss://", ignoreCase = true) -> buildShadowsocksOutbound(uriStr, dpiSpec)
+            uriStr.startsWith("hy2://", ignoreCase = true) ||
+                uriStr.startsWith("hysteria2://", ignoreCase = true) -> buildHysteria2Outbound(uriStr)
             else -> Result.failure(IllegalArgumentException("Unsupported Xray URI scheme"))
         }
+
+    private fun buildHysteria2Outbound(rawUri: String): Result<JSONObject> = runCatching {
+        val uri = URI(rawUri.trim())
+        val auth = uri.userInfo?.let { urlDecode(it) }?.trim().orEmpty()
+        require(auth.isNotEmpty()) { "Hysteria2 URI missing auth/password" }
+        val host = uri.host?.trim().orEmpty()
+        require(host.isNotEmpty()) { "Hysteria2 URI missing host" }
+        val port = if (uri.port > 0) uri.port else 443
+        val params = parseQueryParams(uri.rawQuery)
+
+        // Reject by name any URI param that pinned Xray v26.12.22 cannot map directly.
+        val unsupported = mutableListOf<String>()
+        val obfs = params.entries.firstOrNull { it.key.equals("obfs", ignoreCase = true) }?.value?.trim().orEmpty()
+        if (obfs.isNotEmpty() && !obfs.equals("none", ignoreCase = true)) {
+            unsupported.add("obfs")
+        }
+        val obfsPassword = params.entries
+            .firstOrNull { it.key.equals("obfs-password", ignoreCase = true) }?.value?.trim().orEmpty()
+        if (obfsPassword.isNotEmpty()) {
+            unsupported.add("obfs-password")
+        }
+        val mport = params.entries.firstOrNull { it.key.equals("mport", ignoreCase = true) }?.value?.trim().orEmpty()
+        if (mport.isNotEmpty()) {
+            unsupported.add("mport")
+        }
+        val ech = params.entries.firstOrNull { it.key.equals("ech", ignoreCase = true) }?.value?.trim().orEmpty()
+        if (ech.isNotEmpty()) {
+            unsupported.add("ech")
+        }
+        if (unsupported.isNotEmpty()) {
+            throw IllegalArgumentException(
+                "Hysteria2 parameter(s) not supported in Xray-core v26.12.22: ${unsupported.joinToString(", ")}"
+            )
+        }
+
+        val sni = params["sni"]?.trim().orEmpty().ifBlank { host }
+        val insecure = (params["insecure"] ?: params["allowInsecure"])
+            ?.trim()?.lowercase(Locale.US) in setOf("1", "true", "yes")
+        val rawPin = params.entries
+            .firstOrNull { it.key.equals("pinSHA256", ignoreCase = true) }?.value?.trim().orEmpty()
+        val normalizedPins = if (rawPin.isNotEmpty()) {
+            val pins = rawPin.split(",").map { part ->
+                val stripped = part.trim()
+                    .removePrefix("sha256:")
+                    .removePrefix("SHA256:")
+                    .replace(":", "")
+                require(stripped.length == 64 && stripped.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                    "Hysteria2 parameter 'pinSHA256' must be 32-byte hex SHA-256 (got invalid value)"
+                }
+                stripped.lowercase(Locale.US)
+            }.filter { it.isNotEmpty() }
+            require(pins.isNotEmpty()) { "Hysteria2 parameter 'pinSHA256' is empty" }
+            pins.joinToString(",")
+        } else {
+            null
+        }
+        val alpnRaw = params["alpn"]?.trim().orEmpty()
+
+        val settings = JSONObject().apply {
+            put("version", 2)
+            put("address", host)
+            put("port", port)
+        }
+
+        val tlsSettings = JSONObject().apply {
+            if (sni.isNotEmpty()) put("serverName", sni)
+            if (insecure) put("allowInsecure", true)
+            if (!normalizedPins.isNullOrEmpty()) put("pinnedPeerCertSha256", normalizedPins)
+            if (alpnRaw.isNotEmpty()) {
+                val alpnArray = JSONArray()
+                alpnRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { alpnArray.put(it) }
+                if (alpnArray.length() > 0) put("alpn", alpnArray)
+            }
+        }
+
+        val hysteriaSettings = JSONObject().apply {
+            put("version", 2)
+            put("auth", auth)
+        }
+
+        // Xray v26.12.22 schema: method "hysteria", no dpiEvasion sockopt (UDP), no mux/xmux/keepalive.
+        val streamSettings = JSONObject().apply {
+            put("method", "hysteria")
+            put("security", "tls")
+            put("tlsSettings", tlsSettings)
+            put("hysteriaSettings", hysteriaSettings)
+        }
+
+        JSONObject().apply {
+            put("tag", "proxy")
+            put("protocol", "hysteria")
+            put("settings", settings)
+            put("streamSettings", streamSettings)
+        }
+    }
 
     private fun buildVlessOutbound(rawUri: String, dpiSpec: String?): Result<JSONObject> = runCatching {
         val uri = URI(rawUri.trim())
@@ -625,8 +765,14 @@ object XrayConfigBuilder {
         if (outbounds != null && outbounds.length() > 0) {
             val primary = outbounds.optJSONObject(0)
             if (primary != null) {
+                val isHysteria = isHysteriaOutbound(primary)
+                if (isChainMode && isHysteria) {
+                    throw IllegalArgumentException(
+                        "Chain mode is not supported for Hysteria2 (UDP/QUIC) in Xray-core v26.12.22"
+                    )
+                }
                 val streamSettings = primary.optJSONObject("streamSettings")
-                val effectiveSpec = if (isChainMode) null else dpiSpec
+                val effectiveSpec = if (isChainMode || isHysteria) null else dpiSpec
                 if (!effectiveSpec.isNullOrBlank()) {
                     val ss = streamSettings ?: JSONObject().also { primary.put("streamSettings", it) }
                     val sockopt = ss.optJSONObject("sockopt") ?: JSONObject().also { ss.put("sockopt", it) }
@@ -666,6 +812,7 @@ object XrayConfigBuilder {
     }
 
     private fun applyConservativeTransportDefaults(outbound: JSONObject) {
+        if (isHysteriaOutbound(outbound)) return
         val streamSettings = outbound.optJSONObject("streamSettings") ?: return
         val network = streamSettings.optString("network").trim().lowercase(Locale.US)
         when (network) {

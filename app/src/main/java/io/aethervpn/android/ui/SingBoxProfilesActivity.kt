@@ -507,9 +507,14 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             val isTesting = testingIds.contains(p.id)
             val progressPct = testProgressMap[p.id]
             val err = testErrors[p.id]
+            val isUnsupported = !XrayConfigBuilder.isXrayCompatible(p.rawUriOrJson)
             val pingText: String
             val pingColor: Int
             when {
+                isUnsupported -> {
+                    pingText = "Unsupported"
+                    pingColor = colorErrorText
+                }
                 isTesting -> {
                     pingText = if (progressPct != null) "$progressPct%" else "Testing…"
                     pingColor = colorAccentSecondary
@@ -2290,7 +2295,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             val jsonResult = withContext(Dispatchers.IO) {
                 val cfg = VpnConfig.load(this@SingBoxProfilesActivity)
                 val effectiveDesync = SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, profile)
-                SingBoxConfigParser.exportPrettyRuntimeConfig(
+                XrayConfigBuilder.exportPrettyRuntimeConfig(
                     rawUriOrJson = profile.rawUriOrJson,
                     config = cfg,
                     dialDesync = effectiveDesync

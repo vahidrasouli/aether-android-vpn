@@ -119,30 +119,32 @@ class SingBoxConfigParserTest {
         assertEquals(100, out.getInt("down_mbps"))
 
         val hy1Uri = "hysteria://hy1.example.com:443?auth=authstr&upmbps=20&downmbps=80&peer=hy1.example.com#HY1"
-        val hy1 = SingBoxConfigParser.parse(hy1Uri).getOrThrow()
-        assertEquals("HY", hy1.protocol)
-        assertEquals("hysteria", hy1.outboundOrFullJson.getString("type"))
-        assertEquals("authstr", hy1.outboundOrFullJson.getString("auth_str"))
+        val hy1Res = SingBoxConfigParser.parse(hy1Uri)
+        assertTrue(hy1Res.isFailure)
+        assertTrue(hy1Res.exceptionOrNull()?.message.orEmpty().contains("Hysteria v1", ignoreCase = true))
     }
 
     @Test
     fun parsesWireGuardAndSocksAndHttp() {
-        val wgUri = "wireguard://privKeyBase64@198.51.100.30:51820?address=10.0.0.2/32,fd00::2/128&publickey=pubKeyBase64&mtu=1280&reserved=1,2,3#WG-Home"
-        val wg = SingBoxConfigParser.parse(wgUri).getOrThrow()
-        assertEquals("WG", wg.protocol)
-        assertEquals("wireguard", wg.outboundOrFullJson.getString("type"))
-        assertEquals("pubKeyBase64", wg.outboundOrFullJson.getString("peer_public_key"))
-        assertEquals(2, wg.outboundOrFullJson.getJSONArray("local_address").length())
-        assertEquals(3, wg.outboundOrFullJson.getJSONArray("reserved").length())
-
-        val socks = SingBoxConfigParser.parse("socks5://user1:pass1@127.0.0.1:1080#LocalSocks").getOrThrow()
-        assertEquals("SOCKS5", socks.protocol)
-        assertEquals("socks", socks.outboundOrFullJson.getString("type"))
-        assertEquals("user1", socks.outboundOrFullJson.getString("username"))
-
-        val https = SingBoxConfigParser.parse("https://proxy.example.com:443#HttpsProxy").getOrThrow()
-        assertEquals("HTTP", https.protocol)
-        assertTrue(https.outboundOrFullJson.getJSONObject("tls").getBoolean("enabled"))
+        val rejected = listOf(
+            "wireguard://privKeyBase64@198.51.100.30:51820?address=10.0.0.2/32&publickey=pubKeyBase64#WG-Home" to "WireGuard",
+            "wg://privKeyBase64@198.51.100.30:51820?publickey=pubKeyBase64#WG-Short" to "WireGuard",
+            "tuic://11111111-2222-3333-4444-555555555555:pass@tuic.example.com:443#TUIC" to "TUIC",
+            "ssh://user:pass@ssh.example.com:22#SSH" to "SSH",
+            "socks5://user1:pass1@127.0.0.1:1080#LocalSocks" to "SOCKS",
+            "socks://127.0.0.1:1080#Socks4" to "SOCKS",
+            "http://proxy.example.com:8080#HttpProxy" to "HTTP",
+            "https://proxy.example.com:443#HttpsProxy" to "HTTP"
+        )
+        for ((uri, expectedLabel) in rejected) {
+            val res = SingBoxConfigParser.parse(uri)
+            assertTrue("Expected rejection for $uri", res.isFailure)
+            val msg = res.exceptionOrNull()?.message.orEmpty()
+            assertTrue("Expected '$expectedLabel' in error '$msg'", msg.contains(expectedLabel, ignoreCase = true))
+            assertTrue("Expected 'not supported' in error '$msg'", msg.contains("not supported", ignoreCase = true))
+            assertEquals("UNSUPPORTED", SingBoxConfigParser.detectProtocolBadge(uri))
+        }
+        assertFalse(SingBoxUriEditor.parse("tuic://uuid:pass@tuic.example.com:443#TUIC").supported)
     }
 
     @Test
@@ -339,9 +341,10 @@ class SingBoxConfigParserTest {
 
         assertEquals("7 LINES", SingBoxConfigParser.detectProtocolBadge(multiLine))
         val bulk = SingBoxConfigParser.parseBulk(multiLine)
-        assertEquals(6, bulk.parsedItems.size)
-        assertEquals(1, bulk.skippedCount)
-        assertEquals(listOf("VLESS", "VMess", "SS", "Trojan", "HY2", "WG"), bulk.parsedItems.map { it.second.protocol })
+        assertEquals(5, bulk.parsedItems.size)
+        assertEquals(2, bulk.skippedCount)
+        assertEquals(listOf("VLESS", "VMess", "SS", "Trojan", "HY2"), bulk.parsedItems.map { it.second.protocol })
+        assertTrue(bulk.firstError.orEmpty().contains("WireGuard", ignoreCase = true))
         assertEquals("chacha20-ietf-poly1305", bulk.parsedItems[2].second.outboundOrFullJson.getString("method"))
     }
 

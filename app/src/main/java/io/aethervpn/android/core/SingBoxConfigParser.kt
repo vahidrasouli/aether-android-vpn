@@ -27,7 +27,8 @@ data class ParsedSingBoxProfile(
 
 data class BulkSingBoxParseResult(
     val parsedItems: List<Pair<String, ParsedSingBoxProfile>>,
-    val skippedCount: Int
+    val skippedCount: Int,
+    val firstError: String? = null
 )
 
 /**
@@ -62,10 +63,12 @@ object SingBoxConfigParser {
             "trojan" -> parseTrojan(trimmed, customName)
             "ss" -> parseShadowsocks(trimmed, customName)
             "hy2", "hysteria2" -> parseHysteria2(trimmed, customName)
-            "hysteria" -> parseHysteria1(trimmed, customName)
-            "wireguard", "wg" -> parseWireGuard(trimmed, customName)
-            "socks", "socks5" -> parseSocks(trimmed, customName)
-            "http", "https" -> parseHttp(trimmed, scheme == "https", customName)
+            "tuic" -> throw IllegalArgumentException("Unsupported protocol: TUIC (tuic://) is not supported by Xray-core v26.12.22")
+            "hysteria" -> throw IllegalArgumentException("Unsupported protocol: Hysteria v1 (hysteria://) is not supported by Xray-core v26.12.22")
+            "wireguard", "wg" -> throw IllegalArgumentException("Unsupported protocol: WireGuard ($scheme://) is not supported by Xray-core v26.12.22")
+            "ssh" -> throw IllegalArgumentException("Unsupported protocol: SSH (ssh://) is not supported by Xray-core v26.12.22")
+            "socks", "socks5" -> throw IllegalArgumentException("Unsupported protocol: SOCKS ($scheme://) is not supported by Xray-core v26.12.22")
+            "http", "https" -> throw IllegalArgumentException("Unsupported protocol: HTTP ($scheme://) is not supported by Xray-core v26.12.22")
             else -> throw IllegalArgumentException("Unsupported protocol scheme: $scheme://")
         }
     }
@@ -83,10 +86,7 @@ object SingBoxConfigParser {
             "trojan" -> "Trojan"
             "ss" -> "SS"
             "hy2", "hysteria2" -> "HY2"
-            "hysteria" -> "HY"
-            "wireguard", "wg" -> "WG"
-            "socks", "socks5" -> "SOCKS5"
-            "http", "https" -> "HTTP"
+            "tuic", "hysteria", "wireguard", "wg", "ssh", "socks", "socks5", "http", "https" -> "UNSUPPORTED"
             else -> "RAW"
         }
     }
@@ -95,11 +95,11 @@ object SingBoxConfigParser {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return BulkSingBoxParseResult(emptyList(), 0)
         if (trimmed.startsWith("{")) {
-            val single = parse(trimmed, customName).getOrNull()
-            return if (single != null) {
-                BulkSingBoxParseResult(listOf(trimmed to single), 0)
+            val single = parse(trimmed, customName)
+            return if (single.isSuccess) {
+                BulkSingBoxParseResult(listOf(trimmed to single.getOrThrow()), 0)
             } else {
-                BulkSingBoxParseResult(emptyList(), 1)
+                BulkSingBoxParseResult(emptyList(), 1, firstError = single.exceptionOrNull()?.message)
             }
         }
         val lines = extractUniqueLines(trimmed)
@@ -107,17 +107,19 @@ object SingBoxConfigParser {
 
         val valid = ArrayList<Pair<String, ParsedSingBoxProfile>>(lines.size)
         var skipped = 0
+        var firstError: String? = null
         val useCustomName = if (lines.size == 1) customName else null
         for (i in lines.indices) {
             val line = lines[i]
-            val parsed = parse(line, useCustomName).getOrNull()
-            if (parsed != null) {
-                valid.add(line to parsed)
+            val parsed = parse(line, useCustomName)
+            if (parsed.isSuccess) {
+                valid.add(line to parsed.getOrThrow())
             } else {
+                if (firstError == null) firstError = parsed.exceptionOrNull()?.message
                 skipped++
             }
         }
-        return BulkSingBoxParseResult(valid, skipped)
+        return BulkSingBoxParseResult(valid, skipped, firstError = firstError)
     }
 
     /**
@@ -131,11 +133,11 @@ object SingBoxConfigParser {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return@withContext BulkSingBoxParseResult(emptyList(), 0)
         if (trimmed.startsWith("{")) {
-            val single = parse(trimmed, customName).getOrNull()
-            return@withContext if (single != null) {
-                BulkSingBoxParseResult(listOf(trimmed to single), 0)
+            val single = parse(trimmed, customName)
+            return@withContext if (single.isSuccess) {
+                BulkSingBoxParseResult(listOf(trimmed to single.getOrThrow()), 0)
             } else {
-                BulkSingBoxParseResult(emptyList(), 1)
+                BulkSingBoxParseResult(emptyList(), 1, firstError = single.exceptionOrNull()?.message)
             }
         }
 
@@ -144,12 +146,18 @@ object SingBoxConfigParser {
         if (lines.size < 64) {
             val valid = ArrayList<Pair<String, ParsedSingBoxProfile>>(lines.size)
             var skipped = 0
+            var firstError: String? = null
             val useCustomName = if (lines.size == 1) customName else null
             for (line in lines) {
-                val parsed = parse(line, useCustomName).getOrNull()
-                if (parsed != null) valid.add(line to parsed) else skipped++
+                val parsed = parse(line, useCustomName)
+                if (parsed.isSuccess) {
+                    valid.add(line to parsed.getOrThrow())
+                } else {
+                    if (firstError == null) firstError = parsed.exceptionOrNull()?.message
+                    skipped++
+                }
             }
-            return@withContext BulkSingBoxParseResult(valid, skipped)
+            return@withContext BulkSingBoxParseResult(valid, skipped, firstError = firstError)
         }
 
         val parallelism = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
@@ -159,26 +167,30 @@ object SingBoxConfigParser {
                 async(Dispatchers.Default) {
                     val localValid = ArrayList<Pair<String, ParsedSingBoxProfile>>(chunk.size)
                     var localSkipped = 0
+                    var localFirstError: String? = null
                     for (line in chunk) {
-                        val parsed = parse(line, null).getOrNull()
-                        if (parsed != null) {
-                            localValid.add(line to parsed)
+                        val parsed = parse(line, null)
+                        if (parsed.isSuccess) {
+                            localValid.add(line to parsed.getOrThrow())
                         } else {
+                            if (localFirstError == null) localFirstError = parsed.exceptionOrNull()?.message
                             localSkipped++
                         }
                     }
-                    localValid to localSkipped
+                    Triple(localValid, localSkipped, localFirstError)
                 }
             }.awaitAll()
         }
 
         val merged = ArrayList<Pair<String, ParsedSingBoxProfile>>(lines.size)
         var totalSkipped = 0
-        for ((chunkValid, chunkSkipped) in chunkResults) {
+        var firstError: String? = null
+        for ((chunkValid, chunkSkipped, chunkErr) in chunkResults) {
             merged.addAll(chunkValid)
             totalSkipped += chunkSkipped
+            if (firstError == null && chunkErr != null) firstError = chunkErr
         }
-        BulkSingBoxParseResult(merged, totalSkipped)
+        BulkSingBoxParseResult(merged, totalSkipped, firstError = firstError)
     }
 
     private fun extractUniqueLines(trimmedInput: String): ArrayList<String> {
@@ -770,7 +782,7 @@ object SingBoxConfigParser {
         rawUriOrJson: String,
         config: VpnConfig = VpnConfig(),
         dialDesync: DialDesyncConfig? = null
-    ): Result<String> = buildRuntimeConfig(
+    ): Result<String> = XrayConfigBuilder.exportPrettyRuntimeConfig(
         rawUriOrJson = rawUriOrJson,
         config = config,
         dialDesync = dialDesync

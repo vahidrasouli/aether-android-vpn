@@ -1133,10 +1133,15 @@ class SingBoxTuningTest {
 
         // Supported standard configs route to Xray when libxray.so is present
         assertTrue(XrayConfigBuilder.isXrayCompatible(vlessXhttp))
+        assertTrue(XrayConfigBuilder.isXrayCompatible("hy2://pass@example.com:443"))
+        assertTrue(XrayConfigBuilder.isXrayCompatible("hysteria2://pass@example.com:443"))
+        assertTrue(XrayConfigBuilder.isXrayCompatible("""{"outbounds":[{"protocol":"hysteria","settings":{"version":2}}]}"""))
         assertTrue(SingBoxEngineManager.shouldUseXray(vlessXhttp, hasXrayBinary = true))
         assertTrue(SingBoxEngineManager.shouldUseXray(vmessUri, hasXrayBinary = true))
         assertTrue(SingBoxEngineManager.shouldUseXray(trojanUri, hasXrayBinary = true))
         assertTrue(SingBoxEngineManager.shouldUseXray(ssUri, hasXrayBinary = true))
+        assertTrue(SingBoxEngineManager.shouldUseXray("hy2://pass@example.com:443", hasXrayBinary = true))
+        assertTrue(SingBoxEngineManager.shouldUseXray("hysteria2://pass@example.com:443", hasXrayBinary = true))
         assertTrue(SingBoxEngineManager.shouldUseXray(xrayRawJson, hasXrayBinary = true))
 
         // Xray-only: missing binary or unsupported protocols do not route to sing-box
@@ -1144,13 +1149,13 @@ class SingBoxTuningTest {
 
         // Legacy/non-Xray protocols and raw sing-box JSON are rejected cleanly
         for (legacy in listOf(
-            "hysteria2://pass@example.com:443",
             "hysteria://pass@example.com:443",
-            "hy2://pass@example.com:443",
             "tuic://uuid:pass@example.com:443",
             "wg://example.com:51820",
             "wireguard://example.com:51820",
             "ssh://user@example.com:22",
+            "socks5://user:pass@example.com:1080",
+            "http://example.com:8080",
             singBoxRawJson,
             ""
         )) {
@@ -1711,5 +1716,133 @@ class SingBoxTuningTest {
         assertEquals(15, rawWsOut.getJSONObject("streamSettings").getJSONObject("sockopt").getInt("tcpKeepAliveInterval"))
         assertFalse("raw JSON explicit mux.enabled=false must win", rawWsOut.getJSONObject("mux").getBoolean("enabled"))
         assertEquals(-1, rawWsOut.getJSONObject("mux").getInt("concurrency"))
+    }
+
+    @Test
+    fun xrayConfigBuilderHysteria2SchemaSniInsecureAndNoDpiOrMux() {
+        val activeDpi = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "example.com")
+        for (scheme in listOf("hy2", "hysteria2")) {
+            val uri = "$scheme://my-secret-auth@hy2.example.com:8443?sni=cdn.example.com&insecure=1#HY2Node"
+            val root = JSONObject(
+                XrayConfigBuilder.buildRuntimeConfig(uri, dpiEvasion = activeDpi).getOrThrow()
+            )
+            val out = root.getJSONArray("outbounds").getJSONObject(0)
+            assertEquals("hysteria", out.getString("protocol"))
+            val settings = out.getJSONObject("settings")
+            assertEquals(2, settings.getInt("version"))
+            assertEquals("hy2.example.com", settings.getString("address"))
+            assertEquals(8443, settings.getInt("port"))
+            assertFalse("must not force mux on Hysteria2", out.has("mux"))
+
+            val ss = out.getJSONObject("streamSettings")
+            assertEquals("hysteria", ss.getString("method"))
+            assertFalse("must use method, not network, on Hysteria2", ss.has("network"))
+            assertEquals("tls", ss.getString("security"))
+            assertFalse("must not emit sockopt/dpiEvasion on Hysteria2 UDP", ss.has("sockopt"))
+
+            val tls = ss.getJSONObject("tlsSettings")
+            assertEquals("cdn.example.com", tls.getString("serverName"))
+            assertTrue(tls.getBoolean("allowInsecure"))
+
+            val hs = ss.getJSONObject("hysteriaSettings")
+            assertEquals(2, hs.getInt("version"))
+            assertEquals("my-secret-auth", hs.getString("auth"))
+        }
+
+        // Default SNI falls back to host and allowInsecure is omitted when unset.
+        val basicRoot = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig("hy2://pw@basic.example.com").getOrThrow()
+        )
+        val basicOut = basicRoot.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals(443, basicOut.getJSONObject("settings").getInt("port"))
+        val basicTls = basicOut.getJSONObject("streamSettings").getJSONObject("tlsSettings")
+        assertEquals("basic.example.com", basicTls.getString("serverName"))
+        assertFalse(basicTls.has("allowInsecure"))
+    }
+
+    @Test
+    fun xrayConfigBuilderHysteria2PinSha256AndRejectsUnsupportedParamsByName() {
+        val pin = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+        val pinRoot = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig("hy2://pw@hy2.example.com:443?pinSHA256=$pin").getOrThrow()
+        )
+        val pinTls = pinRoot.getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("tlsSettings")
+        assertEquals(pin.replace(":", "").lowercase(), pinTls.getString("pinnedPeerCertSha256"))
+
+        val rejectedCases = listOf(
+            "hy2://pw@hy2.example.com:443?obfs=salamander&obfs-password=secret" to listOf("obfs", "obfs-password"),
+            "hy2://pw@hy2.example.com:443?mport=20000-30000" to listOf("mport"),
+            "hy2://pw@hy2.example.com:443?ech=ech.example.com" to listOf("ech"),
+            "hy2://pw@hy2.example.com:443?pinSHA256=deadbeef" to listOf("pinSHA256")
+        )
+        for ((uri, expectedNames) in rejectedCases) {
+            val res = XrayConfigBuilder.buildRuntimeConfig(uri)
+            assertTrue("Expected failure for $uri", res.isFailure)
+            val msg = res.exceptionOrNull()?.message.orEmpty()
+            for (name in expectedNames) {
+                assertTrue("Expected '$name' in error '$msg'", msg.contains(name, ignoreCase = true))
+            }
+        }
+    }
+
+    @Test
+    fun xrayConfigBuilderHysteria2ChainModeRejected() {
+        val res = XrayConfigBuilder.buildRuntimeConfig(
+            rawUriOrJson = "hy2://pw@hy2.example.com:443?sni=hy2.example.com",
+            upstreamSocksPort = 1819
+        )
+        assertTrue("Chain mode + hy2 must fail instead of falling back to direct", res.isFailure)
+        val msg = res.exceptionOrNull()?.message.orEmpty()
+        assertTrue("Expected chain mode error, got: $msg", msg.contains("Chain mode", ignoreCase = true))
+        assertTrue("Expected Hysteria2 in error, got: $msg", msg.contains("Hysteria2", ignoreCase = true))
+
+        val rawHyJson = """{"outbounds":[{"protocol":"hysteria","settings":{"version":2,"address":"hy2.example.com","port":443},"streamSettings":{"method":"hysteria","security":"tls","hysteriaSettings":{"version":2,"auth":"pw"}}}]}"""
+        val rawRes = XrayConfigBuilder.buildRuntimeConfig(rawHyJson, upstreamSocksPort = 1819)
+        assertTrue(rawRes.isFailure)
+    }
+
+    @Test
+    fun xrayConfigBuilderTesterHysteria2Outbound() {
+        val activeDpi = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "example.com")
+        val out = XrayConfigBuilder.buildOutboundForTester(
+            rawUriOrJson = "hy2://tester-auth@hy2.example.com:9443?sni=test.example.com&insecure=1",
+            outboundTag = "probe-hy2-0",
+            dpiEvasion = activeDpi
+        ).getOrThrow()
+        assertEquals("probe-hy2-0", out.getString("tag"))
+        assertEquals("hysteria", out.getString("protocol"))
+        assertEquals(2, out.getJSONObject("settings").getInt("version"))
+        assertEquals("hy2.example.com", out.getJSONObject("settings").getString("address"))
+        assertEquals(9443, out.getJSONObject("settings").getInt("port"))
+        assertFalse(out.has("mux"))
+        val ss = out.getJSONObject("streamSettings")
+        assertEquals("hysteria", ss.getString("method"))
+        assertEquals("tls", ss.getString("security"))
+        assertFalse(ss.has("sockopt"))
+        assertEquals(2, ss.getJSONObject("hysteriaSettings").getInt("version"))
+        assertEquals("tester-auth", ss.getJSONObject("hysteriaSettings").getString("auth"))
+        assertEquals("test.example.com", ss.getJSONObject("tlsSettings").getString("serverName"))
+        assertTrue(ss.getJSONObject("tlsSettings").getBoolean("allowInsecure"))
+    }
+
+    @Test
+    fun exportPrettyRuntimeConfigEmitsReimportableXrayJson() {
+        val vlessUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&type=ws&path=/ws#ExportVless"
+        val exportedVless = XrayConfigBuilder.exportPrettyRuntimeConfig(vlessUri).getOrThrow()
+        val exportedViaParser = SingBoxConfigParser.exportPrettyRuntimeConfig(vlessUri).getOrThrow()
+        assertEquals(exportedVless, exportedViaParser)
+        assertTrue("Exported Xray JSON must be re-importable", XrayConfigBuilder.isXrayCompatible(exportedVless))
+        val firstVless = JSONObject(exportedVless).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("vless", firstVless.getString("protocol"))
+        assertFalse("Must emit Xray 'protocol', not sing-box 'type'", firstVless.has("type"))
+
+        val hy2Uri = "hy2://export-auth@hy2.example.com:8443?sni=hy2.example.com#ExportHy2"
+        val exportedHy2 = XrayConfigBuilder.exportPrettyRuntimeConfig(hy2Uri).getOrThrow()
+        assertTrue(XrayConfigBuilder.isXrayCompatible(exportedHy2))
+        val firstHy2 = JSONObject(exportedHy2).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("hysteria", firstHy2.getString("protocol"))
+        assertEquals("hysteria", firstHy2.getJSONObject("streamSettings").getString("method"))
+        assertEquals("export-auth", firstHy2.getJSONObject("streamSettings").getJSONObject("hysteriaSettings").getString("auth"))
     }
 }

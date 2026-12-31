@@ -26,6 +26,15 @@
         android:textColor="@color/text_secondary"
         android:textSize="12sp" />
 
+    <TextView
+        android:id="@+id/tvExportJsonWarning"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="Warning: Contains server credentials (UUID/password). Share carefully."
+        android:textColor="@color/warning_text"
+        android:textSize="11sp" />
+
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="340dp"
