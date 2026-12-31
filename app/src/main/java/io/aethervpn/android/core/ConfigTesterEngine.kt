@@ -1081,8 +1081,9 @@ object ConfigTesterEngine {
     }
 
     /**
-     * Deduplicates configs by canonicalized raw config (trimmed, fragment `#name` ignored for URIs)
-     * plus effective DPI evasion spec, so identical servers with different DPI configs are both tested.
+     * Deduplicates configs by endpoint identity (`protocol|host:port|sni`) plus effective
+     * DPI evasion spec, so siblings sharing the same endpoint are probed once and share the result.
+     * Falls back to canonicalized raw URI/JSON if endpoint extraction fails.
      */
     fun dedupeConfigs(
         profiles: List<SingBoxProfile>,
@@ -1118,7 +1119,8 @@ object ConfigTesterEngine {
 
     fun buildDedupeKey(rawUriOrJson: String, dpiEvasion: DialDesyncConfig?): String {
         val trimmed = rawUriOrJson.trim()
-        val canonical = if (trimmed.startsWith("{")) {
+        val endpoint = extractEndpointIdentity(trimmed)
+        val canonical = endpoint ?: if (trimmed.startsWith("{")) {
             trimmed.replace(Regex("\\s+"), " ")
         } else {
             // Strip #remark so duplicate URIs with different display names dedupe cleanly.
@@ -1129,6 +1131,142 @@ object ConfigTesterEngine {
             .digest("$canonical|$dpiKey".toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }.take(24)
     }
+
+    /**
+     * Extracts canonical `protocol|host:port|sni` identity for endpoint deduplication.
+     * Returns null if the URI/JSON cannot be parsed cleanly.
+     */
+    fun extractEndpointIdentity(rawUriOrJson: String): String? {
+        val trimmed = rawUriOrJson.trim()
+        if (trimmed.isEmpty()) return null
+        return runCatching {
+            if (trimmed.startsWith("{")) {
+                val root = JSONObject(trimmed)
+                val first = root.optJSONArray("outbounds")?.optJSONObject(0) ?: return null
+                val protocol = first.optString("protocol").trim().lowercase(Locale.US)
+                if (protocol.isEmpty()) return null
+                val settings = first.optJSONObject("settings") ?: return null
+                val host = settings.optString("address").trim()
+                    .ifEmpty { settings.optJSONArray("vnext")?.optJSONObject(0)?.optString("address").orEmpty().trim() }
+                    .ifEmpty { settings.optJSONArray("servers")?.optJSONObject(0)?.optString("address").orEmpty().trim() }
+                    .trim('[', ']').lowercase(Locale.US)
+                val port = settings.optInt("port", -1).takeIf { it in 1..65535 }
+                    ?: settings.optJSONArray("vnext")?.optJSONObject(0)?.optInt("port", -1)?.takeIf { it in 1..65535 }
+                    ?: settings.optJSONArray("servers")?.optJSONObject(0)?.optInt("port", -1)?.takeIf { it in 1..65535 }
+                    ?: return null
+                if (host.isEmpty()) return null
+                val stream = first.optJSONObject("streamSettings")
+                val sni = stream?.optJSONObject("tlsSettings")?.optString("serverName")?.trim().orEmpty()
+                    .ifEmpty { stream?.optJSONObject("realitySettings")?.optString("serverName")?.trim().orEmpty() }
+                    .ifEmpty { host }
+                    .lowercase(Locale.US)
+                "$protocol|$host:$port|$sni"
+            } else {
+                val lower = trimmed.lowercase(Locale.US)
+                when {
+                    lower.startsWith("vmess://") -> {
+                        val encoded = trimmed.substringAfter("://").substringBefore("#").trim()
+                        val pad = (4 - encoded.length % 4) % 4
+                        val clean = encoded.replace('-', '+').replace('_', '/') + "=".repeat(pad)
+                        val decoded = String(java.util.Base64.getMimeDecoder().decode(clean), Charsets.UTF_8)
+                        val obj = JSONObject(decoded)
+                        val host = obj.optString("add").trim().trim('[', ']').lowercase(Locale.US)
+                        if (host.isEmpty()) return null
+                        val port = obj.opt("port")?.toString()?.trim()?.toIntOrNull() ?: 443
+                        if (port !in 1..65535) return null
+                        val sni = obj.optString("sni").trim()
+                            .ifEmpty { obj.optString("host").trim() }
+                            .ifEmpty { host }
+                            .lowercase(Locale.US)
+                        "vmess|$host:$port|$sni"
+                    }
+                    lower.startsWith("ss://") -> {
+                        val withoutScheme = trimmed.substringAfter("://").substringBefore("#").trim()
+                        val beforeQuery = withoutScheme.substringBefore("?")
+                        val query = if ("?" in withoutScheme) withoutScheme.substringAfter("?") else ""
+                        val hostPort = if ("@" in beforeQuery) {
+                            beforeQuery.substringAfterLast("@").substringBefore("/")
+                        } else {
+                            val pad = (4 - beforeQuery.length % 4) % 4
+                            val clean = beforeQuery.replace('-', '+').replace('_', '/') + "=".repeat(pad)
+                            val decoded = String(java.util.Base64.getDecoder().decode(clean), Charsets.UTF_8)
+                            if ("@" !in decoded) return null
+                            decoded.substringAfterLast("@").substringBefore("/")
+                        }
+                        val (host, port) = if (hostPort.startsWith("[")) {
+                            val close = hostPort.indexOf(']')
+                            if (close <= 1) return null
+                            hostPort.substring(1, close).trim().lowercase(Locale.US) to
+                                (hostPort.substring(close + 1).removePrefix(":").toIntOrNull() ?: return null)
+                        } else {
+                            if (":" !in hostPort) return null
+                            hostPort.substringBeforeLast(":").trim().lowercase(Locale.US) to
+                                (hostPort.substringAfterLast(":").toIntOrNull() ?: return null)
+                        }
+                        if (host.isEmpty() || port !in 1..65535) return null
+                        val params = parseQueryValueMap(query)
+                        val sni = params["sni"].orEmpty()
+                            .ifEmpty { params["host"].orEmpty() }
+                            .ifEmpty { host }
+                            .lowercase(Locale.US)
+                        "shadowsocks|$host:$port|$sni"
+                    }
+                    else -> {
+                        val uri = java.net.URI(trimmed.substringBefore('#'))
+                        val rawScheme = uri.scheme?.lowercase(Locale.US) ?: return null
+                        val protocol = if (rawScheme == "hysteria2") "hy2" else rawScheme
+                        val host = uri.host?.trim()?.trim('[', ']')?.lowercase(Locale.US).orEmpty()
+                        if (host.isEmpty()) return null
+                        val port = if (uri.port == -1) 443 else uri.port
+                        if (port !in 1..65535) return null
+                        val params = parseQueryValueMap(uri.rawQuery.orEmpty())
+                        val sni = params["sni"].orEmpty()
+                            .ifEmpty { params["host"].orEmpty() }
+                            .ifEmpty { host }
+                            .lowercase(Locale.US)
+                        "$protocol|$host:$port|$sni"
+                    }
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun parseQueryValueMap(rawQuery: String): Map<String, String> {
+        if (rawQuery.isBlank()) return emptyMap()
+        val out = HashMap<String, String>()
+        for (pair in rawQuery.split("&")) {
+            if (pair.isEmpty()) continue
+            val idx = pair.indexOf('=')
+            val k = XrayConfigBuilder.percentDecode(if (idx < 0) pair else pair.substring(0, idx))
+            val v = if (idx < 0) "" else XrayConfigBuilder.percentDecode(pair.substring(idx + 1))
+            out[k] = v
+        }
+        return out
+    }
+
+    /**
+     * Computes adaptive Stage-1 probe timeout from observed positive RTT samples:
+     * - Floor: 1,500ms (clamped down if [userMaxTimeoutMs] is lower).
+     * - Cap: min([userMaxTimeoutMs], 4,000ms) so the user setting remains the upper bound.
+     * - Uses p90 * 3 + 500ms once at least [ADAPTIVE_PING_TIMEOUT_MIN_SAMPLES] samples exist.
+     */
+    fun computeAdaptivePingTimeoutMs(
+        observedRttsMs: List<Long>,
+        userMaxTimeoutMs: Long
+    ): Long {
+        val upper = userMaxTimeoutMs.coerceAtMost(TesterOptions.DEFAULT_PING_TIMEOUT_MS).coerceAtLeast(1L)
+        val floor = ADAPTIVE_PING_TIMEOUT_FLOOR_MS.coerceAtMost(upper)
+        val positive = observedRttsMs.filter { it > 0L }
+        if (positive.size < ADAPTIVE_PING_TIMEOUT_MIN_SAMPLES) return upper
+        val sorted = positive.sorted()
+        val p90 = sorted[((sorted.size - 1) * 9) / 10]
+        val raw = (p90 * 3L) + 500L
+        return raw.coerceIn(floor, upper)
+    }
+
+    const val ADAPTIVE_PING_TIMEOUT_FLOOR_MS = 1_500L
+    const val ADAPTIVE_PING_TIMEOUT_MIN_SAMPLES = 3
+    const val ADAPTIVE_PING_TIMEOUT_WINDOW_SIZE = 32
 
     fun estimateDataUsage(
         totalConfigs: Int,
@@ -1505,6 +1643,7 @@ class ConfigTesterRunner(
                 val inFlight = HashMap<Int, PreparedLiveness>(workerCount)
                 val jobs = HashMap<Int, Job>(workerCount)
                 val completedCh = Channel<CompletedLiveness>(capacity = workerCount)
+                val observedRtts = ArrayList<Long>(ConfigTesterEngine.ADAPTIVE_PING_TIMEOUT_WINDOW_SIZE)
 
                 suspend fun addBatchForFreeSlots(slotsToFill: ArrayList<PreparedLiveness>): List<PreparedLiveness> {
                     val added = ArrayList<PreparedLiveness>(slotsToFill.size)
@@ -1616,8 +1755,11 @@ class ConfigTesterRunner(
                         for (p in added) {
                             inFlight[p.slotIdx] = p
                             jobs[p.slotIdx] = launch(ioDispatcher) {
-                                val probeRes = withTimeoutOrNull(options.pingTimeoutMs) {
-                                    probeDriver.probeLatency(p.socksPort, options.testUrl, options.pingTimeoutMs)
+                                val probeTimeoutMs = synchronized(observedRtts) {
+                                    ConfigTesterEngine.computeAdaptivePingTimeoutMs(observedRtts, options.pingTimeoutMs)
+                                }
+                                val probeRes = withTimeoutOrNull(probeTimeoutMs) {
+                                    probeDriver.probeLatency(p.socksPort, options.testUrl, probeTimeoutMs)
                                 }
                                 val result = when {
                                     probeRes == null -> TesterResult(
@@ -1626,11 +1768,17 @@ class ConfigTesterRunner(
                                         protocol = p.item.protocol,
                                         outboundTag = p.outboundTag,
                                         alive = false,
-                                        livenessError = "Timeout (${options.pingTimeoutMs}ms)",
+                                        livenessError = "Timeout (${probeTimeoutMs}ms)",
                                         dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
                                     )
                                     probeRes.isSuccess && (probeRes.getOrNull() ?: 0L) > 0L -> {
                                         val lat = probeRes.getOrThrow()
+                                        synchronized(observedRtts) {
+                                            if (observedRtts.size >= ConfigTesterEngine.ADAPTIVE_PING_TIMEOUT_WINDOW_SIZE) {
+                                                observedRtts.removeAt(0)
+                                            }
+                                            observedRtts.add(lat)
+                                        }
                                         aliveCount.incrementAndGet()
                                         TesterResult(
                                             profileId = p.item.profileId,

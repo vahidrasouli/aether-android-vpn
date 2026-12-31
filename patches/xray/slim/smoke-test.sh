@@ -141,7 +141,40 @@ run_check "chain_socks" '{
   ]
 }'
 
-# 12. Tester config (dokodemo-door API + HandlerService + api-loop ping/ado/rmo/quit)
+# 12. Modern Phase 8 Xray settings (dns, routing domainStrategy, packetEncoding xudp, fp chrome, xmux, ws mux)
+run_check "phase8_vless_xhttp_dns_routing" '{
+  "log": {"loglevel": "warning"},
+  "dns": {"queryStrategy": "UseIP", "disableCache": false, "serveStale": true},
+  "inbounds": [{"tag": "socks-in", "listen": "127.0.0.1", "port": 18203, "protocol": "socks", "settings": {"udp": true}}],
+  "outbounds": [
+    {"tag": "proxy", "protocol": "vless", "settings": {"address": "example.com", "port": 443, "id": "11111111-1111-1111-1111-111111111111", "encryption": "none", "packetEncoding": "xudp"},
+     "streamSettings": {"network": "xhttp", "security": "tls", "tlsSettings": {"serverName": "example.com", "fingerprint": "chrome"}, "xhttpSettings": {"mode": "packet-up", "path": "/xhttp", "host": "example.com", "xmux": {"maxConcurrency": 8, "cMaxReuseTimes": 32, "hMaxRequestTimes": "600-900", "hMaxReusableSecs": "1800-3000", "hKeepAlivePeriod": 30}}}},
+    {"tag": "direct", "protocol": "freedom"},
+    {"tag": "block", "protocol": "freedom", "settings": {"firewall": [{"action": "block"}]}}
+  ],
+  "routing": {
+    "domainStrategy": "IPIfNonMatch",
+    "rules": [
+      {"type": "field", "ip": ["10.10.34.36/32"], "outboundTag": "block"},
+      {"type": "field", "ip": ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "127.0.0.0/8"], "outboundTag": "direct"},
+      {"type": "field", "network": "udp", "port": "443", "domain": ["domain:google.com"], "outboundTag": "proxy"},
+      {"type": "field", "network": "udp", "port": "443", "outboundTag": "block"}
+    ]
+  }
+}'
+
+run_check "phase8_vmess_ws_xudp_mux" '{
+  "log": {"loglevel": "warning"},
+  "dns": {"queryStrategy": "UseIP", "disableCache": false, "serveStale": true},
+  "inbounds": [{"tag": "socks-in", "listen": "127.0.0.1", "port": 18204, "protocol": "socks", "settings": {"udp": true}}],
+  "outbounds": [
+    {"tag": "proxy", "protocol": "vmess", "settings": {"address": "example.com", "port": 443, "id": "11111111-1111-1111-1111-111111111111", "security": "auto", "packetEncoding": "xudp"},
+     "mux": {"enabled": true, "concurrency": 8},
+     "streamSettings": {"network": "ws", "security": "tls", "tlsSettings": {"serverName": "example.com", "fingerprint": "chrome"}, "wsSettings": {"path": "/vm", "host": "example.com"}}}
+  ]
+}'
+
+# 13. Tester config (dokodemo-door API + HandlerService + api-loop ping/ado/rmo/quit)
 API_PORT=18299
 TESTER_CFG="${WORK_DIR}/tester.json"
 cat > "$TESTER_CFG" <<EOF

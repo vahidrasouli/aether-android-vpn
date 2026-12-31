@@ -368,12 +368,7 @@ class EngineLabActivity : AppCompatActivity() {
                 }
             )
             binding.chipTcpKa45.visibility = if (cfg.aetherTcpKeepaliveSecs == 45) View.VISIBLE else View.GONE
-            binding.tvPresetSummary.text = when (preset) {
-                EngineLabPreset.ECO -> "Eco: 32MiB Go cap, 1 core, 256 clients, 32KB HEV stack for max battery."
-                EngineLabPreset.BALANCED -> "Balanced: 48MiB Go cap, 2 cores, 512 clients, 80KB HEV stack (safe default)."
-                EngineLabPreset.TURBO -> "Turbo: 64MiB Go cap, 4 cores, 1024 clients, 80KB HEV stack for bulk media."
-                EngineLabPreset.CUSTOM -> "Custom: ${cfg.goMemLimit} Go • ${cfg.aetherMaxClients} clients • ${cfg.tunMtu} MTU • ${cfg.taskStackSize / 1024}KB stack"
-            }
+            binding.tvPresetSummary.text = cfg.formatEngineLabPresetSummary(preset)
         } finally {
             isBindingUi = prev
         }

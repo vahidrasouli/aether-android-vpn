@@ -1087,4 +1087,73 @@ class ConfigTesterTest {
         assertEquals(TesterStage.DONE, emitted.last().stage)
         assertEquals(20, emitted.last().completed)
     }
+
+    @Test
+    fun adaptiveStage1PingTimeoutRespectsFloorCapAndUserMax() {
+        // Fewer than 3 samples -> use upper cap (min(userMax, 4s)).
+        assertEquals(4_000L, ConfigTesterEngine.computeAdaptivePingTimeoutMs(listOf(100L, 120L), 4_000L))
+        assertEquals(4_000L, ConfigTesterEngine.computeAdaptivePingTimeoutMs(listOf(100L, 120L), 6_000L))
+        assertEquals(2_500L, ConfigTesterEngine.computeAdaptivePingTimeoutMs(listOf(100L, 120L), 2_500L))
+
+        // Fast RTTs -> clamped to 1.5s floor.
+        assertEquals(1_500L, ConfigTesterEngine.computeAdaptivePingTimeoutMs(listOf(80L, 100L, 120L, 150L), 4_000L))
+
+        // Moderate RTTs -> p90 * 3 + 500ms.
+        assertEquals(2_300L, ConfigTesterEngine.computeAdaptivePingTimeoutMs(listOf(200L, 300L, 600L), 4_000L))
+
+        // Slow RTTs -> capped at 4s even if user max is 8s.
+        assertEquals(4_000L, ConfigTesterEngine.computeAdaptivePingTimeoutMs(listOf(1500L, 1800L, 2000L), 8_000L))
+
+        // Respects user max below 1.5s floor.
+        assertEquals(1_000L, ConfigTesterEngine.computeAdaptivePingTimeoutMs(listOf(100L, 120L, 150L), 1_000L))
+    }
+
+    @Test
+    fun dedupeConfigsGroupsSameHostPortProtocolSniAndSharesResult() {
+        val state = SingBoxProfileStoreState()
+        val p1 = SingBoxProfile(
+            id = "p1",
+            name = "Sib 1",
+            protocol = "vless",
+            server = "cdn.example.com",
+            port = 443,
+            rawUriOrJson = "vless://11111111-2222-3333-4444-555555555555@cdn.example.com:443?type=ws&security=tls&sni=edge.example.com&path=/a#One"
+        )
+        val p2 = SingBoxProfile(
+            id = "p2",
+            name = "Sib 2",
+            protocol = "vless",
+            server = "cdn.example.com",
+            port = 443,
+            rawUriOrJson = "vless://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee@cdn.example.com:443?type=xhttp&security=tls&sni=edge.example.com&path=/b#Two"
+        )
+        val pDiffSni = SingBoxProfile(
+            id = "p3",
+            name = "Diff SNI",
+            protocol = "vless",
+            server = "cdn.example.com",
+            port = 443,
+            rawUriOrJson = "vless://11111111-2222-3333-4444-555555555555@cdn.example.com:443?type=ws&security=tls&sni=other.example.com#Three"
+        )
+
+        val deduped = ConfigTesterEngine.dedupeConfigs(listOf(p1, p2, pDiffSni), state)
+        assertEquals(2, deduped.uniqueItems.size)
+        assertEquals(1, deduped.duplicatesRemoved)
+
+        // Probed result for p1 must be shared with sibling p2.
+        val probeResults = listOf(
+            TesterResult(
+                profileId = "p1",
+                name = "Sib 1",
+                protocol = "vless",
+                outboundTag = "w0",
+                alive = true,
+                latencyMs = 142L
+            )
+        )
+        val (batch, _) = ConfigTesterEngine.mapResultsToProfileBatch(probeResults, listOf(p1, p2, pDiffSni), state)
+        assertEquals(142L, batch["p1"]?.first)
+        assertEquals(142L, batch["p2"]?.first)
+        assertNull(batch["p3"])
+    }
 }

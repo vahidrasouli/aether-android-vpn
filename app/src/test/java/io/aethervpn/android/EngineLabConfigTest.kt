@@ -167,4 +167,25 @@ class EngineLabConfigTest {
         assertTrue(yaml.contains("udp-read-write-timeout: 15000"))
         assertFalse(yaml.contains("mapdns:"))
     }
+
+    @Test
+    fun engineLabPresetSummaryListsExactGoBufferConnIdleKeepaliveHevAndMux() {
+        val eco = VpnConfig().applyEngineLabPreset(EngineLabPreset.ECO).formatEngineLabPresetSummary()
+        assertTrue(eco.contains("32MiB/1 core/GC 25%"))
+        assertTrue(eco.contains("32KB, connIdle 180s, KA 60s"))
+        assertTrue(eco.contains("32KB stack/128KB buf/256 sess"))
+        assertTrue(eco.contains("mux WS 4/xmux 4"))
+
+        val bal = VpnConfig().applyEngineLabPreset(EngineLabPreset.BALANCED).formatEngineLabPresetSummary()
+        assertTrue(bal.contains("48MiB/2 cores/GC 50%"))
+        assertTrue(bal.contains("64KB, connIdle 300s, KA 45s"))
+        assertTrue(bal.contains("80KB stack/192KB buf/384 sess"))
+        assertTrue(bal.contains("mux WS 8/xmux 8"))
+
+        val turbo = VpnConfig().applyEngineLabPreset(EngineLabPreset.TURBO).formatEngineLabPresetSummary()
+        assertTrue(turbo.contains("64MiB/4 cores/GC 100%"))
+        assertTrue(turbo.contains("128KB, connIdle 300s, KA 30s"))
+        assertTrue(turbo.contains("80KB stack/256KB buf/512 sess"))
+        assertTrue(turbo.contains("mux WS 8/xmux 16"))
+    }
 }

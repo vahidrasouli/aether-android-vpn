@@ -1740,4 +1740,148 @@ class SingBoxTuningTest {
         assertEquals("/api", header.getJSONObject("request").getJSONArray("path").getString(0))
         assertEquals("cdn.example.com", header.getJSONObject("request").getJSONObject("headers").getJSONArray("Host").getString(0))
     }
+
+    @Test
+    fun xrayPhase8DnsAndRoutingDomainStrategyPreservePrivateAndQuicRules() {
+        val uri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls&sni=example.com"
+        val root = JSONObject(XrayConfigBuilder.buildRuntimeConfig(uri).getOrThrow())
+
+        val dns = root.getJSONObject("dns")
+        assertEquals("UseIP", dns.getString("queryStrategy"))
+        assertFalse(dns.getBoolean("disableCache"))
+        assertTrue(dns.getBoolean("serveStale"))
+
+        val routing = root.getJSONObject("routing")
+        assertEquals("IPIfNonMatch", routing.getString("domainStrategy"))
+        val rules = routing.getJSONArray("rules")
+        assertEquals("block", rules.getJSONObject(0).getString("outboundTag"))
+        assertEquals("10.10.34.36/32", rules.getJSONObject(0).getJSONArray("ip").getString(0))
+        val privateRule = rules.getJSONObject(1)
+        assertEquals("direct", privateRule.getString("outboundTag"))
+        val privateIps = privateRule.getJSONArray("ip").toString()
+        assertTrue(privateIps.contains("192.168.0.0/16"))
+        assertTrue(privateIps.contains("10.0.0.0/8"))
+        assertTrue(privateIps.contains("172.16.0.0/12"))
+        assertTrue(privateIps.contains("127.0.0.0/8"))
+        val quicAllow = rules.getJSONObject(2)
+        assertEquals("udp", quicAllow.getString("network"))
+        assertEquals("443", quicAllow.getString("port"))
+        assertEquals("proxy", quicAllow.getString("outboundTag"))
+        val quicBlock = rules.getJSONObject(3)
+        assertEquals("udp", quicBlock.getString("network"))
+        assertEquals("443", quicBlock.getString("port"))
+        assertEquals("block", quicBlock.getString("outboundTag"))
+
+        // Raw JSON with explicit dns object is preserved.
+        val rawWithDns = """{"dns":{"queryStrategy":"UseIPv4","disableCache":true},"outbounds":[{"protocol":"vless","settings":{"address":"example.com","port":443,"id":"11111111-2222-3333-4444-555555555555"},"streamSettings":{"network":"tcp","security":"tls"}}]}"""
+        val rawBuilt = JSONObject(XrayConfigBuilder.buildRuntimeConfig(rawWithDns).getOrThrow())
+        assertEquals("UseIPv4", rawBuilt.getJSONObject("dns").getString("queryStrategy"))
+        assertTrue(rawBuilt.getJSONObject("dns").getBoolean("disableCache"))
+    }
+
+    @Test
+    fun xrayPhase8PacketEncodingAndTlsFingerprintDefaultsRespectUserAndRaw() {
+        // VLESS TLS without fp or packetEncoding -> defaults xudp + chrome.
+        val vlessDefault = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(
+                "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls&sni=example.com"
+            ).getOrThrow()
+        ).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("xudp", vlessDefault.getJSONObject("settings").getString("packetEncoding"))
+        assertEquals("chrome", vlessDefault.getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("fingerprint"))
+
+        // VLESS REALITY without fp -> defaults chrome; with user fp & packetEncoding -> respects both.
+        val vlessRealityDefault = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(
+                "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=reality&sni=www.example.com&pbk=AAAA&sid=01"
+            ).getOrThrow()
+        ).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("chrome", vlessRealityDefault.getJSONObject("streamSettings").getJSONObject("realitySettings").getString("fingerprint"))
+
+        val vlessCustom = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(
+                "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls&fp=firefox&packetEncoding=packet"
+            ).getOrThrow()
+        ).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("packet", vlessCustom.getJSONObject("settings").getString("packetEncoding"))
+        assertEquals("firefox", vlessCustom.getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("fingerprint"))
+
+        // VMess without packetEncoding/fp -> defaults xudp + chrome.
+        val vmessJson = """{"v":"2","ps":"t","add":"example.com","port":"443","id":"11111111-2222-3333-4444-555555555555","net":"ws","tls":"tls","sni":"example.com"}"""
+        val vmessUri = "vmess://" + java.util.Base64.getEncoder().encodeToString(vmessJson.toByteArray(Charsets.UTF_8))
+        val vmessOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(vmessUri).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("xudp", vmessOut.getJSONObject("settings").getString("packetEncoding"))
+        assertEquals("chrome", vmessOut.getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("fingerprint"))
+
+        // Raw JSON preserves explicit packetEncoding="none" and fingerprint="safari".
+        val rawCustom = """{"outbounds":[{"protocol":"vless","settings":{"address":"example.com","port":443,"id":"11111111-2222-3333-4444-555555555555","packetEncoding":"none"},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.com","fingerprint":"safari"}}}]}"""
+        val rawOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(rawCustom).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("none", rawOut.getJSONObject("settings").getString("packetEncoding"))
+        assertEquals("safari", rawOut.getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("fingerprint"))
+    }
+
+    @Test
+    fun xrayPhase8PresetMuxAndXmuxMatrixAndVisionExclusion() {
+        val wsUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=ws&security=tls&sni=example.com"
+        val xhttpUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=xhttp&mode=packet-up&security=tls&sni=example.com"
+        val visionUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=ws&security=tls&sni=example.com&flow=xtls-rprx-vision"
+
+        val matrix = listOf(
+            Triple(EngineLabPreset.ECO, 4, 4),
+            Triple(EngineLabPreset.BALANCED, 8, 8),
+            Triple(EngineLabPreset.TURBO, 8, 16)
+        )
+        for ((preset, expectedWs, expectedXmux) in matrix) {
+            val cfg = VpnConfig().applyEngineLabPreset(preset)
+            assertEquals(expectedWs, cfg.xrayWsMuxConcurrency)
+            assertEquals(expectedXmux, cfg.xrayXmuxMaxConcurrency)
+
+            val wsOut = JSONObject(
+                XrayConfigBuilder.buildRuntimeConfig(
+                    wsUri,
+                    policyBufferSizeKb = cfg.xrayPolicyBufferSizeKb,
+                    policyConnIdleSec = cfg.xrayPolicyConnIdleSec,
+                    tcpKeepAliveIntervalSec = cfg.xrayTcpKeepAliveIntervalSec,
+                    wsMuxConcurrency = cfg.xrayWsMuxConcurrency,
+                    xmuxMaxConcurrency = cfg.xrayXmuxMaxConcurrency
+                ).getOrThrow()
+            ).getJSONArray("outbounds").getJSONObject(0)
+            assertEquals(expectedWs, wsOut.getJSONObject("mux").getInt("concurrency"))
+
+            val xhttpOut = JSONObject(
+                XrayConfigBuilder.buildRuntimeConfig(
+                    xhttpUri,
+                    policyBufferSizeKb = cfg.xrayPolicyBufferSizeKb,
+                    policyConnIdleSec = cfg.xrayPolicyConnIdleSec,
+                    tcpKeepAliveIntervalSec = cfg.xrayTcpKeepAliveIntervalSec,
+                    wsMuxConcurrency = cfg.xrayWsMuxConcurrency,
+                    xmuxMaxConcurrency = cfg.xrayXmuxMaxConcurrency
+                ).getOrThrow()
+            ).getJSONArray("outbounds").getJSONObject(0)
+            assertEquals(
+                expectedXmux,
+                xhttpOut.getJSONObject("streamSettings").getJSONObject("xhttpSettings")
+                    .getJSONObject("xmux").getInt("maxConcurrency")
+            )
+        }
+
+        // Vision flow must never receive mux.
+        val visionOut = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(visionUri, wsMuxConcurrency = 8, xmuxMaxConcurrency = 16).getOrThrow()
+        ).getJSONArray("outbounds").getJSONObject(0)
+        assertFalse("vision flow must never get mux", visionOut.has("mux"))
+
+        // Raw JSON user mux/xmux must never be overridden.
+        val rawXhttp = """{"outbounds":[{"protocol":"vless","settings":{"address":"example.com","port":443,"id":"11111111-2222-3333-4444-555555555555"},"streamSettings":{"network":"xhttp","security":"tls","xhttpSettings":{"xmux":{"maxConcurrency":2}}}}]}"""
+        val rawXhttpOut = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(rawXhttp, xmuxMaxConcurrency = 16).getOrThrow()
+        ).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals(
+            2,
+            rawXhttpOut.getJSONObject("streamSettings").getJSONObject("xhttpSettings")
+                .getJSONObject("xmux").getInt("maxConcurrency")
+        )
+    }
 }

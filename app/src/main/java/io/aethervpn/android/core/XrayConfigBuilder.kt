@@ -61,7 +61,9 @@ object XrayConfigBuilder {
         dpiTuning: DpiEvasionTuningParams = DpiEvasionTuningParams.DEFAULT,
         policyBufferSizeKb: Int = DEFAULT_POLICY_BUFFER_SIZE_KB,
         policyConnIdleSec: Int = DEFAULT_POLICY_CONN_IDLE_SEC,
-        tcpKeepAliveIntervalSec: Int = DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC
+        tcpKeepAliveIntervalSec: Int = DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC,
+        wsMuxConcurrency: Int = DEFAULT_WS_MUX_CONCURRENCY,
+        xmuxMaxConcurrency: Int = DEFAULT_XMUX_MAX_CONCURRENCY
     ): Result<String> {
         val trimmed = rawUriOrJson.trim()
         if (trimmed.isEmpty()) {
@@ -91,7 +93,9 @@ object XrayConfigBuilder {
                 upstreamSocksPort = upstreamSocksPort,
                 policyBufferSizeKb = policyBufferSizeKb,
                 policyConnIdleSec = policyConnIdleSec,
-                tcpKeepAliveIntervalSec = tcpKeepAliveIntervalSec
+                tcpKeepAliveIntervalSec = tcpKeepAliveIntervalSec,
+                wsMuxConcurrency = wsMuxConcurrency,
+                xmuxMaxConcurrency = xmuxMaxConcurrency
             )
         }
 
@@ -106,7 +110,12 @@ object XrayConfigBuilder {
                 IllegalArgumentException("Chain mode is not supported for Hysteria2 (UDP/QUIC) in Xray-core v26.12.22")
             )
         }
-        applyConservativeTransportDefaults(proxyOutbound, tcpKeepAliveIntervalSec = tcpKeepAliveIntervalSec)
+        applyConservativeTransportDefaults(
+            proxyOutbound,
+            tcpKeepAliveIntervalSec = tcpKeepAliveIntervalSec,
+            wsMuxConcurrency = wsMuxConcurrency,
+            xmuxMaxConcurrency = xmuxMaxConcurrency
+        )
 
         val outbounds = JSONArray().apply {
             put(proxyOutbound)
@@ -150,10 +159,12 @@ object XrayConfigBuilder {
             )
             put("inbounds", JSONArray().put(defaultSocksInbound(listenPort)))
             put("outbounds", outbounds)
+            put("dns", defaultDns())
             put("policy", defaultPolicy(policyBufferSizeKb, policyConnIdleSec))
             put(
                 "routing",
                 JSONObject().apply {
+                    put("domainStrategy", DEFAULT_ROUTING_DOMAIN_STRATEGY)
                     put(
                         "rules",
                         JSONArray()
@@ -337,6 +348,8 @@ object XrayConfigBuilder {
             } else {
                 sockopt.remove(SOCKOPT_DPI_EVASION_KEY)
             }
+            applyDefaultPacketEncoding(outbound)
+            applyDefaultTlsFingerprint(outbound)
             applyConservativeTransportDefaults(outbound, isRawJson = trimmed.startsWith("{"))
         }
         return Result.success(outbound)
@@ -379,7 +392,12 @@ object XrayConfigBuilder {
         rawUriOrJson = rawUriOrJson,
         logLevel = config.sbLogLevel,
         dpiEvasion = dialDesync,
-        dpiTuning = config.dpiEvasionTuningParams()
+        dpiTuning = config.dpiEvasionTuningParams(),
+        policyBufferSizeKb = config.xrayPolicyBufferSizeKb,
+        policyConnIdleSec = config.xrayPolicyConnIdleSec,
+        tcpKeepAliveIntervalSec = config.xrayTcpKeepAliveIntervalSec,
+        wsMuxConcurrency = config.xrayWsMuxConcurrency,
+        xmuxMaxConcurrency = config.xrayXmuxMaxConcurrency
     )
 
     private fun parseUriToOutbound(uriStr: String, dpiSpec: String?): Result<JSONObject> =
@@ -481,6 +499,7 @@ object XrayConfigBuilder {
             put("port", port)
             put("id", uuid)
             put("encryption", params["encryption"]?.ifBlank { "none" } ?: "none")
+            put("packetEncoding", params["packetEncoding"]?.trim()?.ifBlank { null } ?: DEFAULT_PACKET_ENCODING)
             val flow = params["flow"]?.trim().orEmpty()
             if (flow.isNotEmpty()) put("flow", flow)
         }
@@ -559,6 +578,7 @@ object XrayConfigBuilder {
             put("port", port)
             put("id", id)
             put("security", scy)
+            put("packetEncoding", obj.optString("packetEncoding").trim().ifBlank { null } ?: DEFAULT_PACKET_ENCODING)
             if (alterId > 0) put("alterId", alterId)
         }
 
@@ -673,7 +693,7 @@ object XrayConfigBuilder {
         val sni = params["sni"]?.trim().orEmpty().ifBlank {
             params["host"]?.trim().orEmpty().ifBlank { fallbackHost }
         }
-        val fp = params["fp"]?.trim().orEmpty()
+        val fp = params["fp"]?.trim().orEmpty().ifBlank { DEFAULT_TLS_FINGERPRINT }
         val alpnRaw = params["alpn"]?.trim().orEmpty()
 
         return JSONObject().apply {
@@ -684,7 +704,7 @@ object XrayConfigBuilder {
                 "tls" -> {
                     val tlsSettings = JSONObject().apply {
                         if (sni.isNotEmpty()) put("serverName", sni)
-                        if (fp.isNotEmpty()) put("fingerprint", fp)
+                        put("fingerprint", fp)
                         if (alpnRaw.isNotEmpty()) {
                             val alpnArray = JSONArray()
                             alpnRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach {
@@ -699,7 +719,7 @@ object XrayConfigBuilder {
                 "reality" -> {
                     val realitySettings = JSONObject().apply {
                         if (sni.isNotEmpty()) put("serverName", sni)
-                        if (fp.isNotEmpty()) put("fingerprint", fp)
+                        put("fingerprint", fp)
                         params["pbk"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("publicKey", it) }
                         params["sid"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("shortId", it) }
                         params["spx"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("spiderX", it) }
@@ -788,7 +808,9 @@ object XrayConfigBuilder {
         upstreamSocksPort: Int? = null,
         policyBufferSizeKb: Int = DEFAULT_POLICY_BUFFER_SIZE_KB,
         policyConnIdleSec: Int = DEFAULT_POLICY_CONN_IDLE_SEC,
-        tcpKeepAliveIntervalSec: Int = DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC
+        tcpKeepAliveIntervalSec: Int = DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC,
+        wsMuxConcurrency: Int = DEFAULT_WS_MUX_CONCURRENCY,
+        xmuxMaxConcurrency: Int = DEFAULT_XMUX_MAX_CONCURRENCY
     ): Result<String> = runCatching {
         val isChainMode = upstreamSocksPort != null && upstreamSocksPort in 1..65535
         val root = JSONObject(rawJson)
@@ -841,7 +863,15 @@ object XrayConfigBuilder {
                 }
             }
         }
-        applyConservativeTransportDefaults(primary, isRawJson = true, tcpKeepAliveIntervalSec = tcpKeepAliveIntervalSec)
+        applyDefaultPacketEncoding(primary)
+        applyDefaultTlsFingerprint(primary)
+        applyConservativeTransportDefaults(
+            primary,
+            isRawJson = true,
+            tcpKeepAliveIntervalSec = tcpKeepAliveIntervalSec,
+            wsMuxConcurrency = wsMuxConcurrency,
+            xmuxMaxConcurrency = xmuxMaxConcurrency
+        )
 
         if (isChainMode) {
             // Remove any pre-existing upstream-chain outbound before appending ours.
@@ -857,6 +887,9 @@ object XrayConfigBuilder {
             root.put("outbounds", rebuiltOutbounds)
         }
 
+        if (!root.has("dns")) {
+            root.put("dns", defaultDns())
+        }
         if (!root.has("policy")) {
             root.put("policy", defaultPolicy(policyBufferSizeKb, policyConnIdleSec))
         }
@@ -960,27 +993,60 @@ object XrayConfigBuilder {
         )
     }
 
+    private fun defaultDns(): JSONObject = JSONObject().apply {
+        put("queryStrategy", DEFAULT_DNS_QUERY_STRATEGY)
+        put("disableCache", false)
+        put("serveStale", true)
+    }
+
+    private fun applyDefaultPacketEncoding(outbound: JSONObject) {
+        val protocol = outbound.optString("protocol").trim().lowercase(Locale.US)
+        if (protocol != "vless" && protocol != "vmess") return
+        val settings = outbound.optJSONObject("settings") ?: return
+        if (!settings.has("packetEncoding")) {
+            settings.put("packetEncoding", DEFAULT_PACKET_ENCODING)
+        }
+    }
+
+    private fun applyDefaultTlsFingerprint(outbound: JSONObject) {
+        if (isHysteriaOutbound(outbound)) return
+        val stream = outbound.optJSONObject("streamSettings") ?: return
+        stream.optJSONObject("tlsSettings")?.let { tls ->
+            if (tls.optString("fingerprint").trim().isEmpty()) {
+                tls.put("fingerprint", DEFAULT_TLS_FINGERPRINT)
+            }
+        }
+        stream.optJSONObject("realitySettings")?.let { reality ->
+            if (reality.optString("fingerprint").trim().isEmpty()) {
+                reality.put("fingerprint", DEFAULT_TLS_FINGERPRINT)
+            }
+        }
+    }
+
     private fun applyConservativeTransportDefaults(
         outbound: JSONObject,
         isRawJson: Boolean = false,
-        tcpKeepAliveIntervalSec: Int = DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC
+        tcpKeepAliveIntervalSec: Int = DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC,
+        wsMuxConcurrency: Int = DEFAULT_WS_MUX_CONCURRENCY,
+        xmuxMaxConcurrency: Int = DEFAULT_XMUX_MAX_CONCURRENCY
     ) {
         if (isHysteriaOutbound(outbound)) return
         val streamSettings = outbound.optJSONObject("streamSettings") ?: return
         val network = streamSettings.optString("network").trim().lowercase(Locale.US)
+        val hasVision = hasVisionFlow(outbound)
         when (network) {
             "xhttp", "splithttp" -> {
                 val xhttpSettings = streamSettings.optJSONObject("xhttpSettings") ?: JSONObject().also {
                     streamSettings.put("xhttpSettings", it)
                 }
                 val hasExtraXmux = xhttpSettings.optJSONObject("extra")?.has("xmux") == true
-                if (!xhttpSettings.has("xmux") && !hasExtraXmux) {
-                    xhttpSettings.put("xmux", defaultXhttpXmux())
+                if (!xhttpSettings.has("xmux") && !hasExtraXmux && !hasVision) {
+                    xhttpSettings.put("xmux", defaultXhttpXmux(xmuxMaxConcurrency))
                 }
             }
             "ws" -> {
-                if (!isRawJson && !outbound.has("mux") && !hasVisionFlow(outbound)) {
-                    outbound.put("mux", defaultWsMux())
+                if (!isRawJson && !outbound.has("mux") && !hasVision) {
+                    outbound.put("mux", defaultWsMux(wsMuxConcurrency))
                 }
             }
         }
@@ -992,19 +1058,23 @@ object XrayConfigBuilder {
         }
     }
 
-    private fun defaultXhttpXmux(): JSONObject = JSONObject().apply {
-        put("maxConcurrency", DEFAULT_XMUX_MAX_CONCURRENCY)
+    private fun defaultXhttpXmux(maxConcurrency: Int = DEFAULT_XMUX_MAX_CONCURRENCY): JSONObject = JSONObject().apply {
+        put("maxConcurrency", maxConcurrency.coerceIn(1, 64))
         put("cMaxReuseTimes", DEFAULT_XMUX_C_MAX_REUSE_TIMES)
         put("hMaxRequestTimes", DEFAULT_XMUX_H_MAX_REQUEST_TIMES)
         put("hMaxReusableSecs", DEFAULT_XMUX_H_MAX_REUSABLE_SECS)
         put("hKeepAlivePeriod", DEFAULT_XMUX_H_KEEP_ALIVE_PERIOD)
     }
 
-    private fun defaultWsMux(): JSONObject = JSONObject().apply {
+    private fun defaultWsMux(concurrency: Int = DEFAULT_WS_MUX_CONCURRENCY): JSONObject = JSONObject().apply {
         put("enabled", true)
-        put("concurrency", DEFAULT_WS_MUX_CONCURRENCY)
+        put("concurrency", concurrency.coerceIn(1, 64))
     }
 
+    const val DEFAULT_DNS_QUERY_STRATEGY = "UseIP"
+    const val DEFAULT_ROUTING_DOMAIN_STRATEGY = "IPIfNonMatch"
+    const val DEFAULT_PACKET_ENCODING = "xudp"
+    const val DEFAULT_TLS_FINGERPRINT = "chrome"
     const val DEFAULT_POLICY_BUFFER_SIZE_KB = 64
     const val DEFAULT_POLICY_HANDSHAKE_SEC = 6
     const val DEFAULT_POLICY_CONN_IDLE_SEC = 300

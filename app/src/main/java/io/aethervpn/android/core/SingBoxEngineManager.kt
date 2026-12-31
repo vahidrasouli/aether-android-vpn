@@ -133,7 +133,9 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             dpiTuning = config.dpiEvasionTuningParams(),
             policyBufferSizeKb = config.xrayPolicyBufferSizeKb,
             policyConnIdleSec = config.xrayPolicyConnIdleSec,
-            tcpKeepAliveIntervalSec = config.xrayTcpKeepAliveIntervalSec
+            tcpKeepAliveIntervalSec = config.xrayTcpKeepAliveIntervalSec,
+            wsMuxConcurrency = config.xrayWsMuxConcurrency,
+            xmuxMaxConcurrency = config.xrayXmuxMaxConcurrency
         )
         if (runtimeJsonResult.isFailure) {
             return Result.failure(
@@ -719,7 +721,9 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                         dpiTuning = config.dpiEvasionTuningParams(),
                         policyBufferSizeKb = config.xrayPolicyBufferSizeKb,
                         policyConnIdleSec = config.xrayPolicyConnIdleSec,
-                        tcpKeepAliveIntervalSec = config.xrayTcpKeepAliveIntervalSec
+                        tcpKeepAliveIntervalSec = config.xrayTcpKeepAliveIntervalSec,
+                        wsMuxConcurrency = config.xrayWsMuxConcurrency,
+                        xmuxMaxConcurrency = config.xrayXmuxMaxConcurrency
                     ).getOrThrow()
                 },
                 timeoutMs = timeoutMs,

@@ -286,6 +286,8 @@ data class VpnConfig(
     val xrayPolicyBufferSizeKb: Int = DEFAULT_XRAY_POLICY_BUFFER_SIZE_KB,
     val xrayPolicyConnIdleSec: Int = DEFAULT_XRAY_POLICY_CONN_IDLE_SEC,
     val xrayTcpKeepAliveIntervalSec: Int = DEFAULT_XRAY_TCP_KEEP_ALIVE_INTERVAL_SEC,
+    val xrayWsMuxConcurrency: Int = DEFAULT_XRAY_WS_MUX_CONCURRENCY,
+    val xrayXmuxMaxConcurrency: Int = DEFAULT_XRAY_XMUX_MAX_CONCURRENCY,
     val hevMaxSessionCount: Int = DEFAULT_HEV_MAX_SESSION_COUNT,
     val hevTcpBufferSizeBytes: Int = DEFAULT_HEV_TCP_BUFFER_SIZE_BYTES,
     // Xray integration (Phase 1 & Phase 2 multi-hop chaining)
@@ -411,6 +413,8 @@ data class VpnConfig(
             xrayPolicyBufferSizeKb = 32,
             xrayPolicyConnIdleSec = 180,
             xrayTcpKeepAliveIntervalSec = 60,
+            xrayWsMuxConcurrency = 4,
+            xrayXmuxMaxConcurrency = 4,
             hevMaxSessionCount = 256,
             hevTcpBufferSizeBytes = 131072
         )
@@ -429,6 +433,8 @@ data class VpnConfig(
             xrayPolicyBufferSizeKb = 64,
             xrayPolicyConnIdleSec = 300,
             xrayTcpKeepAliveIntervalSec = 45,
+            xrayWsMuxConcurrency = 8,
+            xrayXmuxMaxConcurrency = 8,
             hevMaxSessionCount = 384,
             hevTcpBufferSizeBytes = 196608
         )
@@ -447,11 +453,24 @@ data class VpnConfig(
             xrayPolicyBufferSizeKb = 128,
             xrayPolicyConnIdleSec = 300,
             xrayTcpKeepAliveIntervalSec = 30,
+            xrayWsMuxConcurrency = 8,
+            xrayXmuxMaxConcurrency = 16,
             hevMaxSessionCount = 512,
             hevTcpBufferSizeBytes = 262144
         )
 
         EngineLabPreset.CUSTOM -> this
+    }
+
+    fun formatEngineLabPresetSummary(preset: EngineLabPreset = detectEngineLabPreset()): String = when (preset) {
+        EngineLabPreset.ECO ->
+            "Eco: Go 32MiB/1 core/GC 25% • Xray buf 32KB, connIdle 180s, KA 60s • HEV 32KB stack/128KB buf/256 sess • mux WS 4/xmux 4 • Aether 256 clients"
+        EngineLabPreset.BALANCED ->
+            "Balanced: Go 48MiB/2 cores/GC 50% • Xray buf 64KB, connIdle 300s, KA 45s • HEV 80KB stack/192KB buf/384 sess • mux WS 8/xmux 8 • Aether 512 clients"
+        EngineLabPreset.TURBO ->
+            "Turbo: Go 64MiB/4 cores/GC 100% • Xray buf 128KB, connIdle 300s, KA 30s • HEV 80KB stack/256KB buf/512 sess • mux WS 8/xmux 16 • Aether 1024 clients"
+        EngineLabPreset.CUSTOM ->
+            "Custom: Go $goMemLimit/$goMaxProcs/GC $goGc% • Xray buf ${xrayPolicyBufferSizeKb}KB, connIdle ${xrayPolicyConnIdleSec}s, KA ${xrayTcpKeepAliveIntervalSec}s • HEV ${taskStackSize / 1024}KB/${hevTcpBufferSizeBytes / 1024}KB/$hevMaxSessionCount • mux WS $xrayWsMuxConcurrency/xmux $xrayXmuxMaxConcurrency"
     }
 
     fun resetEngineLabDefaults(): VpnConfig = applyEngineLabPreset(EngineLabPreset.BALANCED).copy(
@@ -739,6 +758,8 @@ data class VpnConfig(
         const val DEFAULT_XRAY_POLICY_BUFFER_SIZE_KB = 64
         const val DEFAULT_XRAY_POLICY_CONN_IDLE_SEC = 300
         const val DEFAULT_XRAY_TCP_KEEP_ALIVE_INTERVAL_SEC = 45
+        const val DEFAULT_XRAY_WS_MUX_CONCURRENCY = 8
+        const val DEFAULT_XRAY_XMUX_MAX_CONCURRENCY = 8
         const val DEFAULT_HEV_MAX_SESSION_COUNT = 384
         const val DEFAULT_HEV_TCP_BUFFER_SIZE_BYTES = 196608
         const val SING_BOX_ONLY_TUN_MTU = 1500
@@ -973,6 +994,10 @@ data class VpnConfig(
                     .coerceIn(30, 1800),
                 xrayTcpKeepAliveIntervalSec = p.getInt("xray_tcp_keep_alive_interval_sec", DEFAULT_XRAY_TCP_KEEP_ALIVE_INTERVAL_SEC)
                     .coerceIn(0, 300),
+                xrayWsMuxConcurrency = p.getInt("xray_ws_mux_concurrency", DEFAULT_XRAY_WS_MUX_CONCURRENCY)
+                    .coerceIn(1, 64),
+                xrayXmuxMaxConcurrency = p.getInt("xray_xmux_max_concurrency", DEFAULT_XRAY_XMUX_MAX_CONCURRENCY)
+                    .coerceIn(1, 64),
                 hevMaxSessionCount = p.getInt("hev_max_session_count", DEFAULT_HEV_MAX_SESSION_COUNT)
                     .coerceIn(64, 2048),
                 hevTcpBufferSizeBytes = p.getInt("hev_tcp_buffer_size_bytes", DEFAULT_HEV_TCP_BUFFER_SIZE_BYTES)
@@ -1079,6 +1104,8 @@ data class VpnConfig(
                 .putInt("xray_policy_buffer_size_kb", config.xrayPolicyBufferSizeKb.coerceIn(16, 512))
                 .putInt("xray_policy_conn_idle_sec", config.xrayPolicyConnIdleSec.coerceIn(30, 1800))
                 .putInt("xray_tcp_keep_alive_interval_sec", config.xrayTcpKeepAliveIntervalSec.coerceIn(0, 300))
+                .putInt("xray_ws_mux_concurrency", config.xrayWsMuxConcurrency.coerceIn(1, 64))
+                .putInt("xray_xmux_max_concurrency", config.xrayXmuxMaxConcurrency.coerceIn(1, 64))
                 .putInt("hev_max_session_count", config.hevMaxSessionCount.coerceIn(64, 2048))
                 .putInt("hev_tcp_buffer_size_bytes", config.hevTcpBufferSizeBytes.coerceIn(65536, 1048576))
                 .putBoolean("sing_box_enabled", config.singBoxEnabled)
