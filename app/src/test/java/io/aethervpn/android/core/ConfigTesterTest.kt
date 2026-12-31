@@ -1098,8 +1098,14 @@ class ConfigTesterTest {
         // Fast RTTs -> clamped to 1.5s floor.
         assertEquals(1_500L, ConfigTesterEngine.computeAdaptivePingTimeoutMs(listOf(80L, 100L, 120L, 150L), 4_000L))
 
-        // Moderate RTTs -> p90 * 3 + 500ms.
-        assertEquals(2_300L, ConfigTesterEngine.computeAdaptivePingTimeoutMs(listOf(200L, 300L, 600L), 4_000L))
+        // Moderate RTTs -> p90 * 3 + 500ms (with 10 samples, p90 index 8 = 600ms -> 2300ms).
+        assertEquals(
+            2_300L,
+            ConfigTesterEngine.computeAdaptivePingTimeoutMs(
+                listOf(200L, 250L, 300L, 350L, 400L, 450L, 500L, 550L, 600L, 700L),
+                4_000L
+            )
+        )
 
         // Slow RTTs -> capped at 4s even if user max is 8s.
         assertEquals(4_000L, ConfigTesterEngine.computeAdaptivePingTimeoutMs(listOf(1500L, 1800L, 2000L), 8_000L))
