@@ -648,7 +648,9 @@ class PersistentXrayApiClient(
         runCatching { r?.close() }
         if (p != null) {
             runCatching {
-                if (!p.waitFor(200, TimeUnit.MILLISECONDS)) {
+                if (!sendQuit) {
+                    p.destroyForcibly()
+                } else if (!p.waitFor(200, TimeUnit.MILLISECONDS)) {
                     p.destroyForcibly()
                 }
             }
