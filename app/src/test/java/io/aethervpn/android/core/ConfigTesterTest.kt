@@ -523,4 +523,174 @@ class ConfigTesterTest {
         assertEquals(1, fallbackAdded.get())
         assertEquals(1, fallbackRemoved.get())
     }
+
+    @Test
+    fun sendTimeoutUnblocksKillsHungProcessAndFallsBack() = runBlocking {
+        val destroyed = AtomicBoolean(false)
+        val fallbackAdded = AtomicInteger(0)
+        val latch = java.util.concurrent.CountDownLatch(1)
+
+        val hungProc = object : Process() {
+            private val out = java.io.ByteArrayOutputStream()
+            private val inp = object : java.io.InputStream() {
+                override fun read(): Int {
+                    // Block until destroy() counts down latch
+                    latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                    return -1
+                }
+            }
+            private val err = java.io.ByteArrayInputStream(ByteArray(0))
+            override fun getOutputStream(): java.io.OutputStream = out
+            override fun getInputStream(): java.io.InputStream = inp
+            override fun getErrorStream(): java.io.InputStream = err
+            override fun waitFor(): Int = 0
+            override fun waitFor(timeout: Long, unit: java.util.concurrent.TimeUnit): Boolean = true
+            override fun exitValue(): Int = 0
+            override fun destroy() {
+                destroyed.set(true)
+                latch.countDown()
+            }
+            override fun destroyForcibly(): Process {
+                destroyed.set(true)
+                latch.countDown()
+                return this
+            }
+            override fun isAlive(): Boolean = !destroyed.get()
+        }
+
+        val client = PersistentXrayApiClient(
+            xrayBinary = java.io.File("unused"),
+            workDir = java.io.File(System.getProperty("java.io.tmpdir")),
+            fallbackClient = object : XrayApiClient {
+                override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun addOutboundsBatch(apiPort: Int, outboundJsons: List<String>, timeoutSec: Int): Result<Unit> {
+                    fallbackAdded.addAndGet(outboundJsons.size)
+                    return Result.success(Unit)
+                }
+                override suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeRouteRule(apiPort: Int, ruleTag: String, timeoutSec: Int) = Result.success(Unit)
+            },
+            processStarter = { hungProc }
+        )
+
+        val startMs = System.currentTimeMillis()
+        client.use {
+            val res = it.addOutboundsBatch(19999, listOf("""{"tag":"w0"}"""), 1)
+            assertTrue("Fallback must succeed after ping timeout", res.isSuccess)
+        }
+        val elapsedMs = System.currentTimeMillis() - startMs
+        assertTrue("Hung process must be destroyed on timeout", destroyed.get())
+        assertTrue("Timeout must unblock promptly, took ${elapsedMs}ms", elapsedMs < 4_500L)
+        assertTrue(client.usingFallback)
+        assertTrue(client.firstFailureReason?.contains("timeout", ignoreCase = true) == true)
+        assertEquals(1, fallbackAdded.get())
+    }
+
+    @Test
+    fun partialBatchKeepsHealthyConfigsAliveAndNeverReadds() = runBlocking {
+        val addCounts = ConcurrentHashMap<String, AtomicInteger>()
+        val activeOutbounds = ConcurrentHashMap.newKeySet<String>()
+        val items = (1..3).map { i ->
+            TesterConfigItem("p$i", "S$i", "VLESS", sampleVless("h$i.example.com"), "k$i")
+        }
+        val runner = ConfigTesterRunner(
+            hostLifecycle = object : TesterHostLifecycle {
+                override suspend fun startHost(apiPort: Int, workerPorts: List<Int>, logLevel: String, gcPercent: Int) =
+                    Result.success(Unit)
+                override fun stopHost() = Unit
+            },
+            apiClient = object : XrayApiClient {
+                override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int): Result<Unit> {
+                    val tag = JSONObject(outboundJson).getString("tag")
+                    addCounts.computeIfAbsent(tag) { AtomicInteger(0) }.incrementAndGet()
+                    activeOutbounds.add(tag)
+                    return Result.success(Unit)
+                }
+                override suspend fun addOutboundsBatchDetailed(
+                    apiPort: Int,
+                    outboundJsons: List<String>,
+                    timeoutSec: Int
+                ): BatchApiResult {
+                    val itemResults = outboundJsons.mapIndexed { idx, j ->
+                        val tag = JSONObject(j).getString("tag")
+                        addCounts.computeIfAbsent(tag) { AtomicInteger(0) }.incrementAndGet()
+                        if (idx == 1) {
+                            BatchItemResult(index = idx, tag = tag, ok = false, error = "invalid outbound")
+                        } else {
+                            activeOutbounds.add(tag)
+                            BatchItemResult(index = idx, tag = tag, ok = true)
+                        }
+                    }
+                    return BatchApiResult(allOk = false, items = itemResults, error = "invalid outbound")
+                }
+                override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int): Result<Unit> {
+                    activeOutbounds.remove(outboundTag)
+                    return Result.success(Unit)
+                }
+                override suspend fun removeOutboundsBatch(apiPort: Int, outboundTags: List<String>, timeoutSec: Int): Result<Unit> {
+                    outboundTags.forEach { activeOutbounds.remove(it) }
+                    return Result.success(Unit)
+                }
+                override suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeRouteRule(apiPort: Int, ruleTag: String, timeoutSec: Int) = Result.success(Unit)
+            },
+            probeDriver = object : TesterProbeDriver {
+                override suspend fun probeLatency(socksPort: Int, testUrl: String, timeoutMs: Long) = Result.success(55L)
+                override suspend fun probeSpeed(socksPort: Int, speedTestUrl: String, timeoutMs: Long, maxBytes: Long) =
+                    Result.success(SpeedProbeResult(1024, 100L, 10L))
+            },
+            portAllocator = { n -> Result.success((22300 until 22300 + n).toList()) }
+        )
+
+        val outcome = runner.run(items, TesterOptions(maxWorkers = 3, speedTopK = 0))
+        assertEquals("Healthy configs must stay alive", 2, outcome.results.count { it.alive })
+        assertEquals("Failed index must be marked dead", 1, outcome.results.count { !it.alive })
+        assertTrue("No leaked outbounds: $activeOutbounds", activeOutbounds.isEmpty())
+        // Every tag must have been added EXACTLY ONCE (no duplicate re-add!).
+        for ((tag, count) in addCounts) {
+            assertEquals("Tag $tag must never be re-added", 1, count.get())
+        }
+    }
+
+    @Test
+    fun stderrFloodDoesNotDeadlockAndCapsRingBuffer() = runBlocking {
+        val flood = (1..200).joinToString("\n") { "stderr noise line $it " + "x".repeat(120) } + "\n"
+        val destroyed = AtomicBoolean(false)
+        val responses = """
+            {"id":1,"ok":true}
+            {"id":2,"ok":true,"count":1,"results":[{"index":0,"tag":"w0","ok":true}]}
+            {"id":3,"ok":true}
+        """.trimIndent() + "\n"
+
+        val noisyProc = object : Process() {
+            private val out = java.io.ByteArrayOutputStream()
+            private val inp = java.io.ByteArrayInputStream(responses.toByteArray(Charsets.UTF_8))
+            private val err = java.io.ByteArrayInputStream(flood.toByteArray(Charsets.UTF_8))
+            override fun getOutputStream(): java.io.OutputStream = out
+            override fun getInputStream(): java.io.InputStream = inp
+            override fun getErrorStream(): java.io.InputStream = err
+            override fun waitFor(): Int = 0
+            override fun waitFor(timeout: Long, unit: java.util.concurrent.TimeUnit): Boolean = true
+            override fun exitValue(): Int = 0
+            override fun destroy() { destroyed.set(true) }
+            override fun destroyForcibly(): Process { destroyed.set(true); return this }
+            override fun isAlive(): Boolean = !destroyed.get()
+        }
+
+        val client = PersistentXrayApiClient(
+            xrayBinary = java.io.File("unused"),
+            workDir = java.io.File(System.getProperty("java.io.tmpdir")),
+            processStarter = { noisyProc }
+        )
+        client.use {
+            val res = it.addOutboundsBatchDetailed(19999, listOf("""{"tag":"w0"}"""), 2)
+            assertTrue("Stderr flood must not block stdout response", res.allOk)
+            delay(50L)
+            assertTrue(
+                "Stderr ring buffer must stay capped at <= ${PersistentXrayApiClient.MAX_STDERR_LINES}",
+                it.recentStderrLines().size <= PersistentXrayApiClient.MAX_STDERR_LINES
+            )
+        }
+    }
 }

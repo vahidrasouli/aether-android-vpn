@@ -89,8 +89,14 @@ func TestAPILoopRoundTripIsolationAndQuit(t *testing.T) {
 	if r2.OK || r2.Count != 2 || len(r2.Errors) != 1 || r2.ID != 2 {
 		t.Fatalf("expected partial ado failure isolating bad outbound, got %+v", r2)
 	}
+	if len(r2.Results) != 3 || !r2.Results[0].OK || r2.Results[1].OK || !r2.Results[2].OK {
+		t.Fatalf("expected per-index ado results [true, false, true], got %+v", r2.Results)
+	}
 	if r3.OK || r3.Count != 2 || len(r3.Errors) != 1 || r3.ID != 3 {
 		t.Fatalf("expected partial rmo failure isolating missing tag, got %+v", r3)
+	}
+	if len(r3.Results) != 3 || !r3.Results[0].OK || r3.Results[1].OK || !r3.Results[2].OK {
+		t.Fatalf("expected per-index rmo results [true, false, true], got %+v", r3.Results)
 	}
 	if !r4.OK || r4.ID != 4 {
 		t.Fatalf("unexpected quit response: %+v", r4)

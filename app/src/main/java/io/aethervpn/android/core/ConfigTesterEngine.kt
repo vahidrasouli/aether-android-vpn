@@ -184,6 +184,19 @@ class AndroidThermalGuard(private val context: android.content.Context) : Therma
     }
 }
 
+data class BatchItemResult(
+    val index: Int,
+    val tag: String = "",
+    val ok: Boolean,
+    val error: String? = null
+)
+
+data class BatchApiResult(
+    val allOk: Boolean,
+    val items: List<BatchItemResult>,
+    val error: String? = null
+)
+
 /**
  * Abstraction over Xray's gRPC HandlerService API calls so unit tests
  * can verify batching, tag lifecycle, timeouts, isolation, and leak-free cleanup.
@@ -197,6 +210,22 @@ interface XrayApiClient {
             if (r.isFailure) return r
         }
         return Result.success(Unit)
+    }
+    suspend fun addOutboundsBatchDetailed(
+        apiPort: Int,
+        outboundJsons: List<String>,
+        timeoutSec: Int
+    ): BatchApiResult {
+        val res = addOutboundsBatch(apiPort, outboundJsons, timeoutSec)
+        return if (res.isSuccess) {
+            BatchApiResult(
+                allOk = true,
+                items = outboundJsons.indices.map { BatchItemResult(index = it, ok = true) }
+            )
+        } else {
+            val err = res.exceptionOrNull()?.message ?: "AddOutboundsBatch failed"
+            BatchApiResult(allOk = false, items = emptyList(), error = err)
+        }
     }
     suspend fun removeOutboundsBatch(apiPort: Int, outboundTags: List<String>, timeoutSec: Int): Result<Unit> {
         var firstErr: Throwable? = null
@@ -228,6 +257,7 @@ interface TesterHostLifecycle {
         gcPercent: Int = ConfigTesterEngine.DEFAULT_GC_PERCENT
     ): Result<Unit>
     fun stopHost()
+    fun recentLogs(): List<String> = emptyList()
 }
 
 /**
@@ -284,16 +314,29 @@ class PersistentXrayApiClient(
     private val fallbackClient: XrayApiClient = CliXrayApiClient(xrayBinary, workDir),
     private val processStarter: (apiPort: Int) -> Process = { apiPort ->
         workDir.mkdirs()
-        ProcessBuilder(xrayBinary.absolutePath, "api-loop", "127.0.0.1:$apiPort")
+        val pb = ProcessBuilder(xrayBinary.absolutePath, "api-loop", "127.0.0.1:$apiPort")
             .directory(workDir)
             .redirectErrorStream(false)
-            .start()
+        pb.environment().apply {
+            remove(DialDesyncConfig.ENV_VAR)
+            remove(XrayConfigBuilder.DPI_EVASION_ENV_VAR)
+            put("GOMEMLIMIT", "24MiB")
+            put("GOMAXPROCS", "1")
+            put("GOGC", "25")
+            put(SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR, SingBoxEngineManager.normalizeDpiLogLevel(SingBoxEngineManager.dpiLogLevel))
+        }
+        pb.start()
     }
 ) : XrayApiClient, java.io.Closeable {
 
     private val mutex = kotlinx.coroutines.sync.Mutex()
     private val nextId = AtomicLong(1L)
     private val spawns = AtomicInteger(0)
+    private val closing = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "xray-api-loop-io").apply { isDaemon = true }
+    }
+    private val stderrLines = ArrayDeque<String>()
 
     val spawnCount: Int get() = spawns.get()
 
@@ -303,6 +346,8 @@ class PersistentXrayApiClient(
     private var writer: java.io.BufferedWriter? = null
     @Volatile
     private var reader: BufferedReader? = null
+    @Volatile
+    private var stderrThread: Thread? = null
     @Volatile
     private var activePort: Int = -1
     @Volatile
@@ -315,6 +360,34 @@ class PersistentXrayApiClient(
     val usingFallback: Boolean get() = useFallback
     val firstFailureReason: String? get() = firstErr ?: fallbackReason
 
+    fun recentStderrLines(): List<String> = synchronized(stderrLines) { stderrLines.toList() }
+
+    private fun startStderrDrainer(proc: Process) {
+        val t = Thread({
+            runCatching {
+                BufferedReader(InputStreamReader(proc.errorStream, Charsets.UTF_8)).use { errReader ->
+                    var line = errReader.readLine()
+                    while (line != null) {
+                        val trimmed = line.trim()
+                        if (trimmed.isNotEmpty()) {
+                            synchronized(stderrLines) {
+                                if (stderrLines.size >= MAX_STDERR_LINES) {
+                                    stderrLines.removeFirst()
+                                }
+                                stderrLines.addLast(trimmed.take(240))
+                            }
+                        }
+                        line = errReader.readLine()
+                    }
+                }
+            }
+        }, "xray-api-loop-stderr").apply {
+            isDaemon = true
+            start()
+        }
+        stderrThread = t
+    }
+
     private fun recordFirstFailure(reason: String) {
         if (firstErr == null && reason.isNotBlank()) {
             firstErr = reason
@@ -322,7 +395,7 @@ class PersistentXrayApiClient(
     }
 
     private fun ensureStartedLocked(apiPort: Int, timeoutSec: Int): Boolean {
-        if (useFallback) return false
+        if (useFallback || closing.get()) return false
         val proc = process
         if (proc != null && proc.isAlive && activePort == apiPort && writer != null && reader != null) {
             return true
@@ -337,6 +410,7 @@ class PersistentXrayApiClient(
             writer = w
             reader = r
             activePort = apiPort
+            startStderrDrainer(started)
 
             val pingResp = sendLocked(
                 JSONObject().put("id", nextId.getAndIncrement()).put("op", "ping").put("timeoutSec", timeoutSec),
@@ -371,28 +445,69 @@ class PersistentXrayApiClient(
     private fun sendLocked(req: JSONObject, timeoutMs: Long): JSONObject {
         val w = writer ?: throw IllegalStateException("api-loop writer closed")
         val r = reader ?: throw IllegalStateException("api-loop reader closed")
-        w.write(req.toString())
-        w.newLine()
-        w.flush()
-        val line = r.readLine() ?: throw IllegalStateException("api-loop closed stdout unexpectedly")
-        return JSONObject(line)
+        val payload = req.toString()
+        val future = ioExecutor.submit<JSONObject> {
+            w.write(payload)
+            w.newLine()
+            w.flush()
+            val line = r.readLine() ?: throw IllegalStateException("api-loop closed stdout unexpectedly")
+            JSONObject(line)
+        }
+        return try {
+            future.get(timeoutMs.coerceAtLeast(100L), TimeUnit.MILLISECONDS)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            future.cancel(true)
+            destroyProcessLocked(sendQuit = false)
+            throw IllegalStateException("api-loop timeout after ${timeoutMs}ms")
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw (e.cause as? Exception) ?: IllegalStateException(e.message ?: "api-loop io failed", e)
+        }
+    }
+
+    private fun parseBatchResults(resp: JSONObject): BatchApiResult {
+        val allOk = resp.optBoolean("ok", false)
+        val arr = resp.optJSONArray("results")
+        if (arr == null) {
+            return BatchApiResult(
+                allOk = allOk,
+                items = emptyList(),
+                error = resp.optString("error").takeIf { it.isNotBlank() }
+            )
+        }
+        val items = ArrayList<BatchItemResult>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            items.add(
+                BatchItemResult(
+                    index = o.optInt("index", i),
+                    tag = o.optString("tag", ""),
+                    ok = o.optBoolean("ok", false),
+                    error = o.optString("error").takeIf { it.isNotBlank() }
+                )
+            )
+        }
+        return BatchApiResult(
+            allOk = allOk,
+            items = items,
+            error = resp.optString("error").takeIf { it.isNotBlank() }
+        )
     }
 
     override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int): Result<Unit> {
         return addOutboundsBatch(apiPort, listOf(outboundJson), timeoutSec)
     }
 
-    override suspend fun addOutboundsBatch(
+    override suspend fun addOutboundsBatchDetailed(
         apiPort: Int,
         outboundJsons: List<String>,
         timeoutSec: Int
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        if (outboundJsons.isEmpty()) return@withContext Result.success(Unit)
+    ): BatchApiResult = withContext(Dispatchers.IO) {
+        if (outboundJsons.isEmpty()) return@withContext BatchApiResult(allOk = true, items = emptyList())
         mutex.lock()
         try {
             if (!ensureStartedLocked(apiPort, timeoutSec)) {
                 spawns.incrementAndGet()
-                return@withContext fallbackClient.addOutboundsBatch(apiPort, outboundJsons, timeoutSec)
+                return@withContext fallbackClient.addOutboundsBatchDetailed(apiPort, outboundJsons, timeoutSec)
             }
             val arr = JSONArray()
             for (j in outboundJsons) arr.put(JSONObject(j))
@@ -401,15 +516,21 @@ class PersistentXrayApiClient(
                 .put("op", "ado")
                 .put("timeoutSec", timeoutSec)
                 .put("outbounds", arr)
-            val resp = sendLocked(req, timeoutSec.coerceAtLeast(1) * 1000L)
-            if (resp.optBoolean("ok", false)) {
-                Result.success(Unit)
+            val resp = sendLocked(req, timeoutSec.coerceAtLeast(1) * 1000L + 500L)
+            val parsed = parseBatchResults(resp)
+            if (parsed.allOk) {
+                parsed
+            } else if (parsed.items.isNotEmpty()) {
+                val reason = "ado partial error: ${parsed.error ?: "item failed"}"
+                recordFirstFailure(reason)
+                DiagnosticsLog.record("Xray", "api-loop $reason")
+                parsed
             } else {
-                val reason = "ado error: ${resp.optString("error").ifBlank { "api-loop ado failed" }}"
+                val reason = "ado error: ${parsed.error ?: "api-loop ado failed"}"
                 recordFirstFailure(reason)
                 switchToFallbackLocked(reason)
                 spawns.incrementAndGet()
-                fallbackClient.addOutboundsBatch(apiPort, outboundJsons, timeoutSec)
+                fallbackClient.addOutboundsBatchDetailed(apiPort, outboundJsons, timeoutSec)
             }
         } catch (e: CancellationException) {
             destroyProcessLocked(sendQuit = false)
@@ -419,10 +540,19 @@ class PersistentXrayApiClient(
             recordFirstFailure(reason)
             switchToFallbackLocked(reason)
             spawns.incrementAndGet()
-            fallbackClient.addOutboundsBatch(apiPort, outboundJsons, timeoutSec)
+            fallbackClient.addOutboundsBatchDetailed(apiPort, outboundJsons, timeoutSec)
         } finally {
             mutex.unlock()
         }
+    }
+
+    override suspend fun addOutboundsBatch(
+        apiPort: Int,
+        outboundJsons: List<String>,
+        timeoutSec: Int
+    ): Result<Unit> {
+        val res = addOutboundsBatchDetailed(apiPort, outboundJsons, timeoutSec)
+        return if (res.allOk) Result.success(Unit) else Result.failure(IllegalStateException(res.error ?: "ado failed"))
     }
 
     override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int): Result<Unit> {
@@ -448,15 +578,21 @@ class PersistentXrayApiClient(
                 .put("op", "rmo")
                 .put("timeoutSec", timeoutSec)
                 .put("tags", arr)
-            val resp = sendLocked(req, timeoutSec.coerceAtLeast(1) * 1000L)
+            val resp = sendLocked(req, timeoutSec.coerceAtLeast(1) * 1000L + 500L)
             if (resp.optBoolean("ok", false)) {
                 Result.success(Unit)
             } else {
-                val reason = "rmo error: ${resp.optString("error").ifBlank { "api-loop rmo failed" }}"
+                val parsed = parseBatchResults(resp)
+                val reason = "rmo error: ${parsed.error ?: "api-loop rmo failed"}"
                 recordFirstFailure(reason)
-                switchToFallbackLocked(reason)
-                spawns.incrementAndGet()
-                fallbackClient.removeOutboundsBatch(apiPort, outboundTags, timeoutSec)
+                if (parsed.items.isNotEmpty()) {
+                    DiagnosticsLog.record("Xray", "api-loop $reason")
+                    Result.failure(IllegalStateException(reason))
+                } else {
+                    switchToFallbackLocked(reason)
+                    spawns.incrementAndGet()
+                    fallbackClient.removeOutboundsBatch(apiPort, outboundTags, timeoutSec)
+                }
             }
         } catch (e: CancellationException) {
             destroyProcessLocked(sendQuit = false)
@@ -479,7 +615,18 @@ class PersistentXrayApiClient(
         fallbackClient.removeRouteRule(apiPort, ruleTag, timeoutSec)
 
     override fun close() {
-        destroyProcessLocked(sendQuit = true)
+        closing.set(true)
+        // Force-destroy any blocked subprocess immediately so an in-flight sendLocked unblocks fast.
+        runCatching { process?.destroyForcibly() }
+        kotlinx.coroutines.runBlocking {
+            mutex.lock()
+            try {
+                destroyProcessLocked(sendQuit = true)
+                ioExecutor.shutdownNow()
+            } finally {
+                mutex.unlock()
+            }
+        }
     }
 
     private fun destroyProcessLocked(sendQuit: Boolean) {
@@ -506,6 +653,11 @@ class PersistentXrayApiClient(
                 }
             }
         }
+        stderrThread = null
+    }
+
+    companion object {
+        const val MAX_STDERR_LINES = 30
     }
 }
 
@@ -658,10 +810,13 @@ class ProcessTesterHostLifecycle(
     private val workDir: File
 ) : TesterHostLifecycle {
     private val logScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val recentHostLogs = ArrayDeque<String>()
     @Volatile
     private var process: Process? = null
     private var logJob: Job? = null
     private var configFile: File? = null
+
+    override fun recentLogs(): List<String> = synchronized(recentHostLogs) { recentHostLogs.toList() }
 
     override suspend fun startHost(
         apiPort: Int,
@@ -671,6 +826,7 @@ class ProcessTesterHostLifecycle(
     ): Result<Unit> =
         withContext(Dispatchers.IO) {
             stopHost()
+            synchronized(recentHostLogs) { recentHostLogs.clear() }
             workDir.mkdirs()
             val normalizedGc = ConfigTesterEngine.normalizeGcPercent(gcPercent)
             val hostJson = ConfigTesterEngine.buildTesterHostConfigJson(apiPort, workerPorts, logLevel)
@@ -681,9 +837,14 @@ class ProcessTesterHostLifecycle(
             val pb = ProcessBuilder(xrayBinary.absolutePath, "run", "-c", cfg.absolutePath)
                 .directory(workDir)
                 .redirectErrorStream(true)
+            val mainEnv = SingBoxEngineManager.resolveXrayEnvironment(logLevel = logLevel)
             pb.environment().apply {
                 remove(DialDesyncConfig.ENV_VAR)
                 remove(XrayConfigBuilder.DPI_EVASION_ENV_VAR)
+                mainEnv[SingBoxEngineManager.NET_IFACE_ENV_VAR]?.let { put(SingBoxEngineManager.NET_IFACE_ENV_VAR, it) }
+                mainEnv[SingBoxEngineManager.NET_TYPE_ENV_VAR]?.let { put(SingBoxEngineManager.NET_TYPE_ENV_VAR, it) }
+                mainEnv[SingBoxEngineManager.NET_EPOCH_ENV_VAR]?.let { put(SingBoxEngineManager.NET_EPOCH_ENV_VAR, it) }
+                put(SingBoxEngineManager.TTL_PROFILE_PATH_ENV_VAR, File(workDir, "dpi_ttl_profile.json").absolutePath)
                 put("GOMEMLIMIT", "48MiB")
                 // Ephemeral tester-only GOGC (debug.SetGCPercent is not exposed by libxray.so).
                 put("GOGC", normalizedGc.toString())
@@ -701,8 +862,16 @@ class ProcessTesterHostLifecycle(
                         var line = reader.readLine()
                         while (isActive && line != null) {
                             val cleaned = SingBoxEngineManager.cleanXrayLogLine(line, socksReady = true)
-                            if (cleaned.isNotEmpty() && cleaned.contains("dpievasion", ignoreCase = true)) {
-                                DiagnosticsLog.record("Xray", "[Tester] $cleaned")
+                            if (cleaned.isNotEmpty()) {
+                                synchronized(recentHostLogs) {
+                                    if (recentHostLogs.size >= MAX_HOST_LOG_LINES) {
+                                        recentHostLogs.removeFirst()
+                                    }
+                                    recentHostLogs.addLast(cleaned.take(240))
+                                }
+                                if (cleaned.contains("dpievasion", ignoreCase = true)) {
+                                    DiagnosticsLog.record("Xray", "[Tester] $cleaned")
+                                }
                             }
                             line = reader.readLine()
                         }
@@ -714,8 +883,15 @@ class ProcessTesterHostLifecycle(
             while (System.currentTimeMillis() < deadline) {
                 if (!proc.isAlive) {
                     val code = runCatching { proc.exitValue() }.getOrDefault(-1)
+                    val tail = recentLogs().takeLast(3).joinToString(" | ")
                     stopHost()
-                    return@withContext Result.failure(IllegalStateException("Tester Xray exited early (code $code)"))
+                    val msg = if (tail.isNotEmpty()) {
+                        "Tester Xray exited early (code $code): $tail"
+                    } else {
+                        "Tester Xray exited early (code $code)"
+                    }
+                    DiagnosticsLog.record("Xray", msg)
+                    return@withContext Result.failure(IllegalStateException(msg))
                 }
                 val allWorkersReady = workerPorts.all { SingBoxEngineManager.isSocks5Ready(it) }
                 if (allWorkersReady) {
@@ -723,8 +899,15 @@ class ProcessTesterHostLifecycle(
                 }
                 delay(60L)
             }
+            val tail = recentLogs().takeLast(3).joinToString(" | ")
             stopHost()
-            Result.failure(IllegalStateException("Timed out waiting for tester Xray listeners"))
+            val msg = if (tail.isNotEmpty()) {
+                "Timed out waiting for tester Xray listeners: $tail"
+            } else {
+                "Timed out waiting for tester Xray listeners"
+            }
+            DiagnosticsLog.record("Xray", msg)
+            Result.failure(IllegalStateException(msg))
         }
 
     override fun stopHost() {
@@ -743,6 +926,10 @@ class ProcessTesterHostLifecycle(
         val f = configFile
         configFile = null
         runCatching { f?.delete() }
+    }
+
+    companion object {
+        const val MAX_HOST_LOG_LINES = 30
     }
 }
 
@@ -1211,15 +1398,35 @@ class ConfigTesterRunner(
                 val added = ArrayList<PreparedItem>(prepared.size)
                 try {
                     apiCalls.incrementAndGet()
-                    val batchAdd = apiClient.addOutboundsBatch(
+                    val batchAdd = apiClient.addOutboundsBatchDetailed(
                         apiPort = apiPort,
                         outboundJsons = prepared.map { it.outboundJson },
                         timeoutSec = options.grpcTimeoutSec
                     )
-                    if (batchAdd.isSuccess) {
+                    if (batchAdd.allOk) {
                         added.addAll(prepared)
+                    } else if (batchAdd.items.isNotEmpty()) {
+                        // Use per-index results: keep healthy configs alive, NEVER re-add already-added tags!
+                        val byIdx = batchAdd.items.associateBy { it.index }
+                        for ((idx, p) in prepared.withIndex()) {
+                            val itemRes = byIdx[idx]
+                            if (itemRes?.ok == true) {
+                                added.add(p)
+                            } else {
+                                resultsMap[p.item.profileId] = TesterResult(
+                                    profileId = p.item.profileId,
+                                    name = p.item.name,
+                                    protocol = p.item.protocol,
+                                    outboundTag = p.outboundTag,
+                                    alive = false,
+                                    livenessError = itemRes?.error ?: batchAdd.error ?: "AddOutbound failed",
+                                    dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
+                                )
+                                completedLiveness.incrementAndGet()
+                            }
+                        }
                     } else {
-                        // Isolate failing config inside this batch without failing healthy siblings.
+                        // Whole-batch transport failure with no per-index results: isolate individually.
                         for (p in prepared) {
                             apiCalls.incrementAndGet()
                             val singleRes = apiClient.addOutbound(apiPort, p.outboundJson, options.grpcTimeoutSec)
@@ -1383,13 +1590,20 @@ class ConfigTesterRunner(
                     val addedSpeed = ArrayList<PreparedSpeed>(preparedSpeed.size)
                     try {
                         apiCalls.incrementAndGet()
-                        val batchAdd = apiClient.addOutboundsBatch(
+                        val batchAdd = apiClient.addOutboundsBatchDetailed(
                             apiPort = apiPort,
                             outboundJsons = preparedSpeed.map { it.outboundJson },
                             timeoutSec = options.grpcTimeoutSec
                         )
-                        if (batchAdd.isSuccess) {
+                        if (batchAdd.allOk) {
                             addedSpeed.addAll(preparedSpeed)
+                        } else if (batchAdd.items.isNotEmpty()) {
+                            val byIdx = batchAdd.items.associateBy { it.index }
+                            for ((idx, ps) in preparedSpeed.withIndex()) {
+                                if (byIdx[idx]?.ok == true) {
+                                    addedSpeed.add(ps)
+                                }
+                            }
                         } else {
                             for (ps in preparedSpeed) {
                                 apiCalls.incrementAndGet()

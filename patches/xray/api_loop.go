@@ -27,12 +27,20 @@ type apiLoopRequest struct {
 	Tags       []string          `json:"tags,omitempty"`
 }
 
+type apiLoopItemResult struct {
+	Index int    `json:"index"`
+	Tag   string `json:"tag,omitempty"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
 type apiLoopResponse struct {
-	ID     int64    `json:"id"`
-	OK     bool     `json:"ok"`
-	Count  int      `json:"count,omitempty"`
-	Error  string   `json:"error,omitempty"`
-	Errors []string `json:"errors,omitempty"`
+	ID      int64               `json:"id"`
+	OK      bool                `json:"ok"`
+	Count   int                 `json:"count,omitempty"`
+	Error   string              `json:"error,omitempty"`
+	Errors  []string            `json:"errors,omitempty"`
+	Results []apiLoopItemResult `json:"results,omitempty"`
 }
 
 type apiLoopHandler interface {
@@ -159,24 +167,40 @@ func handleAPILoopRequest(
 		if len(req.Outbounds) == 0 {
 			return apiLoopResponse{ID: req.ID, OK: true, Count: 0}, false
 		}
+		// Shared batch-level deadline instead of multiplying per-item sequential timeouts.
+		batchCtx, batchCancel := context.WithTimeout(context.Background(), timeout)
+		defer batchCancel()
+
+		results := make([]apiLoopItemResult, len(req.Outbounds))
 		var errs []string
 		okCount := 0
 		for i, raw := range req.Outbounds {
+			if err := batchCtx.Err(); err != nil {
+				msg := "batch timeout exceeded"
+				results[i] = apiLoopItemResult{Index: i, OK: false, Error: msg}
+				errs = append(errs, fmt.Sprintf("[%d] %s", i, msg))
+				continue
+			}
 			addReq, err := buildOutbound(raw)
 			if err != nil {
+				results[i] = apiLoopItemResult{Index: i, OK: false, Error: err.Error()}
 				errs = append(errs, fmt.Sprintf("[%d] %v", i, err))
 				continue
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			_, err = client.AddOutbound(ctx, addReq)
-			cancel()
+			tag := ""
+			if addReq != nil && addReq.Outbound != nil {
+				tag = addReq.Outbound.Tag
+			}
+			_, err = client.AddOutbound(batchCtx, addReq)
 			if err != nil {
+				results[i] = apiLoopItemResult{Index: i, Tag: tag, OK: false, Error: err.Error()}
 				errs = append(errs, fmt.Sprintf("[%d] %v", i, err))
 				continue
 			}
+			results[i] = apiLoopItemResult{Index: i, Tag: tag, OK: true}
 			okCount++
 		}
-		resp := apiLoopResponse{ID: req.ID, OK: len(errs) == 0, Count: okCount}
+		resp := apiLoopResponse{ID: req.ID, OK: len(errs) == 0, Count: okCount, Results: results}
 		if len(errs) > 0 {
 			resp.Error = errs[0]
 			resp.Errors = errs
@@ -186,23 +210,34 @@ func handleAPILoopRequest(
 		if len(req.Tags) == 0 {
 			return apiLoopResponse{ID: req.ID, OK: true, Count: 0}, false
 		}
+		batchCtx, batchCancel := context.WithTimeout(context.Background(), timeout)
+		defer batchCancel()
+
+		results := make([]apiLoopItemResult, len(req.Tags))
 		var errs []string
 		okCount := 0
-		for _, tag := range req.Tags {
+		for i, tag := range req.Tags {
 			t := strings.TrimSpace(tag)
 			if t == "" {
+				results[i] = apiLoopItemResult{Index: i, OK: true}
 				continue
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			_, err := client.RemoveOutbound(ctx, &command.RemoveOutboundRequest{Tag: t})
-			cancel()
+			if err := batchCtx.Err(); err != nil {
+				msg := "batch timeout exceeded"
+				results[i] = apiLoopItemResult{Index: i, Tag: t, OK: false, Error: msg}
+				errs = append(errs, fmt.Sprintf("%s: %s", t, msg))
+				continue
+			}
+			_, err := client.RemoveOutbound(batchCtx, &command.RemoveOutboundRequest{Tag: t})
 			if err != nil {
+				results[i] = apiLoopItemResult{Index: i, Tag: t, OK: false, Error: err.Error()}
 				errs = append(errs, fmt.Sprintf("%s: %v", t, err))
 				continue
 			}
+			results[i] = apiLoopItemResult{Index: i, Tag: t, OK: true}
 			okCount++
 		}
-		resp := apiLoopResponse{ID: req.ID, OK: len(errs) == 0, Count: okCount}
+		resp := apiLoopResponse{ID: req.ID, OK: len(errs) == 0, Count: okCount, Results: results}
 		if len(errs) > 0 {
 			resp.Error = errs[0]
 			resp.Errors = errs
