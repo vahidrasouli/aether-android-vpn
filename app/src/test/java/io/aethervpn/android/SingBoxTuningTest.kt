@@ -954,8 +954,13 @@ class SingBoxTuningTest {
         )
         val rawStream = rawChain.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
         val rawSockopt = rawStream.getJSONObject("sockopt")
+        assertEquals("upstream-chain", rawSockopt.getString("dialerProxy"))
         assertFalse(rawSockopt.has("dpiEvasion"))
         assertEquals(30, rawSockopt.getInt("tcpKeepAliveInterval"))
+        val rawChainUpstream = rawChain.getJSONArray("outbounds").getJSONObject(1)
+        assertEquals("upstream-chain", rawChainUpstream.getString("tag"))
+        assertEquals("socks", rawChainUpstream.getString("protocol"))
+        assertEquals(10808, rawChainUpstream.getJSONObject("settings").getInt("port"))
     }
 
     @Test
@@ -1470,5 +1475,180 @@ class SingBoxTuningTest {
         val rawFalse = """{"outbounds":[{"protocol":"trojan","settings":{"address":"example.com","port":443,"password":"pw"},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.com","allowInsecure":false}}}]}"""
         val rawFalseStripped = XrayConfigBuilder.buildRuntimeConfig(rawFalse).getOrThrow()
         assertFalse(rawFalseStripped.contains("allowInsecure"))
+    }
+
+    @Test
+    fun xrayConfigBuilderRawJsonChainModeSanitizeInboundsStripApiStatsAndValidateProtocol() {
+        val rawMulti = """
+            {
+              "api": {"tag": "api", "services": ["HandlerService"]},
+              "stats": {},
+              "inbounds": [
+                {"tag": "http-open", "listen": "0.0.0.0", "port": 8080, "protocol": "http"},
+                {"tag": "api-in", "listen": "127.0.0.1", "port": 10085, "protocol": "dokodemo-door"},
+                {"tag": "user-socks", "listen": "0.0.0.0", "port": 9999, "protocol": "socks", "settings": {"auth": "password", "udp": false}}
+              ],
+              "outbounds": [
+                {"tag": "proxy", "protocol": "vless", "settings": {"address": "example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555"}, "streamSettings": {"network": "tcp", "security": "tls"}}
+              ]
+            }
+        """.trimIndent()
+        val built = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(rawMulti, listenPort = 1819, upstreamSocksPort = 10808).getOrThrow()
+        )
+        assertFalse("api must be stripped", built.has("api"))
+        assertFalse("stats must be stripped", built.has("stats"))
+        val inbounds = built.getJSONArray("inbounds")
+        assertEquals("must keep exactly one inbound", 1, inbounds.length())
+        val ib = inbounds.getJSONObject(0)
+        assertEquals("socks", ib.getString("protocol"))
+        assertEquals("127.0.0.1", ib.getString("listen"))
+        assertEquals(1819, ib.getInt("port"))
+        assertEquals("noauth", ib.getJSONObject("settings").getString("auth"))
+        assertTrue(ib.getJSONObject("settings").getBoolean("udp"))
+
+        val outbounds = built.getJSONArray("outbounds")
+        assertEquals("upstream-chain", outbounds.getJSONObject(0).getJSONObject("streamSettings").getJSONObject("sockopt").getString("dialerProxy"))
+        assertEquals(2, outbounds.length())
+        assertEquals("upstream-chain", outbounds.getJSONObject(1).getString("tag"))
+        assertEquals("socks", outbounds.getJSONObject(1).getString("protocol"))
+        assertEquals("127.0.0.1", outbounds.getJSONObject(1).getJSONObject("settings").getString("address"))
+        assertEquals(10808, outbounds.getJSONObject(1).getJSONObject("settings").getInt("port"))
+
+        // Missing inbounds must force-add default loopback SOCKS inbound.
+        val rawNoInbound = """{"outbounds":[{"protocol":"trojan","settings":{"address":"example.com","port":443,"password":"pw"}}]}"""
+        val forced = JSONObject(XrayConfigBuilder.buildRuntimeConfig(rawNoInbound, listenPort = 2080).getOrThrow())
+        assertEquals(1, forced.getJSONArray("inbounds").length())
+        assertEquals("127.0.0.1", forced.getJSONArray("inbounds").getJSONObject(0).getString("listen"))
+        assertEquals(2080, forced.getJSONArray("inbounds").getJSONObject(0).getInt("port"))
+        assertEquals("socks", forced.getJSONArray("inbounds").getJSONObject(0).getString("protocol"))
+
+        // Invalid outbound protocol / empty outbounds rejected inside builder.
+        val rawBadProto = """{"outbounds":[{"protocol":"tuic","settings":{}}]}"""
+        val badProtoRes = XrayConfigBuilder.buildRuntimeConfig(rawBadProto)
+        assertTrue(badProtoRes.isFailure)
+        assertTrue(badProtoRes.exceptionOrNull()?.message.orEmpty().contains("tuic", ignoreCase = true))
+        assertTrue(XrayConfigBuilder.buildRuntimeConfig("""{"outbounds":[]}""").isFailure)
+        assertTrue(XrayConfigBuilder.buildRuntimeConfig("""{"inbounds":[]}""").isFailure)
+    }
+
+    @Test
+    fun xrayConfigBuilderShadowsocksFormsNormalizationNoTrimAndPluginReject() {
+        val enc = java.util.Base64.getUrlEncoder().withoutPadding()
+        // SIP002 with trailing slash + query and method alias chacha20-poly1305 + leading/trailing spaces in password.
+        val userWithSpaces = enc.encodeToString("chacha20-poly1305:  p+a%ss  ".toByteArray(Charsets.UTF_8))
+        val sipSlashQuery = "ss://$userWithSpaces@ss.example.com:8388/?type=tcp&security=none#SS-Slash"
+        val sipOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(sipSlashQuery).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0).getJSONObject("settings")
+        assertEquals("ss.example.com", sipOut.getString("address"))
+        assertEquals(8388, sipOut.getInt("port"))
+        assertEquals("chacha20-ietf-poly1305", sipOut.getString("method"))
+        assertEquals("  p+a%ss  ", sipOut.getString("password"))
+
+        // Legacy whole-base64 form with method alias + no password trim.
+        val legacyRaw = "chacha20-poly1305: pw+1 @legacy.example.com:9443"
+        val legacyUri = "ss://" + enc.encodeToString(legacyRaw.toByteArray(Charsets.UTF_8)) + "#Legacy"
+        val legacyOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(legacyUri).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0).getJSONObject("settings")
+        assertEquals("legacy.example.com", legacyOut.getString("address"))
+        assertEquals(9443, legacyOut.getInt("port"))
+        assertEquals("chacha20-ietf-poly1305", legacyOut.getString("method"))
+        assertEquals(" pw+1 ", legacyOut.getString("password"))
+
+        // plugin= must be rejected by name (never silent plain SS) in both builder and parser.
+        val pluginUser = enc.encodeToString("aes-256-gcm:secret".toByteArray(Charsets.UTF_8))
+        val pluginUri = "ss://$pluginUser@ss.example.com:8388/?plugin=obfs-local%3Bobfs%3Dhttp"
+        val builderPlugin = XrayConfigBuilder.buildRuntimeConfig(pluginUri)
+        assertTrue(builderPlugin.isFailure)
+        assertTrue(builderPlugin.exceptionOrNull()?.message.orEmpty().contains("plugin", ignoreCase = true))
+        val parserPlugin = SingBoxConfigParser.parse(pluginUri)
+        assertTrue(parserPlugin.isFailure)
+        assertTrue(parserPlugin.exceptionOrNull()?.message.orEmpty().contains("plugin", ignoreCase = true))
+    }
+
+    @Test
+    fun xrayConfigBuilderMuxSkippedForVisionAndRawJsonUserMuxPreserved() {
+        val visionWsUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=ws&security=tls&flow=xtls-rprx-vision"
+        val visionOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(visionWsUri).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0)
+        assertFalse("must never force WS mux when flow=xtls-rprx-vision", visionOut.has("mux"))
+
+        // Raw JSON without mux on ws must not get mux forced on it.
+        val rawWsNoMux = """{"outbounds":[{"tag":"proxy","protocol":"vless","settings":{"address":"example.com","port":443,"id":"11111111-2222-3333-4444-555555555555"},"streamSettings":{"network":"ws","security":"tls"}}]}"""
+        val rawWsNoMuxOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(rawWsNoMux).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0)
+        assertFalse("raw JSON omitted mux must not be forced", rawWsNoMuxOut.has("mux"))
+
+        // Raw JSON explicit user mux object is preserved untouched.
+        val rawWsCustomMux = """{"outbounds":[{"tag":"proxy","protocol":"vless","settings":{"address":"example.com","port":443,"id":"11111111-2222-3333-4444-555555555555"},"streamSettings":{"network":"ws","security":"tls"},"mux":{"enabled":true,"concurrency":2}}]}"""
+        val rawWsCustomMuxOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(rawWsCustomMux).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0)
+        assertEquals(2, rawWsCustomMuxOut.getJSONObject("mux").getInt("concurrency"))
+    }
+
+    @Test
+    fun xrayConfigBuilderPercentDecodeOnlyAndPortUuidValidation() {
+        // Plus in password preserved; %2B decoded once; %252B NOT double-decoded.
+        val trojanUri = "trojan://a+b%2Bc%252Bd@example.com:443?security=tls&sni=x+y%2Bz%252Bw"
+        val trojanOut = JSONObject(XrayConfigBuilder.buildRuntimeConfig(trojanUri).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("a+b+c%2Bd", trojanOut.getJSONObject("settings").getString("password"))
+        assertEquals("x+y+z%2Bw", trojanOut.getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("serverName"))
+        val parserTrojan = SingBoxConfigParser.parse(trojanUri).getOrThrow()
+        assertEquals("a+b+c%2Bd", parserTrojan.outboundOrFullJson.getString("password"))
+
+        // Invalid ports rejected with named error in builder and parser.
+        for (badPort in listOf("0", "65536")) {
+            val badUri = "vless://11111111-2222-3333-4444-555555555555@example.com:$badPort?security=tls"
+            val bRes = XrayConfigBuilder.buildRuntimeConfig(badUri)
+            assertTrue("builder should reject port $badPort", bRes.isFailure)
+            assertTrue(bRes.exceptionOrNull()?.message.orEmpty().contains("port", ignoreCase = true))
+            val pRes = SingBoxConfigParser.parse(badUri)
+            assertTrue("parser should reject port $badPort", pRes.isFailure)
+            assertTrue(pRes.exceptionOrNull()?.message.orEmpty().contains("port", ignoreCase = true))
+        }
+
+        // Invalid UUID rejected with named error in builder and parser (VLESS + VMess).
+        val badVlessUuid = "vless://not-a-uuid@example.com:443?security=tls"
+        assertTrue(XrayConfigBuilder.buildRuntimeConfig(badVlessUuid).exceptionOrNull()?.message.orEmpty().contains("UUID", ignoreCase = true))
+        assertTrue(SingBoxConfigParser.parse(badVlessUuid).exceptionOrNull()?.message.orEmpty().contains("UUID", ignoreCase = true))
+
+        val badVmessJson = """{"v":"2","add":"example.com","port":"443","id":"bad-uuid","net":"tcp"}"""
+        val badVmessUri = "vmess://" + java.util.Base64.getEncoder().encodeToString(badVmessJson.toByteArray(Charsets.UTF_8))
+        assertTrue(XrayConfigBuilder.buildRuntimeConfig(badVmessUri).exceptionOrNull()?.message.orEmpty().contains("UUID", ignoreCase = true))
+        assertTrue(SingBoxConfigParser.parse(badVmessUri).exceptionOrNull()?.message.orEmpty().contains("UUID", ignoreCase = true))
+    }
+
+    @Test
+    fun xrayConfigBuilderTransportAndSecurityAllowlist() {
+        val base = "vless://11111111-2222-3333-4444-555555555555@example.com:443"
+        val rejectedQueries = listOf(
+            "type=bogus&security=tls" to "bogus",
+            "type=tcp&security=xtls" to "xtls",
+            "type=http&security=tls" to "http",
+            "type=h2&security=tls" to "h2",
+            "type=kcp&security=none" to "kcp",
+            "type=quic&security=tls" to "quic",
+            "type=tcp&headerType=srtp&security=none" to "srtp"
+        )
+        for ((query, expectedToken) in rejectedQueries) {
+            val uri = "$base?$query"
+            val bRes = XrayConfigBuilder.buildRuntimeConfig(uri)
+            assertTrue("builder must reject $query", bRes.isFailure)
+            assertTrue("builder error for $query should mention $expectedToken", bRes.exceptionOrNull()?.message.orEmpty().contains(expectedToken, ignoreCase = true))
+            val pRes = SingBoxConfigParser.parse(uri)
+            assertTrue("parser must reject $query", pRes.isFailure)
+            assertTrue("parser error for $query should mention $expectedToken", pRes.exceptionOrNull()?.message.orEmpty().contains(expectedToken, ignoreCase = true))
+        }
+
+        // type=tcp&headerType=http maps with tcpSettings.header instead of bare tcp.
+        val tcpHttpUri = "$base?type=tcp&headerType=http&host=cdn.example.com&path=/api&security=none"
+        val tcpHttpStream = JSONObject(XrayConfigBuilder.buildRuntimeConfig(tcpHttpUri).getOrThrow())
+            .getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
+        assertEquals("tcp", tcpHttpStream.getString("network"))
+        val header = tcpHttpStream.getJSONObject("tcpSettings").getJSONObject("header")
+        assertEquals("http", header.getString("type"))
+        assertEquals("/api", header.getJSONObject("request").getJSONArray("path").getString(0))
+        assertEquals("cdn.example.com", header.getJSONObject("request").getJSONObject("headers").getJSONArray("Host").getString(0))
     }
 }

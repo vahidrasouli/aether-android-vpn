@@ -9,7 +9,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
-import java.net.URLDecoder
 import java.util.Base64
 
 data class ParsedSingBoxProfile(
@@ -582,10 +581,11 @@ object SingBoxConfigParser {
 
     private fun parseVless(uriStr: String, customName: String?): ParsedSingBoxProfile {
         val uri = parseUri(uriStr)
-        val uuid = urlDecode(uri.userInfo.orEmpty())
-        require(uuid.isNotBlank()) { "VLESS URI missing UUID" }
+        val uuid = urlDecode(uri.rawUserInfo.orEmpty()).trim()
+        XrayConfigBuilder.requireValidUuid(uuid, "VLESS")
         val host = uri.host?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("VLESS URI missing host")
-        val port = if (uri.port > 0) uri.port else 443
+        val port = if (uri.port == -1) 443 else uri.port
+        XrayConfigBuilder.validatePort(port, "VLESS")
         val params = parseQueryParams(uri.rawQuery)
         val name = resolveName(customName, uri.rawFragment, "VLESS $host:$port")
 
@@ -625,10 +625,11 @@ object SingBoxConfigParser {
 
         val host = v.optString("add").trim()
         require(host.isNotBlank()) { "VMess JSON missing 'add' server" }
-        val port = v.opt("port")?.toString()?.toIntOrNull()
+        val port = v.opt("port")?.toString()?.trim()?.toIntOrNull()
             ?: throw IllegalArgumentException("VMess JSON missing valid 'port'")
+        XrayConfigBuilder.validatePort(port, "VMess")
         val uuid = v.optString("id").trim()
-        require(uuid.isNotBlank()) { "VMess JSON missing 'id' UUID" }
+        XrayConfigBuilder.requireValidUuid(uuid, "VMess")
 
         val ps = v.optString("ps").trim()
         val name = customName?.takeIf { it.isNotBlank() } ?: ps.ifBlank { "VMess $host:$port" }
@@ -675,10 +676,11 @@ object SingBoxConfigParser {
 
     private fun parseTrojan(uriStr: String, customName: String?): ParsedSingBoxProfile {
         val uri = parseUri(uriStr)
-        val password = urlDecode(uri.userInfo.orEmpty())
-        require(password.isNotBlank()) { "Trojan URI missing password" }
+        val password = urlDecode(uri.rawUserInfo.orEmpty())
+        require(password.isNotEmpty()) { "Trojan URI missing password" }
         val host = uri.host?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("Trojan URI missing host")
-        val port = if (uri.port > 0) uri.port else 443
+        val port = if (uri.port == -1) 443 else uri.port
+        XrayConfigBuilder.validatePort(port, "Trojan")
         val params = parseQueryParams(uri.rawQuery)
         val name = resolveName(customName, uri.rawFragment, "Trojan $host:$port")
 
@@ -724,8 +726,8 @@ object SingBoxConfigParser {
         val port: Int
 
         if (authorityAndUser.contains("@")) {
-            val userInfoRaw = authorityAndUser.substringBefore("@")
-            val hostPortRaw = authorityAndUser.substringAfter("@")
+            val userInfoRaw = authorityAndUser.substringBeforeLast("@")
+            val hostPortRaw = authorityAndUser.substringAfterLast("@").substringBefore("/")
             val decodedUser = if (userInfoRaw.contains(":")) {
                 urlDecode(userInfoRaw)
             } else {
@@ -738,16 +740,18 @@ object SingBoxConfigParser {
             val hp = parseHostPort(hostPortRaw, defaultPort = 8388)
             host = hp.first
             port = hp.second
+            XrayConfigBuilder.validatePort(port, "Shadowsocks")
         } else {
-            val decoded = decodeBase64String(authorityAndUser)
+            val decoded = decodeBase64String(authorityAndUser.substringBefore("/"))
             require(decoded.contains("@") && decoded.contains(":")) { "Invalid legacy Shadowsocks URI" }
-            val userPart = decoded.substringBefore("@")
-            val hostPortRaw = decoded.substringAfter("@")
+            val userPart = decoded.substringBeforeLast("@")
+            val hostPortRaw = decoded.substringAfterLast("@").substringBefore("/")
             method = userPart.substringBefore(":")
             password = userPart.substringAfter(":")
             val hp = parseHostPort(hostPortRaw, defaultPort = 8388)
             host = hp.first
             port = hp.second
+            XrayConfigBuilder.validatePort(port, "Shadowsocks")
         }
 
         val normalizedMethod = normalizeShadowsocksMethod(method)
@@ -760,16 +764,15 @@ object SingBoxConfigParser {
             put("method", normalizedMethod)
             put("password", password)
         }
-        // Optional SIP003 plugin is ignored if empty; basic SS works out of box
         if (!queryPart.isNullOrBlank()) {
             val params = parseQueryParams(queryPart)
-            params["plugin"]?.takeIf { it.isNotBlank() }?.let { pluginStr ->
-                val parts = pluginStr.split(";", limit = 2)
-                outbound.put("plugin", parts[0])
-                if (parts.size > 1 && parts[1].isNotBlank()) {
-                    outbound.put("plugin_opts", parts[1])
+            params.entries.firstOrNull { it.key.equals("plugin", ignoreCase = true) }
+                ?.value?.trim()?.takeIf { it.isNotEmpty() }?.let { pluginStr ->
+                    val pluginName = pluginStr.substringBefore(';').trim()
+                    throw IllegalArgumentException(
+                        "Shadowsocks parameter 'plugin' ($pluginName) is not supported in Xray-core v26.12.22"
+                    )
                 }
-            }
         }
 
         return ParsedSingBoxProfile(name = name, protocol = "SS", isFullConfig = false, outboundOrFullJson = outbound)
@@ -777,10 +780,11 @@ object SingBoxConfigParser {
 
     private fun parseHysteria2(uriStr: String, customName: String?): ParsedSingBoxProfile {
         val uri = parseUri(uriStr)
-        val password = urlDecode(uri.userInfo.orEmpty())
-        require(password.isNotBlank()) { "Hysteria2 URI missing password/auth" }
+        val password = urlDecode(uri.rawUserInfo.orEmpty())
+        require(password.isNotEmpty()) { "Hysteria2 URI missing password/auth" }
         val host = uri.host?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("Hysteria2 URI missing host")
-        val port = if (uri.port > 0) uri.port else 443
+        val port = if (uri.port == -1) 443 else uri.port
+        XrayConfigBuilder.validatePort(port, "Hysteria2")
         val params = parseQueryParams(uri.rawQuery)
         val name = resolveName(customName, uri.rawFragment, "HY2 $host:$port")
 
@@ -958,9 +962,12 @@ object SingBoxConfigParser {
         defaultSni: String,
         forceTls: Boolean
     ): JSONObject? {
-        val security = params["security"]?.lowercase().orEmpty()
+        val security = params["security"]?.trim()?.lowercase().orEmpty()
+        if (security.isNotEmpty() && security !in setOf("none", "tls", "reality")) {
+            throw IllegalArgumentException("Unsupported security '$security' in Xray-core v26.12.22")
+        }
         val isReality = security == "reality" || !params["pbk"].isNullOrBlank()
-        val isTls = forceTls || security == "tls" || isReality
+        val isTls = forceTls || (security != "none" && (security == "tls" || isReality))
         if (!isTls) return null
 
         return JSONObject().apply {
@@ -995,7 +1002,15 @@ object SingBoxConfigParser {
     }
 
     private fun buildTransportObject(params: Map<String, String>): JSONObject? {
-        return when (params["type"]?.lowercase()) {
+        val rawType = params["type"]?.trim()?.lowercase().orEmpty()
+        if (rawType.isEmpty() || rawType == "tcp" || rawType == "raw") {
+            val headerType = params["headerType"]?.trim()?.lowercase().orEmpty()
+            if (headerType.isNotEmpty() && headerType != "none" && headerType != "http") {
+                throw IllegalArgumentException("Unsupported TCP headerType '$headerType' in Xray-core v26.12.22")
+            }
+            return null
+        }
+        return when (rawType) {
             "ws" -> JSONObject().apply {
                 put("type", "ws")
                 val rawPath = params["path"]?.takeIf { it.isNotBlank() } ?: "/"
@@ -1043,14 +1058,16 @@ object SingBoxConfigParser {
                 put("path", params["path"]?.takeIf { it.isNotBlank() } ?: "/")
                 params["host"]?.takeIf { it.isNotBlank() }?.let { put("host", it) }
             }
-            "http", "h2" -> JSONObject().apply {
-                put("type", "http")
-                put("path", params["path"]?.takeIf { it.isNotBlank() } ?: "/")
-                params["host"]?.takeIf { it.isNotBlank() }?.let { h ->
-                    put("host", JSONArray(h.split(",").map { it.trim() }.filter { it.isNotEmpty() }))
-                }
+            "xhttp", "splithttp" -> JSONObject().apply {
+                put("type", "xhttp")
+                params["path"]?.takeIf { it.isNotBlank() }?.let { put("path", it) }
+                params["host"]?.takeIf { it.isNotBlank() }?.let { put("host", it) }
+                params["mode"]?.takeIf { it.isNotBlank() }?.let { put("mode", it) }
             }
-            else -> null
+            "http", "h2", "kcp", "mkcp", "quic" ->
+                throw IllegalArgumentException("Transport type '$rawType' is not supported in Xray-core v26.12.22")
+            else ->
+                throw IllegalArgumentException("Unknown transport type '$rawType' in Xray-core v26.12.22")
         }
     }
 
@@ -1105,9 +1122,7 @@ object SingBoxConfigParser {
         return fallback
     }
 
-    private fun urlDecode(value: String): String {
-        return runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
-    }
+    private fun urlDecode(value: String): String = XrayConfigBuilder.percentDecode(value)
 
     private fun decodeBase64String(raw: String): String {
         val clean = raw.trim().replace('-', '+').replace('_', '/')

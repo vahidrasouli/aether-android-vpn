@@ -3,7 +3,6 @@ package io.aethervpn.android.core
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
-import java.net.URLDecoder
 import java.util.Base64
 import java.util.Locale
 
@@ -81,7 +80,7 @@ object XrayConfigBuilder {
         val normalizedLog = normalizeLogLevel(logLevel)
 
         if (trimmed.startsWith("{")) {
-            return injectDpiEvasionIntoRawJson(trimmed, listenPort, normalizedLog, dpiSpec, isChainMode)
+            return injectDpiEvasionIntoRawJson(trimmed, listenPort, normalizedLog, dpiSpec, upstreamSocksPort)
         }
 
         val proxyOutboundResult = parseUriToOutbound(trimmed, dpiSpec)
@@ -100,26 +99,8 @@ object XrayConfigBuilder {
         val outbounds = JSONArray().apply {
             put(proxyOutbound)
             if (upstreamSocksPort != null && upstreamSocksPort in 1..65535) {
-                val streamSettings = proxyOutbound.optJSONObject("streamSettings") ?: JSONObject().also {
-                    proxyOutbound.put("streamSettings", it)
-                }
-                val sockopt = streamSettings.optJSONObject("sockopt") ?: JSONObject().also {
-                    streamSettings.put("sockopt", it)
-                }
-                sockopt.put("dialerProxy", "upstream-chain")
-                put(
-                    JSONObject().apply {
-                        put("tag", "upstream-chain")
-                        put("protocol", "socks")
-                        put(
-                            "settings",
-                            JSONObject().apply {
-                                put("address", "127.0.0.1")
-                                put("port", upstreamSocksPort)
-                            }
-                        )
-                    }
-                )
+                injectUpstreamChain(proxyOutbound, upstreamSocksPort)
+                put(buildUpstreamChainOutbound(upstreamSocksPort))
             }
             put(
                 JSONObject().apply {
@@ -155,32 +136,7 @@ object XrayConfigBuilder {
                     put("loglevel", normalizedLog)
                 }
             )
-            put(
-                "inbounds",
-                JSONArray().put(
-                    JSONObject().apply {
-                        put("tag", "socks-in")
-                        put("listen", "127.0.0.1")
-                        put("port", listenPort)
-                        put("protocol", "socks")
-                        put(
-                            "settings",
-                            JSONObject().apply {
-                                put("auth", "noauth")
-                                put("udp", true)
-                            }
-                        )
-                        put(
-                            "sniffing",
-                            JSONObject().apply {
-                                put("enabled", true)
-                                put("destOverride", JSONArray().put("http").put("tls").put("quic"))
-                                put("routeOnly", true)
-                            }
-                        )
-                    }
-                )
-            )
+            put("inbounds", JSONArray().put(defaultSocksInbound(listenPort)))
             put("outbounds", outbounds)
             put("policy", defaultPolicy())
             put(
@@ -369,7 +325,7 @@ object XrayConfigBuilder {
             } else {
                 sockopt.remove(SOCKOPT_DPI_EVASION_KEY)
             }
-            applyConservativeTransportDefaults(outbound)
+            applyConservativeTransportDefaults(outbound, isRawJson = trimmed.startsWith("{"))
         }
         return Result.success(outbound)
     }
@@ -427,11 +383,11 @@ object XrayConfigBuilder {
 
     private fun buildHysteria2Outbound(rawUri: String): Result<JSONObject> = runCatching {
         val uri = URI(rawUri.trim())
-        val auth = uri.userInfo?.let { urlDecode(it) }?.trim().orEmpty()
+        val auth = uri.rawUserInfo?.let { percentDecode(it) }.orEmpty()
         require(auth.isNotEmpty()) { "Hysteria2 URI missing auth/password" }
         val host = uri.host?.trim().orEmpty()
         require(host.isNotEmpty()) { "Hysteria2 URI missing host" }
-        val port = if (uri.port > 0) uri.port else 443
+        val port = resolveAndValidatePort(uri, defaultPort = 443, protocol = "Hysteria2")
         val params = parseQueryParams(uri.rawQuery)
 
         // Reject by name any URI param that pinned Xray v26.12.22 cannot map directly.
@@ -501,11 +457,11 @@ object XrayConfigBuilder {
 
     private fun buildVlessOutbound(rawUri: String, dpiSpec: String?): Result<JSONObject> = runCatching {
         val uri = URI(rawUri.trim())
-        val uuid = uri.userInfo?.let { urlDecode(it) }?.trim().orEmpty()
-        require(uuid.isNotEmpty()) { "VLESS URI missing UUID" }
+        val uuid = uri.rawUserInfo?.let { percentDecode(it) }?.trim().orEmpty()
+        requireValidUuid(uuid, "VLESS")
         val host = uri.host?.trim().orEmpty()
         require(host.isNotEmpty()) { "VLESS URI missing host" }
-        val port = if (uri.port > 0) uri.port else 443
+        val port = resolveAndValidatePort(uri, defaultPort = 443, protocol = "VLESS")
         val params = parseQueryParams(uri.rawQuery)
 
         val settings = JSONObject().apply {
@@ -529,11 +485,11 @@ object XrayConfigBuilder {
 
     private fun buildTrojanOutbound(rawUri: String, dpiSpec: String?): Result<JSONObject> = runCatching {
         val uri = URI(rawUri.trim())
-        val password = uri.userInfo?.let { urlDecode(it) }?.trim().orEmpty()
+        val password = uri.rawUserInfo?.let { percentDecode(it) }.orEmpty()
         require(password.isNotEmpty()) { "Trojan URI missing password" }
         val host = uri.host?.trim().orEmpty()
         require(host.isNotEmpty()) { "Trojan URI missing host" }
-        val port = if (uri.port > 0) uri.port else 443
+        val port = resolveAndValidatePort(uri, defaultPort = 443, protocol = "Trojan")
         val params = parseQueryParams(uri.rawQuery).toMutableMap()
         if (!params.containsKey("security")) params["security"] = "tls"
 
@@ -557,9 +513,15 @@ object XrayConfigBuilder {
         val obj = JSONObject(decoded)
         val host = obj.optString("add").trim()
         require(host.isNotEmpty()) { "VMess URI missing address" }
-        val port = obj.optString("port").toIntOrNull() ?: obj.optInt("port", 443)
+        val port = if (obj.has("port")) {
+            val rawPort = obj.opt("port")?.toString()?.trim().orEmpty()
+            rawPort.toIntOrNull() ?: throw IllegalArgumentException("VMess URI invalid port: $rawPort (must be 1..65535)")
+        } else {
+            443
+        }
+        validatePort(port, "VMess")
         val id = obj.optString("id").trim()
-        require(id.isNotEmpty()) { "VMess URI missing UUID" }
+        requireValidUuid(id, "VMess")
         val alterId = obj.optString("aid").toIntOrNull() ?: obj.optInt("aid", 0)
         val scy = obj.optString("scy").ifBlank { "auto" }
 
@@ -602,19 +564,59 @@ object XrayConfigBuilder {
         val query = if ("?" in withoutScheme) withoutScheme.substringAfter("?") else null
         val params = parseQueryParams(query)
 
-        val userInfoPart = beforeQuery.substringBeforeLast("@")
-        val hostPortPart = beforeQuery.substringAfterLast("@")
-        val decodedUser = if (":" in userInfoPart) {
-            userInfoPart
-        } else {
-            String(Base64.getUrlDecoder().decode(padBase64(userInfoPart)), Charsets.UTF_8)
+        val pluginValue = params.entries
+            .firstOrNull { it.key.equals("plugin", ignoreCase = true) }?.value?.trim().orEmpty()
+        if (pluginValue.isNotEmpty()) {
+            val pluginName = pluginValue.substringBefore(';').trim()
+            throw IllegalArgumentException(
+                "Shadowsocks parameter 'plugin' ($pluginName) is not supported in Xray-core v26.12.22"
+            )
         }
-        val method = decodedUser.substringBefore(":").trim()
-        val password = decodedUser.substringAfter(":").trim()
-        val host = hostPortPart.substringBeforeLast(":").trim('[', ']').trim()
-        val port = hostPortPart.substringAfterLast(":").toIntOrNull()
-            ?: throw IllegalArgumentException("Shadowsocks URI invalid port")
-        require(method.isNotEmpty() && host.isNotEmpty()) { "Shadowsocks URI missing method or host" }
+
+        val decodedUser: String
+        val hostPortPart: String
+        if ("@" in beforeQuery) {
+            // SIP002 form: ss://<userinfo>@<host>:<port>/?query
+            val userInfoPart = beforeQuery.substringBeforeLast("@")
+            hostPortPart = beforeQuery.substringAfterLast("@").substringBefore("/")
+            decodedUser = if (":" in userInfoPart) {
+                percentDecode(userInfoPart)
+            } else {
+                decodeBase64Flexible(userInfoPart)
+            }
+        } else {
+            // Legacy whole-base64 form: ss://<base64(method:password@host:port)>/?query
+            val decoded = decodeBase64Flexible(beforeQuery.substringBefore("/"))
+            require("@" in decoded) { "Legacy Shadowsocks URI missing '@' after base64 decode" }
+            decodedUser = decoded.substringBeforeLast("@")
+            hostPortPart = decoded.substringAfterLast("@").substringBefore("/")
+        }
+
+        require(":" in decodedUser) { "Shadowsocks userinfo must be method:password" }
+        val rawMethod = decodedUser.substringBefore(":")
+        val password = decodedUser.substringAfter(":")
+        val method = SingBoxConfigParser.normalizeShadowsocksMethod(rawMethod)
+        require(method.isNotEmpty()) { "Shadowsocks URI missing method" }
+        require(password.isNotEmpty()) { "Shadowsocks URI missing password" }
+
+        val host: String
+        val port: Int
+        if (hostPortPart.startsWith("[")) {
+            val closeIdx = hostPortPart.indexOf(']')
+            require(closeIdx > 1) { "Shadowsocks URI invalid IPv6 host" }
+            host = hostPortPart.substring(1, closeIdx).trim()
+            val portStr = hostPortPart.substring(closeIdx + 1).removePrefix(":")
+            port = portStr.toIntOrNull()
+                ?: throw IllegalArgumentException("Shadowsocks URI invalid port: $portStr (must be 1..65535)")
+        } else {
+            host = hostPortPart.substringBeforeLast(":").trim()
+            val portStr = hostPortPart.substringAfterLast(":")
+            require(":" in hostPortPart) { "Shadowsocks URI missing port" }
+            port = portStr.toIntOrNull()
+                ?: throw IllegalArgumentException("Shadowsocks URI invalid port: $portStr (must be 1..65535)")
+        }
+        require(host.isNotEmpty()) { "Shadowsocks URI missing host" }
+        validatePort(port, "Shadowsocks")
 
         val settings = JSONObject().apply {
             put("address", host)
@@ -638,11 +640,24 @@ object XrayConfigBuilder {
     ): JSONObject {
         val rawType = params["type"]?.trim()?.lowercase(Locale.US).orEmpty().ifBlank { "tcp" }
         val network = when (rawType) {
-            "splithttp" -> "xhttp"
-            "raw" -> "tcp"
-            else -> rawType
+            "tcp", "raw" -> "tcp"
+            "xhttp", "splithttp" -> "xhttp"
+            "ws", "websocket" -> "ws"
+            "grpc" -> "grpc"
+            "httpupgrade" -> "httpupgrade"
+            "http", "h2", "kcp", "mkcp", "quic" ->
+                throw IllegalArgumentException("Transport type '$rawType' is not supported in Xray-core v26.12.22")
+            else ->
+                throw IllegalArgumentException("Unknown transport type '$rawType' in Xray-core v26.12.22")
         }
         val security = params["security"]?.trim()?.lowercase(Locale.US).orEmpty().ifBlank { "none" }
+        if (security !in SUPPORTED_SECURITIES) {
+            throw IllegalArgumentException("Unsupported security '$security' in Xray-core v26.12.22")
+        }
+        val headerType = params["headerType"]?.trim()?.lowercase(Locale.US).orEmpty()
+        if (network == "tcp" && headerType.isNotEmpty() && headerType != "none" && headerType != "http") {
+            throw IllegalArgumentException("Unsupported TCP headerType '$headerType' in Xray-core v26.12.22")
+        }
         val sni = params["sni"]?.trim().orEmpty().ifBlank {
             params["host"]?.trim().orEmpty().ifBlank { fallbackHost }
         }
@@ -682,6 +697,29 @@ object XrayConfigBuilder {
             }
 
             when (network) {
+                "tcp" -> {
+                    if (headerType == "http") {
+                        val paths = params["path"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+                            .orEmpty().ifEmpty { listOf("/") }
+                        val hosts = params["host"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+                        val request = JSONObject().apply {
+                            put("path", JSONArray(paths))
+                            if (hosts.isNotEmpty()) {
+                                put("headers", JSONObject().put("Host", JSONArray(hosts)))
+                            }
+                        }
+                        put(
+                            "tcpSettings",
+                            JSONObject().put(
+                                "header",
+                                JSONObject().apply {
+                                    put("type", "http")
+                                    put("request", request)
+                                }
+                            )
+                        )
+                    }
+                }
                 "xhttp" -> {
                     val xhttpSettings = JSONObject().apply {
                         params["host"]?.trim()?.takeIf { it.isNotEmpty() }?.let { put("host", it) }
@@ -735,53 +773,157 @@ object XrayConfigBuilder {
         listenPort: Int,
         normalizedLogLevel: String,
         dpiSpec: String?,
-        isChainMode: Boolean = false
+        upstreamSocksPort: Int? = null
     ): Result<String> = runCatching {
+        val isChainMode = upstreamSocksPort != null && upstreamSocksPort in 1..65535
         val root = JSONObject(rawJson)
+
+        // Validate outbounds and primary protocol inside the builder.
+        val outbounds = root.optJSONArray("outbounds")
+            ?: throw IllegalArgumentException("Raw Xray JSON missing outbounds array")
+        if (outbounds.length() == 0) {
+            throw IllegalArgumentException("Raw Xray JSON outbounds array is empty")
+        }
+        val primary = outbounds.optJSONObject(0)
+            ?: throw IllegalArgumentException("Raw Xray JSON outbounds[0] is missing")
+        val protocol = primary.optString("protocol").trim().lowercase(Locale.US)
+        require(protocol in XRAY_JSON_PROTOCOLS) {
+            "Unsupported Xray outbound protocol: $protocol"
+        }
+
+        // Strip api/stats endpoints from raw JSON so external configs cannot expose control ports or bloat memory.
+        root.remove("api")
+        root.remove("stats")
+
         val logObj = root.optJSONObject("log") ?: JSONObject().also { root.put("log", it) }
         logObj.put("loglevel", normalizedLogLevel)
-        val inbounds = root.optJSONArray("inbounds")
-        if (inbounds != null && inbounds.length() > 0) {
-            inbounds.optJSONObject(0)?.apply {
-                put("listen", "127.0.0.1")
-                put("port", listenPort)
+
+        // Sanitize inbounds: keep exactly one loopback SOCKS inbound on listenPort; drop all others; force-add if missing.
+        val sanitizedInbound = sanitizeRawInbounds(root.optJSONArray("inbounds"), listenPort)
+        root.put("inbounds", JSONArray().put(sanitizedInbound))
+
+        for (i in 0 until outbounds.length()) {
+            outbounds.optJSONObject(i)?.let { sanitizeRawTlsSettings(it) }
+        }
+        val isHysteria = isHysteriaOutbound(primary)
+        if (isChainMode && isHysteria) {
+            throw IllegalArgumentException(
+                "Chain mode is not supported for Hysteria2 (UDP/QUIC) in Xray-core v26.12.22"
+            )
+        }
+        val streamSettings = primary.optJSONObject("streamSettings")
+        val effectiveSpec = if (isChainMode || isHysteria) null else dpiSpec
+        if (!effectiveSpec.isNullOrBlank()) {
+            val ss = streamSettings ?: JSONObject().also { primary.put("streamSettings", it) }
+            val sockopt = ss.optJSONObject("sockopt") ?: JSONObject().also { ss.put("sockopt", it) }
+            sockopt.put(SOCKOPT_DPI_EVASION_KEY, effectiveSpec)
+        } else if (streamSettings != null) {
+            val sockopt = streamSettings.optJSONObject("sockopt")
+            if (sockopt != null) {
+                sockopt.remove(SOCKOPT_DPI_EVASION_KEY)
+                if (sockopt.length() == 0) {
+                    streamSettings.remove("sockopt")
+                }
             }
         }
-        val outbounds = root.optJSONArray("outbounds")
-        if (outbounds != null && outbounds.length() > 0) {
+        applyConservativeTransportDefaults(primary, isRawJson = true)
+
+        if (isChainMode) {
+            // Remove any pre-existing upstream-chain outbound before appending ours.
+            val rebuiltOutbounds = JSONArray()
             for (i in 0 until outbounds.length()) {
-                outbounds.optJSONObject(i)?.let { sanitizeRawTlsSettings(it) }
-            }
-            val primary = outbounds.optJSONObject(0)
-            if (primary != null) {
-                val isHysteria = isHysteriaOutbound(primary)
-                if (isChainMode && isHysteria) {
-                    throw IllegalArgumentException(
-                        "Chain mode is not supported for Hysteria2 (UDP/QUIC) in Xray-core v26.12.22"
-                    )
+                val ob = outbounds.optJSONObject(i) ?: continue
+                if (i == 0 || !ob.optString("tag").equals("upstream-chain", ignoreCase = true)) {
+                    rebuiltOutbounds.put(ob)
                 }
-                val streamSettings = primary.optJSONObject("streamSettings")
-                val effectiveSpec = if (isChainMode || isHysteria) null else dpiSpec
-                if (!effectiveSpec.isNullOrBlank()) {
-                    val ss = streamSettings ?: JSONObject().also { primary.put("streamSettings", it) }
-                    val sockopt = ss.optJSONObject("sockopt") ?: JSONObject().also { ss.put("sockopt", it) }
-                    sockopt.put(SOCKOPT_DPI_EVASION_KEY, effectiveSpec)
-                } else if (streamSettings != null) {
-                    val sockopt = streamSettings.optJSONObject("sockopt")
-                    if (sockopt != null) {
-                        sockopt.remove(SOCKOPT_DPI_EVASION_KEY)
-                        if (sockopt.length() == 0) {
-                            streamSettings.remove("sockopt")
-                        }
-                    }
-                }
-                applyConservativeTransportDefaults(primary)
             }
+            injectUpstreamChain(primary, upstreamSocksPort!!)
+            rebuiltOutbounds.put(buildUpstreamChainOutbound(upstreamSocksPort))
+            root.put("outbounds", rebuiltOutbounds)
         }
+
         if (!root.has("policy")) {
             root.put("policy", defaultPolicy())
         }
         root.toString(2)
+    }
+
+    private fun defaultSocksInbound(listenPort: Int): JSONObject = JSONObject().apply {
+        put("tag", "socks-in")
+        put("listen", "127.0.0.1")
+        put("port", listenPort)
+        put("protocol", "socks")
+        put(
+            "settings",
+            JSONObject().apply {
+                put("auth", "noauth")
+                put("udp", true)
+            }
+        )
+        put(
+            "sniffing",
+            JSONObject().apply {
+                put("enabled", true)
+                put("destOverride", JSONArray().put("http").put("tls").put("quic"))
+                put("routeOnly", true)
+            }
+        )
+    }
+
+    private fun sanitizeRawInbounds(inbounds: JSONArray?, listenPort: Int): JSONObject {
+        if (inbounds != null) {
+            for (i in 0 until inbounds.length()) {
+                val candidate = inbounds.optJSONObject(i) ?: continue
+                if (candidate.optString("protocol").trim().equals("socks", ignoreCase = true)) {
+                    return JSONObject(candidate.toString()).apply {
+                        if (optString("tag").trim().isEmpty()) put("tag", "socks-in")
+                        put("listen", "127.0.0.1")
+                        put("port", listenPort)
+                        put("protocol", "socks")
+                        val settings = optJSONObject("settings") ?: JSONObject().also { put("settings", it) }
+                        settings.put("auth", "noauth")
+                        settings.put("udp", true)
+                    }
+                }
+            }
+        }
+        return defaultSocksInbound(listenPort)
+    }
+
+    private fun injectUpstreamChain(outbound: JSONObject, upstreamSocksPort: Int) {
+        val streamSettings = outbound.optJSONObject("streamSettings") ?: JSONObject().also {
+            outbound.put("streamSettings", it)
+        }
+        val sockopt = streamSettings.optJSONObject("sockopt") ?: JSONObject().also {
+            streamSettings.put("sockopt", it)
+        }
+        sockopt.put("dialerProxy", "upstream-chain")
+    }
+
+    private fun buildUpstreamChainOutbound(upstreamSocksPort: Int): JSONObject = JSONObject().apply {
+        put("tag", "upstream-chain")
+        put("protocol", "socks")
+        put(
+            "settings",
+            JSONObject().apply {
+                put("address", "127.0.0.1")
+                put("port", upstreamSocksPort)
+            }
+        )
+    }
+
+    private fun hasVisionFlow(outbound: JSONObject): Boolean {
+        val settings = outbound.optJSONObject("settings") ?: return false
+        val directFlow = settings.optString("flow").trim()
+        if (directFlow.equals("xtls-rprx-vision", ignoreCase = true)) return true
+        val vnextFlow = settings.optJSONArray("vnext")
+            ?.optJSONObject(0)
+            ?.optJSONArray("users")
+            ?.optJSONObject(0)
+            ?.optString("flow")
+            ?.trim()
+            .orEmpty()
+        return vnextFlow.equals("xtls-rprx-vision", ignoreCase = true)
     }
 
     private fun defaultPolicy(): JSONObject = JSONObject().apply {
@@ -800,7 +942,7 @@ object XrayConfigBuilder {
         )
     }
 
-    private fun applyConservativeTransportDefaults(outbound: JSONObject) {
+    private fun applyConservativeTransportDefaults(outbound: JSONObject, isRawJson: Boolean = false) {
         if (isHysteriaOutbound(outbound)) return
         val streamSettings = outbound.optJSONObject("streamSettings") ?: return
         val network = streamSettings.optString("network").trim().lowercase(Locale.US)
@@ -815,7 +957,7 @@ object XrayConfigBuilder {
                 }
             }
             "ws" -> {
-                if (!outbound.has("mux")) {
+                if (!isRawJson && !outbound.has("mux") && !hasVisionFlow(outbound)) {
                     outbound.put("mux", defaultWsMux())
                 }
             }
@@ -932,6 +1074,31 @@ object XrayConfigBuilder {
         }
     }
 
+    private val SUPPORTED_SECURITIES = setOf("none", "tls", "reality")
+    private val UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+    private fun resolveAndValidatePort(uri: URI, defaultPort: Int, protocol: String): Int {
+        val rawPort = uri.port
+        val port = if (rawPort == -1) defaultPort else rawPort
+        validatePort(port, protocol)
+        return port
+    }
+
+    internal fun validatePort(port: Int, protocol: String) {
+        if (port !in 1..65535) {
+            throw IllegalArgumentException("$protocol URI invalid port: $port (must be 1..65535)")
+        }
+    }
+
+    internal fun requireValidUuid(uuid: String, protocol: String) {
+        if (uuid.isEmpty()) {
+            throw IllegalArgumentException("$protocol URI missing UUID")
+        }
+        if (!UUID_REGEX.matches(uuid)) {
+            throw IllegalArgumentException("$protocol URI invalid UUID: $uuid")
+        }
+    }
+
     private fun parseQueryParams(rawQuery: String?): Map<String, String> {
         if (rawQuery.isNullOrBlank()) return emptyMap()
         val map = linkedMapOf<String, String>()
@@ -939,18 +1106,59 @@ object XrayConfigBuilder {
             if (pair.isEmpty()) continue
             val idx = pair.indexOf('=')
             if (idx < 0) {
-                map[urlDecode(pair)] = ""
+                map[percentDecode(pair)] = ""
             } else {
-                val key = urlDecode(pair.substring(0, idx))
-                val value = urlDecode(pair.substring(idx + 1))
+                val key = percentDecode(pair.substring(0, idx))
+                val value = percentDecode(pair.substring(idx + 1))
                 map[key] = value
             }
         }
         return map
     }
 
-    private fun urlDecode(value: String): String =
-        runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+    /**
+     * RFC 3986 percent-decoding ONLY:
+     * - Converts `%XX` UTF-8 byte sequences once (never double-decodes `%252B` -> `+`).
+     * - Preserves literal `+` as `+` (never converts `+` to space like `URLDecoder.decode`).
+     */
+    internal fun percentDecode(input: String): String {
+        if ('%' !in input) return input
+        val bytes = input.toByteArray(Charsets.UTF_8)
+        val out = ByteArray(bytes.size)
+        var i = 0
+        var o = 0
+        while (i < bytes.size) {
+            val b = bytes[i]
+            if (b == '%'.code.toByte() && i + 2 < bytes.size) {
+                val hi = hexDigit(bytes[i + 1])
+                val lo = hexDigit(bytes[i + 2])
+                if (hi >= 0 && lo >= 0) {
+                    out[o++] = ((hi shl 4) or lo).toByte()
+                    i += 3
+                    continue
+                }
+            }
+            out[o++] = b
+            i++
+        }
+        return String(out, 0, o, Charsets.UTF_8)
+    }
+
+    private fun hexDigit(b: Byte): Int {
+        val c = b.toInt() and 0xFF
+        return when (c) {
+            in '0'.code..'9'.code -> c - '0'.code
+            in 'a'.code..'f'.code -> c - 'a'.code + 10
+            in 'A'.code..'F'.code -> c - 'A'.code + 10
+            else -> -1
+        }
+    }
+
+    private fun decodeBase64Flexible(raw: String): String {
+        val clean = raw.trim().replace('-', '+').replace('_', '/')
+        val bytes = Base64.getDecoder().decode(padBase64(clean))
+        return String(bytes, Charsets.UTF_8)
+    }
 
     private fun padBase64(s: String): String {
         val rem = s.length % 4
