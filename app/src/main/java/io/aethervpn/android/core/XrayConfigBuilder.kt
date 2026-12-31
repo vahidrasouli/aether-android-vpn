@@ -321,6 +321,7 @@ object XrayConfigBuilder {
         }
 
         val outbound = outboundResult.getOrThrow()
+        sanitizeRawTlsSettings(outbound)
         outbound.put("tag", cleanTag)
 
         // Loop-safety: validate destination is not an app TUN / loopback address.
@@ -457,26 +458,6 @@ object XrayConfigBuilder {
         }
 
         val sni = params["sni"]?.trim().orEmpty().ifBlank { host }
-        val insecure = (params["insecure"] ?: params["allowInsecure"])
-            ?.trim()?.lowercase(Locale.US) in setOf("1", "true", "yes")
-        val rawPin = params.entries
-            .firstOrNull { it.key.equals("pinSHA256", ignoreCase = true) }?.value?.trim().orEmpty()
-        val normalizedPins = if (rawPin.isNotEmpty()) {
-            val pins = rawPin.split(",").map { part ->
-                val stripped = part.trim()
-                    .removePrefix("sha256:")
-                    .removePrefix("SHA256:")
-                    .replace(":", "")
-                require(stripped.length == 64 && stripped.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
-                    "Hysteria2 parameter 'pinSHA256' must be 32-byte hex SHA-256 (got invalid value)"
-                }
-                stripped.lowercase(Locale.US)
-            }.filter { it.isNotEmpty() }
-            require(pins.isNotEmpty()) { "Hysteria2 parameter 'pinSHA256' is empty" }
-            pins.joinToString(",")
-        } else {
-            null
-        }
         val alpnRaw = params["alpn"]?.trim().orEmpty()
 
         val settings = JSONObject().apply {
@@ -487,13 +468,12 @@ object XrayConfigBuilder {
 
         val tlsSettings = JSONObject().apply {
             if (sni.isNotEmpty()) put("serverName", sni)
-            if (insecure) put("allowInsecure", true)
-            if (!normalizedPins.isNullOrEmpty()) put("pinnedPeerCertSha256", normalizedPins)
             if (alpnRaw.isNotEmpty()) {
                 val alpnArray = JSONArray()
                 alpnRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { alpnArray.put(it) }
                 if (alpnArray.length() > 0) put("alpn", alpnArray)
             }
+            applyTlsVerificationFromParams(this, params)
         }
 
         val hysteriaSettings = JSONObject().apply {
@@ -592,6 +572,11 @@ object XrayConfigBuilder {
         obj.optString("fp").trim().takeIf { it.isNotEmpty() }?.let { params["fp"] = it }
         obj.optString("alpn").trim().takeIf { it.isNotEmpty() }?.let { params["alpn"] = it }
         obj.optString("type").trim().takeIf { it.isNotEmpty() }?.let { params["mode"] = it }
+        obj.optString("pcs").trim().takeIf { it.isNotEmpty() }?.let { params["pcs"] = it }
+        obj.optString("pinSHA256").trim().takeIf { it.isNotEmpty() }?.let { params["pinSHA256"] = it }
+        obj.optString("vcn").trim().takeIf { it.isNotEmpty() }?.let { params["vcn"] = it }
+        if (obj.has("allowInsecure")) params["allowInsecure"] = obj.optString("allowInsecure")
+        if (obj.has("insecure")) params["insecure"] = obj.optString("insecure")
 
         val settings = JSONObject().apply {
             put("address", host)
@@ -661,7 +646,6 @@ object XrayConfigBuilder {
         }
         val fp = params["fp"]?.trim().orEmpty()
         val alpnRaw = params["alpn"]?.trim().orEmpty()
-        val allowInsecure = params["allowInsecure"]?.trim()?.lowercase(Locale.US) in setOf("1", "true", "yes")
 
         return JSONObject().apply {
             put("network", network)
@@ -679,7 +663,7 @@ object XrayConfigBuilder {
                             }
                             if (alpnArray.length() > 0) put("alpn", alpnArray)
                         }
-                        if (allowInsecure) put("allowInsecure", true)
+                        applyTlsVerificationFromParams(this, params)
                     }
                     put("tlsSettings", tlsSettings)
                 }
@@ -763,6 +747,9 @@ object XrayConfigBuilder {
         }
         val outbounds = root.optJSONArray("outbounds")
         if (outbounds != null && outbounds.length() > 0) {
+            for (i in 0 until outbounds.length()) {
+                outbounds.optJSONObject(i)?.let { sanitizeRawTlsSettings(it) }
+            }
             val primary = outbounds.optJSONObject(0)
             if (primary != null) {
                 val isHysteria = isHysteriaOutbound(primary)
@@ -871,6 +858,76 @@ object XrayConfigBuilder {
         "error", "fatal" -> "error"
         "none", "off" -> "none"
         else -> "warning"
+    }
+
+    private fun applyTlsVerificationFromParams(tlsSettings: JSONObject, params: Map<String, String>) {
+        val pinEntry = params.entries.firstOrNull {
+            it.key.equals("pcs", ignoreCase = true) || it.key.equals("pinSHA256", ignoreCase = true)
+        }
+        val rawPin = pinEntry?.value?.trim().orEmpty()
+        if (rawPin.isNotEmpty()) {
+            val normalizedPin = normalizePinnedPeerCertSha256(rawPin, pinEntry!!.key)
+            tlsSettings.put("pinnedPeerCertSha256", normalizedPin)
+        }
+
+        val rawVcn = params.entries
+            .firstOrNull { it.key.equals("vcn", ignoreCase = true) }?.value?.trim().orEmpty()
+        if (rawVcn.isNotEmpty()) {
+            val normalizedVcn = rawVcn.split(",").map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
+            if (normalizedVcn.isNotEmpty()) {
+                tlsSettings.put("verifyPeerCertByName", normalizedVcn)
+            }
+        }
+
+        val insecureRequested = params.entries.any { (k, v) ->
+            (k.equals("insecure", ignoreCase = true) || k.equals("allowInsecure", ignoreCase = true)) &&
+                v.trim().lowercase(Locale.US) in setOf("1", "true", "yes")
+        }
+        val hasPinOrVcn = tlsSettings.optString("pinnedPeerCertSha256").trim().isNotEmpty() ||
+            tlsSettings.optString("verifyPeerCertByName").trim().isNotEmpty()
+        if (insecureRequested && !hasPinOrVcn) {
+            throw IllegalArgumentException(
+                "allowInsecure/insecure is removed in Xray-core v26.12.22; provide pcs/pinSHA256 (pinnedPeerCertSha256) or vcn (verifyPeerCertByName)"
+            )
+        }
+        tlsSettings.remove("allowInsecure")
+    }
+
+    private fun normalizePinnedPeerCertSha256(rawPin: String, paramName: String): String {
+        val pins = rawPin.split(",").map { part ->
+            val stripped = part.trim()
+                .removePrefix("sha256:")
+                .removePrefix("SHA256:")
+                .replace(":", "")
+            require(stripped.length == 64 && stripped.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                "Parameter '$paramName' must be 32-byte (64-hex) SHA-256 (got invalid value)"
+            }
+            stripped.lowercase(Locale.US)
+        }.filter { it.isNotEmpty() }
+        require(pins.isNotEmpty()) { "Parameter '$paramName' is empty" }
+        return pins.joinToString(",")
+    }
+
+    private fun sanitizeRawTlsSettings(outbound: JSONObject) {
+        val tlsSettings = outbound.optJSONObject("streamSettings")?.optJSONObject("tlsSettings") ?: return
+        if (!tlsSettings.has("allowInsecure")) return
+        val rawValue = tlsSettings.opt("allowInsecure")
+        val wasInsecure = when (rawValue) {
+            is Boolean -> rawValue
+            is Number -> rawValue.toInt() != 0
+            is String -> rawValue.trim().lowercase(Locale.US) in setOf("1", "true", "yes")
+            else -> false
+        }
+        tlsSettings.remove("allowInsecure")
+        if (wasInsecure) {
+            val hasPin = tlsSettings.optString("pinnedPeerCertSha256").trim().isNotEmpty()
+            val hasVcn = tlsSettings.optString("verifyPeerCertByName").trim().isNotEmpty()
+            if (!hasPin && !hasVcn) {
+                throw IllegalArgumentException(
+                    "Raw JSON tlsSettings.allowInsecure=true is removed in Xray-core v26.12.22; provide pinnedPeerCertSha256 or verifyPeerCertByName"
+                )
+            }
+        }
     }
 
     private fun parseQueryParams(rawQuery: String?): Map<String, String> {

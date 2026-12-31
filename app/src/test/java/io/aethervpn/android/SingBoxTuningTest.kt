@@ -1721,11 +1721,12 @@ class SingBoxTuningTest {
     @Test
     fun xrayConfigBuilderHysteria2SchemaSniInsecureAndNoDpiOrMux() {
         val activeDpi = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "example.com")
+        val pinHex = "aa".repeat(32)
         for (scheme in listOf("hy2", "hysteria2")) {
-            val uri = "$scheme://my-secret-auth@hy2.example.com:8443?sni=cdn.example.com&insecure=1#HY2Node"
-            val root = JSONObject(
-                XrayConfigBuilder.buildRuntimeConfig(uri, dpiEvasion = activeDpi).getOrThrow()
-            )
+            val uri = "$scheme://my-secret-auth@hy2.example.com:8443?sni=cdn.example.com&insecure=1&pinSHA256=$pinHex#HY2Node"
+            val configStr = XrayConfigBuilder.buildRuntimeConfig(uri, dpiEvasion = activeDpi).getOrThrow()
+            assertFalse("must never emit allowInsecure", configStr.contains("allowInsecure"))
+            val root = JSONObject(configStr)
             val out = root.getJSONArray("outbounds").getJSONObject(0)
             assertEquals("hysteria", out.getString("protocol"))
             val settings = out.getJSONObject("settings")
@@ -1742,7 +1743,8 @@ class SingBoxTuningTest {
 
             val tls = ss.getJSONObject("tlsSettings")
             assertEquals("cdn.example.com", tls.getString("serverName"))
-            assertTrue(tls.getBoolean("allowInsecure"))
+            assertEquals(pinHex, tls.getString("pinnedPeerCertSha256"))
+            assertFalse(tls.has("allowInsecure"))
 
             val hs = ss.getJSONObject("hysteriaSettings")
             assertEquals(2, hs.getInt("version"))
@@ -1750,9 +1752,9 @@ class SingBoxTuningTest {
         }
 
         // Default SNI falls back to host and allowInsecure is omitted when unset.
-        val basicRoot = JSONObject(
-            XrayConfigBuilder.buildRuntimeConfig("hy2://pw@basic.example.com").getOrThrow()
-        )
+        val basicStr = XrayConfigBuilder.buildRuntimeConfig("hy2://pw@basic.example.com").getOrThrow()
+        assertFalse(basicStr.contains("allowInsecure"))
+        val basicRoot = JSONObject(basicStr)
         val basicOut = basicRoot.getJSONArray("outbounds").getJSONObject(0)
         assertEquals(443, basicOut.getJSONObject("settings").getInt("port"))
         val basicTls = basicOut.getJSONObject("streamSettings").getJSONObject("tlsSettings")
@@ -1805,11 +1807,13 @@ class SingBoxTuningTest {
     @Test
     fun xrayConfigBuilderTesterHysteria2Outbound() {
         val activeDpi = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "example.com")
+        val pinHex = "bb".repeat(32)
         val out = XrayConfigBuilder.buildOutboundForTester(
-            rawUriOrJson = "hy2://tester-auth@hy2.example.com:9443?sni=test.example.com&insecure=1",
+            rawUriOrJson = "hy2://tester-auth@hy2.example.com:9443?sni=test.example.com&insecure=1&pcs=$pinHex",
             outboundTag = "probe-hy2-0",
             dpiEvasion = activeDpi
         ).getOrThrow()
+        assertFalse("must never emit allowInsecure", out.toString().contains("allowInsecure"))
         assertEquals("probe-hy2-0", out.getString("tag"))
         assertEquals("hysteria", out.getString("protocol"))
         assertEquals(2, out.getJSONObject("settings").getInt("version"))
@@ -1823,7 +1827,8 @@ class SingBoxTuningTest {
         assertEquals(2, ss.getJSONObject("hysteriaSettings").getInt("version"))
         assertEquals("tester-auth", ss.getJSONObject("hysteriaSettings").getString("auth"))
         assertEquals("test.example.com", ss.getJSONObject("tlsSettings").getString("serverName"))
-        assertTrue(ss.getJSONObject("tlsSettings").getBoolean("allowInsecure"))
+        assertEquals(pinHex, ss.getJSONObject("tlsSettings").getString("pinnedPeerCertSha256"))
+        assertFalse(ss.getJSONObject("tlsSettings").has("allowInsecure"))
     }
 
     @Test
@@ -1844,5 +1849,67 @@ class SingBoxTuningTest {
         assertEquals("hysteria", firstHy2.getString("protocol"))
         assertEquals("hysteria", firstHy2.getJSONObject("streamSettings").getString("method"))
         assertEquals("export-auth", firstHy2.getJSONObject("streamSettings").getJSONObject("hysteriaSettings").getString("auth"))
+    }
+
+    @Test
+    fun xrayConfigBuilderAllowInsecureRemovedPcsVcnAndRawJsonStrip() {
+        val pin = "01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF"
+        val pinLower = pin.replace(":", "").lowercase()
+
+        // insecure=1 / allowInsecure=true without pin or vcn rejected across all protocols.
+        val rejectedUris = listOf(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&allowInsecure=1",
+            "trojan://secret@example.com:443?security=tls&insecure=1",
+            "hy2://pw@example.com:443?insecure=1"
+        )
+        for (uri in rejectedUris) {
+            val res = XrayConfigBuilder.buildRuntimeConfig(uri)
+            assertTrue("Expected failure for $uri", res.isFailure)
+            val msg = res.exceptionOrNull()?.message.orEmpty()
+            assertTrue("Expected allowInsecure/insecure in '$msg'", msg.contains("allowInsecure", ignoreCase = true))
+            assertTrue("Expected pinnedPeerCertSha256/pcs in '$msg'", msg.contains("pinnedPeerCertSha256", ignoreCase = true))
+            assertTrue("Expected verifyPeerCertByName/vcn in '$msg'", msg.contains("verifyPeerCertByName", ignoreCase = true))
+        }
+
+        // pcs and vcn map cleanly and suppress allowInsecure.
+        val vlessPcs = XrayConfigBuilder.buildRuntimeConfig(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&allowInsecure=1&pcs=$pin&vcn=alt.example.com"
+        ).getOrThrow()
+        assertFalse(vlessPcs.contains("allowInsecure"))
+        val vlessTls = JSONObject(vlessPcs).getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("tlsSettings")
+        assertEquals(pinLower, vlessTls.getString("pinnedPeerCertSha256"))
+        assertEquals("alt.example.com", vlessTls.getString("verifyPeerCertByName"))
+
+        // Invalid pcs rejected by name.
+        val badPcs = XrayConfigBuilder.buildRuntimeConfig(
+            "trojan://pw@example.com:443?security=tls&pcs=not-hex"
+        )
+        assertTrue(badPcs.isFailure)
+        assertTrue(badPcs.exceptionOrNull()?.message.orEmpty().contains("pcs", ignoreCase = true))
+
+        // Raw JSON: allowInsecure=true without pin/vcn rejected by name.
+        val rawBad = """{"outbounds":[{"protocol":"vless","settings":{"address":"example.com","port":443,"id":"11111111-2222-3333-4444-555555555555"},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.com","allowInsecure":true}}}]}"""
+        val rawBadRes = XrayConfigBuilder.buildRuntimeConfig(rawBad)
+        assertTrue(rawBadRes.isFailure)
+        assertTrue(rawBadRes.exceptionOrNull()?.message.orEmpty().contains("allowInsecure", ignoreCase = true))
+        assertTrue(XrayConfigBuilder.buildOutboundForTester(rawBad, "probe-raw-0").isFailure)
+
+        // Raw JSON: allowInsecure=true with pinnedPeerCertSha256 strips allowInsecure cleanly.
+        val rawWithPin = """{"outbounds":[{"protocol":"vless","settings":{"address":"example.com","port":443,"id":"11111111-2222-3333-4444-555555555555"},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.com","allowInsecure":true,"pinnedPeerCertSha256":"$pinLower"}}}]}"""
+        val rawStripped = XrayConfigBuilder.buildRuntimeConfig(rawWithPin).getOrThrow()
+        assertFalse("raw JSON must strip allowInsecure", rawStripped.contains("allowInsecure"))
+        assertEquals(
+            pinLower,
+            JSONObject(rawStripped).getJSONArray("outbounds").getJSONObject(0)
+                .getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("pinnedPeerCertSha256")
+        )
+        val rawTesterOut = XrayConfigBuilder.buildOutboundForTester(rawWithPin, "probe-raw-1").getOrThrow()
+        assertFalse("tester raw JSON must strip allowInsecure", rawTesterOut.toString().contains("allowInsecure"))
+
+        // Raw JSON: allowInsecure=false is stripped cleanly even without pin/vcn.
+        val rawFalse = """{"outbounds":[{"protocol":"trojan","settings":{"address":"example.com","port":443,"password":"pw"},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.com","allowInsecure":false}}}]}"""
+        val rawFalseStripped = XrayConfigBuilder.buildRuntimeConfig(rawFalse).getOrThrow()
+        assertFalse(rawFalseStripped.contains("allowInsecure"))
     }
 }
