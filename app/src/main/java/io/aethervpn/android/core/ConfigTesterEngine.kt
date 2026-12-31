@@ -858,12 +858,17 @@ class ProcessTesterHostLifecycle(
                 return@withContext Result.failure(err)
             }
             process = proc
+            val quietLogLevel = SingBoxEngineManager.isQuietLogLevel(logLevel)
             logJob = logScope.launch {
                 runCatching {
                     BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
                         var line = reader.readLine()
                         while (isActive && line != null) {
-                            val cleaned = SingBoxEngineManager.cleanXrayLogLine(line, socksReady = true)
+                            val cleaned = SingBoxEngineManager.cleanXrayLogLine(
+                                line,
+                                socksReady = true,
+                                quietLogLevel = quietLogLevel
+                            )
                             if (cleaned.isNotEmpty()) {
                                 synchronized(recentHostLogs) {
                                     if (recentHostLogs.size >= MAX_HOST_LOG_LINES) {

@@ -11,6 +11,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 data class SingBoxProfile(
     val id: String,
@@ -135,8 +139,19 @@ object SingBoxProfileRepository {
         return result
     }
 
+    internal const val PING_SAVE_DEBOUNCE_MS = 2_000L
+
     private val cacheLock = Any()
     private val saveMutex = Mutex()
+    private val pingSaveLock = Any()
+    private val pingSaveExecutor = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "aether-repo-ping-save").apply { isDaemon = true }
+    }
+    private var pendingPingSaveDir: File? = null
+    private var pendingPingSaveState: SingBoxProfileStoreState? = null
+    private var pendingPingSaveFuture: ScheduledFuture<*>? = null
+    internal val pingSaveDiskWriteCount = AtomicInteger(0)
+    internal val structuralSaveDiskWriteCount = AtomicInteger(0)
     @Volatile
     private var cachedDirPath: String? = null
     @Volatile
@@ -146,11 +161,21 @@ object SingBoxProfileRepository {
         private set
 
     fun clearCache() {
+        cancelPendingPingSave()
         synchronized(cacheLock) {
             cachedDirPath = null
             cachedState = null
         }
         lastLoadError = null
+    }
+
+    private fun cancelPendingPingSave() {
+        synchronized(pingSaveLock) {
+            pendingPingSaveFuture?.cancel(false)
+            pendingPingSaveFuture = null
+            pendingPingSaveDir = null
+            pendingPingSaveState = null
+        }
     }
 
     private fun parseStoreJson(rawJson: String): SingBoxProfileStoreState {
@@ -234,6 +259,14 @@ object SingBoxProfileRepository {
     }
 
     private fun writeFileAtomicWithFsync(target: File, bytes: ByteArray) {
+        writeFileAtomic(target, bytes, fsync = true)
+    }
+
+    private fun writeFileAtomicNoFsync(target: File, bytes: ByteArray) {
+        writeFileAtomic(target, bytes, fsync = false)
+    }
+
+    private fun writeFileAtomic(target: File, bytes: ByteArray, fsync: Boolean) {
         val parent = target.parentFile ?: File(".")
         parent.mkdirs()
         val uniqueTmp = File(parent, "${target.name}.${UUID.randomUUID()}.tmp")
@@ -241,7 +274,9 @@ object SingBoxProfileRepository {
             FileOutputStream(uniqueTmp).use { fos ->
                 fos.write(bytes)
                 fos.flush()
-                fos.fd.sync()
+                if (fsync) {
+                    fos.fd.sync()
+                }
             }
             if (!uniqueTmp.renameTo(target)) {
                 if (target.exists()) {
@@ -344,6 +379,7 @@ object SingBoxProfileRepository {
     }
 
     fun save(filesDir: File, state: SingBoxProfileStoreState) {
+        cancelPendingPingSave()
         runBlocking {
             saveMutex.withLock {
                 saveUnlocked(filesDir, state)
@@ -351,11 +387,87 @@ object SingBoxProfileRepository {
         }
     }
 
+    /**
+     * Coalesces ping-only updates with a debounce window and writes atomically without fsync
+     * or rewriting `.bak`. Structural saves always go through [save] (atomic + fsync + .bak).
+     */
+    internal fun savePingOnly(
+        filesDir: File,
+        state: SingBoxProfileStoreState,
+        debounceMs: Long = PING_SAVE_DEBOUNCE_MS
+    ) {
+        synchronized(cacheLock) {
+            cachedDirPath = filesDir.absolutePath
+            cachedState = state
+        }
+        synchronized(pingSaveLock) {
+            pendingPingSaveFuture?.cancel(false)
+            pendingPingSaveDir = filesDir
+            pendingPingSaveState = state
+            pendingPingSaveFuture = pingSaveExecutor.schedule(
+                { flushPendingPingSave() },
+                debounceMs.coerceAtLeast(0L),
+                TimeUnit.MILLISECONDS
+            )
+        }
+    }
+
+    /** Immediately writes any pending coalesced ping-only save (no fsync). */
+    fun flushPendingPingSave() {
+        val dir: File
+        val state: SingBoxProfileStoreState
+        synchronized(pingSaveLock) {
+            pendingPingSaveFuture?.cancel(false)
+            pendingPingSaveFuture = null
+            dir = pendingPingSaveDir ?: return
+            state = pendingPingSaveState ?: return
+            pendingPingSaveDir = null
+            pendingPingSaveState = null
+        }
+        runBlocking {
+            saveMutex.withLock {
+                savePingOnlyUnlocked(dir, state)
+            }
+        }
+    }
+
+    private fun savePingOnlyUnlocked(filesDir: File, state: SingBoxProfileStoreState) {
+        filesDir.mkdirs()
+        val file = File(filesDir, STORE_FILENAME)
+        val payloadBytes = serializeStateToBytes(state)
+        writeFileAtomicNoFsync(file, payloadBytes)
+        pingSaveDiskWriteCount.incrementAndGet()
+    }
+
     private fun saveUnlocked(filesDir: File, state: SingBoxProfileStoreState) {
         filesDir.mkdirs()
         val dirPath = filesDir.absolutePath
         val file = File(filesDir, STORE_FILENAME)
         val backupFile = File(filesDir, STORE_BACKUP_FILENAME)
+        val payloadBytes = serializeStateToBytes(state)
+
+        // Keep last-good .bak before replacing the primary store.
+        if (file.exists()) {
+            val existingBytes = runCatching { file.readBytes() }.getOrNull()
+            if (existingBytes != null) {
+                val isExistingValid = runCatching {
+                    JSONObject(String(existingBytes, Charsets.UTF_8))
+                }.isSuccess
+                if (isExistingValid) {
+                    runCatching { writeFileAtomicWithFsync(backupFile, existingBytes) }
+                }
+            }
+        }
+
+        writeFileAtomicWithFsync(file, payloadBytes)
+        structuralSaveDiskWriteCount.incrementAndGet()
+        synchronized(cacheLock) {
+            cachedDirPath = dirPath
+            cachedState = state
+        }
+    }
+
+    private fun serializeStateToBytes(state: SingBoxProfileStoreState): ByteArray {
         val arr = JSONArray()
         for (p in state.profiles) {
             arr.put(JSONObject().apply {
@@ -415,26 +527,7 @@ object SingBoxProfileRepository {
                 put("manualDialDesync", it.toPersistenceJson())
             }
         }
-        val payloadBytes = root.toString().toByteArray(Charsets.UTF_8)
-
-        // Keep last-good .bak before replacing the primary store.
-        if (file.exists()) {
-            val existingBytes = runCatching { file.readBytes() }.getOrNull()
-            if (existingBytes != null) {
-                val isExistingValid = runCatching {
-                    JSONObject(String(existingBytes, Charsets.UTF_8))
-                }.isSuccess
-                if (isExistingValid) {
-                    runCatching { writeFileAtomicWithFsync(backupFile, existingBytes) }
-                }
-            }
-        }
-
-        writeFileAtomicWithFsync(file, payloadBytes)
-        synchronized(cacheLock) {
-            cachedDirPath = dirPath
-            cachedState = state
-        }
+        return root.toString().toByteArray(Charsets.UTF_8)
     }
 
     fun addProfile(
@@ -1108,12 +1201,12 @@ object SingBoxProfileRepository {
             }
         }
         val updated = current.copy(profiles = updatedList)
-        save(filesDir, updated)
+        savePingOnly(filesDir, updated)
         return updated
     }
 
     /**
-     * Persists a batch of test results in a single atomic disk write.
+     * Persists a batch of test results with coalesced debounced atomic write (no fsync).
      */
     fun batchUpdateTestResults(
         filesDir: File,
@@ -1130,7 +1223,7 @@ object SingBoxProfileRepository {
             )
         }
         val updated = current.copy(profiles = updatedList)
-        save(filesDir, updated)
+        savePingOnly(filesDir, updated)
         return updated
     }
 

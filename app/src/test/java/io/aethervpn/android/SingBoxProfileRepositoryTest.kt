@@ -318,4 +318,49 @@ class SingBoxProfileRepositoryTest {
         assertEquals(p2.id, state.activeProfileId)
         assertEquals(listOf(p1.id, p2.id, p3.id), state.profiles.map { it.id })
     }
+
+    @Test
+    fun pingOnlySavesCoalesceWithoutRewritingBackupAndStructuralCancelsPending() {
+        val dir = tempFolder.newFolder("singbox_ping_coalesce")
+        SingBoxProfileRepository.clearCache()
+        val p1 = SingBoxProfileRepository.addProfile(
+            dir,
+            "vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443?security=tls#PingNode"
+        ).getOrThrow()
+
+        val bakFile = File(dir, SingBoxProfileRepository.STORE_BACKUP_FILENAME)
+        assertFalse("No .bak should exist after initial single profile save", bakFile.exists())
+
+        val beforePingWrites = SingBoxProfileRepository.pingSaveDiskWriteCount.get()
+        // Rapid burst of ping-only updates should stay in RAM cache until debounce/flush.
+        SingBoxProfileRepository.updateTestResult(dir, p1.id, 120L, null, null)
+        SingBoxProfileRepository.updateTestResult(dir, p1.id, 95L, "198.51.100.9", "DE")
+        SingBoxProfileRepository.updateTestResult(dir, p1.id, 88L, "198.51.100.9", "DE")
+
+        assertEquals(beforePingWrites, SingBoxProfileRepository.pingSaveDiskWriteCount.get())
+        assertEquals(88L, SingBoxProfileRepository.load(dir).profiles.first().lastPingMs)
+
+        // Explicit flush performs exactly 1 coalesced disk write without creating .bak.
+        SingBoxProfileRepository.flushPendingPingSave()
+        assertEquals(beforePingWrites + 1, SingBoxProfileRepository.pingSaveDiskWriteCount.get())
+        assertFalse("Ping-only save must not rewrite .bak", bakFile.exists())
+
+        // Reloading from disk confirms coalesced final ping value persisted.
+        SingBoxProfileRepository.clearCache()
+        val reloaded = SingBoxProfileRepository.load(dir).profiles.first()
+        assertEquals(88L, reloaded.lastPingMs)
+        assertEquals("DE", reloaded.lastCountry)
+
+        // Structural save cancels any pending ping-only save and creates .bak.
+        SingBoxProfileRepository.updateTestResult(dir, p1.id, 77L, "198.51.100.9", "DE")
+        val beforeStructuralPingWrites = SingBoxProfileRepository.pingSaveDiskWriteCount.get()
+        SingBoxProfileRepository.addProfile(
+            dir,
+            "trojan://pass@198.51.100.2:443#SecondNode"
+        ).getOrThrow()
+        assertTrue("Structural save must create .bak", bakFile.exists())
+        SingBoxProfileRepository.flushPendingPingSave()
+        assertEquals(beforeStructuralPingWrites, SingBoxProfileRepository.pingSaveDiskWriteCount.get())
+        assertEquals(77L, SingBoxProfileRepository.load(dir).profiles.first { it.id == p1.id }.lastPingMs)
+    }
 }

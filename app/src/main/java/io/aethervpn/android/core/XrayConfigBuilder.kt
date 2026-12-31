@@ -58,7 +58,10 @@ object XrayConfigBuilder {
         logLevel: String = "warning",
         dpiEvasion: DialDesyncConfig? = null,
         upstreamSocksPort: Int? = null,
-        dpiTuning: DpiEvasionTuningParams = DpiEvasionTuningParams.DEFAULT
+        dpiTuning: DpiEvasionTuningParams = DpiEvasionTuningParams.DEFAULT,
+        policyBufferSizeKb: Int = DEFAULT_POLICY_BUFFER_SIZE_KB,
+        policyConnIdleSec: Int = DEFAULT_POLICY_CONN_IDLE_SEC,
+        tcpKeepAliveIntervalSec: Int = DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC
     ): Result<String> {
         val trimmed = rawUriOrJson.trim()
         if (trimmed.isEmpty()) {
@@ -80,7 +83,16 @@ object XrayConfigBuilder {
         val normalizedLog = normalizeLogLevel(logLevel)
 
         if (trimmed.startsWith("{")) {
-            return injectDpiEvasionIntoRawJson(trimmed, listenPort, normalizedLog, dpiSpec, upstreamSocksPort)
+            return injectDpiEvasionIntoRawJson(
+                rawJson = trimmed,
+                listenPort = listenPort,
+                normalizedLogLevel = normalizedLog,
+                dpiSpec = dpiSpec,
+                upstreamSocksPort = upstreamSocksPort,
+                policyBufferSizeKb = policyBufferSizeKb,
+                policyConnIdleSec = policyConnIdleSec,
+                tcpKeepAliveIntervalSec = tcpKeepAliveIntervalSec
+            )
         }
 
         val proxyOutboundResult = parseUriToOutbound(trimmed, dpiSpec)
@@ -94,7 +106,7 @@ object XrayConfigBuilder {
                 IllegalArgumentException("Chain mode is not supported for Hysteria2 (UDP/QUIC) in Xray-core v26.12.22")
             )
         }
-        applyConservativeTransportDefaults(proxyOutbound)
+        applyConservativeTransportDefaults(proxyOutbound, tcpKeepAliveIntervalSec = tcpKeepAliveIntervalSec)
 
         val outbounds = JSONArray().apply {
             put(proxyOutbound)
@@ -138,7 +150,7 @@ object XrayConfigBuilder {
             )
             put("inbounds", JSONArray().put(defaultSocksInbound(listenPort)))
             put("outbounds", outbounds)
-            put("policy", defaultPolicy())
+            put("policy", defaultPolicy(policyBufferSizeKb, policyConnIdleSec))
             put(
                 "routing",
                 JSONObject().apply {
@@ -773,7 +785,10 @@ object XrayConfigBuilder {
         listenPort: Int,
         normalizedLogLevel: String,
         dpiSpec: String?,
-        upstreamSocksPort: Int? = null
+        upstreamSocksPort: Int? = null,
+        policyBufferSizeKb: Int = DEFAULT_POLICY_BUFFER_SIZE_KB,
+        policyConnIdleSec: Int = DEFAULT_POLICY_CONN_IDLE_SEC,
+        tcpKeepAliveIntervalSec: Int = DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC
     ): Result<String> = runCatching {
         val isChainMode = upstreamSocksPort != null && upstreamSocksPort in 1..65535
         val root = JSONObject(rawJson)
@@ -826,7 +841,7 @@ object XrayConfigBuilder {
                 }
             }
         }
-        applyConservativeTransportDefaults(primary, isRawJson = true)
+        applyConservativeTransportDefaults(primary, isRawJson = true, tcpKeepAliveIntervalSec = tcpKeepAliveIntervalSec)
 
         if (isChainMode) {
             // Remove any pre-existing upstream-chain outbound before appending ours.
@@ -843,7 +858,7 @@ object XrayConfigBuilder {
         }
 
         if (!root.has("policy")) {
-            root.put("policy", defaultPolicy())
+            root.put("policy", defaultPolicy(policyBufferSizeKb, policyConnIdleSec))
         }
         root.toString(2)
     }
@@ -864,7 +879,7 @@ object XrayConfigBuilder {
             "sniffing",
             JSONObject().apply {
                 put("enabled", true)
-                put("destOverride", JSONArray().put("http").put("tls").put("quic"))
+                put("destOverride", JSONArray().put("quic"))
                 put("routeOnly", true)
             }
         )
@@ -926,15 +941,18 @@ object XrayConfigBuilder {
         return vnextFlow.equals("xtls-rprx-vision", ignoreCase = true)
     }
 
-    private fun defaultPolicy(): JSONObject = JSONObject().apply {
+    private fun defaultPolicy(
+        bufferSizeKb: Int = DEFAULT_POLICY_BUFFER_SIZE_KB,
+        connIdleSec: Int = DEFAULT_POLICY_CONN_IDLE_SEC
+    ): JSONObject = JSONObject().apply {
         put(
             "levels",
             JSONObject().put(
                 "0",
                 JSONObject().apply {
-                    put("bufferSize", DEFAULT_POLICY_BUFFER_SIZE_KB)
+                    put("bufferSize", bufferSizeKb)
                     put("handshake", DEFAULT_POLICY_HANDSHAKE_SEC)
-                    put("connIdle", DEFAULT_POLICY_CONN_IDLE_SEC)
+                    put("connIdle", connIdleSec)
                     put("uplinkOnly", DEFAULT_POLICY_UPLINK_ONLY_SEC)
                     put("downlinkOnly", DEFAULT_POLICY_DOWNLINK_ONLY_SEC)
                 }
@@ -942,7 +960,11 @@ object XrayConfigBuilder {
         )
     }
 
-    private fun applyConservativeTransportDefaults(outbound: JSONObject, isRawJson: Boolean = false) {
+    private fun applyConservativeTransportDefaults(
+        outbound: JSONObject,
+        isRawJson: Boolean = false,
+        tcpKeepAliveIntervalSec: Int = DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC
+    ) {
         if (isHysteriaOutbound(outbound)) return
         val streamSettings = outbound.optJSONObject("streamSettings") ?: return
         val network = streamSettings.optString("network").trim().lowercase(Locale.US)
@@ -965,8 +987,8 @@ object XrayConfigBuilder {
         val sockopt = streamSettings.optJSONObject("sockopt") ?: JSONObject().also {
             streamSettings.put("sockopt", it)
         }
-        if (!sockopt.has("tcpKeepAliveInterval")) {
-            sockopt.put("tcpKeepAliveInterval", DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC)
+        if (!sockopt.has("tcpKeepAliveInterval") && tcpKeepAliveIntervalSec > 0) {
+            sockopt.put("tcpKeepAliveInterval", tcpKeepAliveIntervalSec)
         }
     }
 
@@ -983,12 +1005,12 @@ object XrayConfigBuilder {
         put("concurrency", DEFAULT_WS_MUX_CONCURRENCY)
     }
 
-    const val DEFAULT_POLICY_BUFFER_SIZE_KB = 128
+    const val DEFAULT_POLICY_BUFFER_SIZE_KB = 64
     const val DEFAULT_POLICY_HANDSHAKE_SEC = 6
     const val DEFAULT_POLICY_CONN_IDLE_SEC = 300
     const val DEFAULT_POLICY_UPLINK_ONLY_SEC = 2
     const val DEFAULT_POLICY_DOWNLINK_ONLY_SEC = 5
-    const val DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC = 30
+    const val DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC = 45
     const val DEFAULT_XMUX_MAX_CONCURRENCY = 8
     const val DEFAULT_XMUX_C_MAX_REUSE_TIMES = 32
     const val DEFAULT_XMUX_H_MAX_REQUEST_TIMES = "600-900"

@@ -283,6 +283,11 @@ data class VpnConfig(
     val taskStackSize: Int = 81920,
     val udpTimeoutMs: Int = 5000,
     val mapDnsEnabled: Boolean = true,
+    val xrayPolicyBufferSizeKb: Int = DEFAULT_XRAY_POLICY_BUFFER_SIZE_KB,
+    val xrayPolicyConnIdleSec: Int = DEFAULT_XRAY_POLICY_CONN_IDLE_SEC,
+    val xrayTcpKeepAliveIntervalSec: Int = DEFAULT_XRAY_TCP_KEEP_ALIVE_INTERVAL_SEC,
+    val hevMaxSessionCount: Int = DEFAULT_HEV_MAX_SESSION_COUNT,
+    val hevTcpBufferSizeBytes: Int = DEFAULT_HEV_TCP_BUFFER_SIZE_BYTES,
     // Xray integration (Phase 1 & Phase 2 multi-hop chaining)
     val singBoxEnabled: Boolean = false,
     val singBoxOnly: Boolean = false,
@@ -402,7 +407,12 @@ data class VpnConfig(
             aetherTcpKeepaliveSecs = 90,
             aetherHalfCloseSecs = 15,
             taskStackSize = 32768,
-            udpTimeoutMs = 5000
+            udpTimeoutMs = 5000,
+            xrayPolicyBufferSizeKb = 32,
+            xrayPolicyConnIdleSec = 180,
+            xrayTcpKeepAliveIntervalSec = 60,
+            hevMaxSessionCount = 256,
+            hevTcpBufferSizeBytes = 131072
         )
 
         EngineLabPreset.BALANCED -> copy(
@@ -415,7 +425,12 @@ data class VpnConfig(
             aetherTcpKeepaliveSecs = 60,
             aetherHalfCloseSecs = 30,
             taskStackSize = 81920,
-            udpTimeoutMs = 5000
+            udpTimeoutMs = 5000,
+            xrayPolicyBufferSizeKb = 64,
+            xrayPolicyConnIdleSec = 300,
+            xrayTcpKeepAliveIntervalSec = 45,
+            hevMaxSessionCount = 384,
+            hevTcpBufferSizeBytes = 196608
         )
 
         EngineLabPreset.TURBO -> copy(
@@ -428,7 +443,12 @@ data class VpnConfig(
             aetherTcpKeepaliveSecs = 45,
             aetherHalfCloseSecs = 30,
             taskStackSize = 81920,
-            udpTimeoutMs = 5000
+            udpTimeoutMs = 5000,
+            xrayPolicyBufferSizeKb = 128,
+            xrayPolicyConnIdleSec = 300,
+            xrayTcpKeepAliveIntervalSec = 30,
+            hevMaxSessionCount = 512,
+            hevTcpBufferSizeBytes = 262144
         )
 
         EngineLabPreset.CUSTOM -> this
@@ -716,6 +736,11 @@ data class VpnConfig(
         const val SING_BOX_SOCKS_PORT = 1825
         const val DEFAULT_TUN_MTU = 1280
         const val CELLULAR_TUN_MTU = 1400
+        const val DEFAULT_XRAY_POLICY_BUFFER_SIZE_KB = 64
+        const val DEFAULT_XRAY_POLICY_CONN_IDLE_SEC = 300
+        const val DEFAULT_XRAY_TCP_KEEP_ALIVE_INTERVAL_SEC = 45
+        const val DEFAULT_HEV_MAX_SESSION_COUNT = 384
+        const val DEFAULT_HEV_TCP_BUFFER_SIZE_BYTES = 196608
         const val SING_BOX_ONLY_TUN_MTU = 1500
         const val TUN_IPV4_ADDRESS = "172.19.0.1"
         const val TUN_IPV4_PREFIX = 30
@@ -942,6 +967,16 @@ data class VpnConfig(
                 taskStackSize = p.getInt("task_stack_size", 81920),
                 udpTimeoutMs = p.getInt("udp_timeout_ms", 5000),
                 mapDnsEnabled = p.getBoolean("map_dns_enabled", true),
+                xrayPolicyBufferSizeKb = p.getInt("xray_policy_buffer_size_kb", DEFAULT_XRAY_POLICY_BUFFER_SIZE_KB)
+                    .coerceIn(16, 512),
+                xrayPolicyConnIdleSec = p.getInt("xray_policy_conn_idle_sec", DEFAULT_XRAY_POLICY_CONN_IDLE_SEC)
+                    .coerceIn(30, 1800),
+                xrayTcpKeepAliveIntervalSec = p.getInt("xray_tcp_keep_alive_interval_sec", DEFAULT_XRAY_TCP_KEEP_ALIVE_INTERVAL_SEC)
+                    .coerceIn(0, 300),
+                hevMaxSessionCount = p.getInt("hev_max_session_count", DEFAULT_HEV_MAX_SESSION_COUNT)
+                    .coerceIn(64, 2048),
+                hevTcpBufferSizeBytes = p.getInt("hev_tcp_buffer_size_bytes", DEFAULT_HEV_TCP_BUFFER_SIZE_BYTES)
+                    .coerceIn(65536, 1048576),
                 singBoxEnabled = p.getBoolean("sing_box_enabled", false),
                 singBoxOnly = p.getBoolean("sing_box_only", false),
                 chainMode = enumOrDefault(p.getString("chain_mode", null), ChainMode.SINGBOX_ONLY),
@@ -1041,6 +1076,11 @@ data class VpnConfig(
                 .putInt("task_stack_size", config.taskStackSize)
                 .putInt("udp_timeout_ms", config.udpTimeoutMs)
                 .putBoolean("map_dns_enabled", config.mapDnsEnabled)
+                .putInt("xray_policy_buffer_size_kb", config.xrayPolicyBufferSizeKb.coerceIn(16, 512))
+                .putInt("xray_policy_conn_idle_sec", config.xrayPolicyConnIdleSec.coerceIn(30, 1800))
+                .putInt("xray_tcp_keep_alive_interval_sec", config.xrayTcpKeepAliveIntervalSec.coerceIn(0, 300))
+                .putInt("hev_max_session_count", config.hevMaxSessionCount.coerceIn(64, 2048))
+                .putInt("hev_tcp_buffer_size_bytes", config.hevTcpBufferSizeBytes.coerceIn(65536, 1048576))
                 .putBoolean("sing_box_enabled", config.singBoxEnabled)
                 .putBoolean("sing_box_only", config.chainMode == ChainMode.SINGBOX_ONLY)
                 .putString("chain_mode", config.chainMode.name)

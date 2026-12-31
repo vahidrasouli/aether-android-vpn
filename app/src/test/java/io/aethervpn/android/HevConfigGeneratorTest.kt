@@ -25,10 +25,10 @@ class HevConfigGeneratorTest {
         assertTrue(yaml.contains("ipv4: '172.19.0.1'"))
         assertTrue(yaml.contains("ipv6: 'fd00:ae7::1'"))
         assertTrue(yaml.contains("task-stack-size: 81920"))
-        assertTrue(yaml.contains("tcp-buffer-size: 262144"))
+        assertTrue(yaml.contains("tcp-buffer-size: 196608"))
         assertTrue(yaml.contains("log-level: 'warn'"))
         assertTrue(yaml.contains("connect-timeout: 15000"))
-        assertTrue(yaml.contains("max-session-count: 512"))
+        assertTrue(yaml.contains("max-session-count: 384"))
         assertTrue(yaml.contains("cache-size: 10000"))
         assertTrue(yaml.contains("tcp-read-write-timeout: 300000"))
         assertTrue(yaml.contains("limit-nofile: 65535"))
@@ -51,7 +51,8 @@ class HevConfigGeneratorTest {
             VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_ONLY, hevMode = HevMode.TCP_ONLY)
         )
         assertTrue(singBoxOnlyYaml.contains("mtu: 1500"))
-        assertTrue(singBoxOnlyYaml.contains("tcp-buffer-size: 262144"))
+        assertTrue(singBoxOnlyYaml.contains("tcp-buffer-size: 196608"))
+        assertTrue(singBoxOnlyYaml.contains("max-session-count: 384"))
         assertTrue(singBoxOnlyYaml.contains("log-level: 'warn'"))
         assertTrue(singBoxOnlyYaml.contains("task-stack-size: 81920"))
         assertTrue(singBoxOnlyYaml.contains("tcp-read-write-timeout: 300000"))
@@ -174,5 +175,27 @@ class HevConfigGeneratorTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun hevPresetMatrixEcoBalancedTurbo() {
+        val manager = HevTunnelManager(File(System.getProperty("java.io.tmpdir") ?: "."))
+        val ecoYaml = manager.generateYamlConfig(
+            VpnConfig().applyEngineLabPreset(io.aethervpn.android.core.EngineLabPreset.ECO)
+        )
+        assertTrue(ecoYaml.contains("max-session-count: 256"))
+        assertTrue(ecoYaml.contains("tcp-buffer-size: 131072"))
+
+        val balancedYaml = manager.generateYamlConfig(
+            VpnConfig().applyEngineLabPreset(io.aethervpn.android.core.EngineLabPreset.BALANCED)
+        )
+        assertTrue(balancedYaml.contains("max-session-count: 384"))
+        assertTrue(balancedYaml.contains("tcp-buffer-size: 196608"))
+
+        val turboYaml = manager.generateYamlConfig(
+            VpnConfig().applyEngineLabPreset(io.aethervpn.android.core.EngineLabPreset.TURBO)
+        )
+        assertTrue(turboYaml.contains("max-session-count: 512"))
+        assertTrue(turboYaml.contains("tcp-buffer-size: 262144"))
     }
 }

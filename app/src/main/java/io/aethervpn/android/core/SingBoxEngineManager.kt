@@ -129,7 +129,10 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             logLevel = config.sbLogLevel,
             dpiEvasion = effectiveDialDesync,
             upstreamSocksPort = upstreamSocksPort,
-            dpiTuning = config.dpiEvasionTuningParams()
+            dpiTuning = config.dpiEvasionTuningParams(),
+            policyBufferSizeKb = config.xrayPolicyBufferSizeKb,
+            policyConnIdleSec = config.xrayPolicyConnIdleSec,
+            tcpKeepAliveIntervalSec = config.xrayTcpKeepAliveIntervalSec
         )
         if (runtimeJsonResult.isFailure) {
             return Result.failure(
@@ -192,7 +195,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         activeIntentionalStop = intentionalStop
         activeProcess = proc
         isSocksReady = false
-        startLogPump(proc, logTag)
+        startLogPump(proc, logTag, quietLogLevel = isQuietLogLevel(config.sbLogLevel))
 
         // Allow Xray/HEV listener to bind before issuing the first SOCKS5 readiness probe.
         delay(INITIAL_READINESS_DELAY_MS)
@@ -271,14 +274,18 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         runCatching { f?.delete() }
     }
 
-    private fun startLogPump(proc: Process, tag: String) {
+    private fun startLogPump(proc: Process, tag: String, quietLogLevel: Boolean = false) {
         logReaderJob?.cancel()
         logReaderJob = logScope.launch {
             runCatching {
                 BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
                     var line: String? = reader.readLine()
                     while (isActive && line != null) {
-                        val cleaned = cleanXrayLogLine(line, socksReady = isSocksReady)
+                        val cleaned = cleanXrayLogLine(
+                            rawLine = line,
+                            socksReady = isSocksReady,
+                            quietLogLevel = quietLogLevel
+                        )
                         if (cleaned.isNotEmpty()) {
                             DiagnosticsLog.record(tag, cleaned)
                         }
@@ -361,8 +368,27 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             return candidates.firstOrNull { it.exists() && it.canExecute() }
         }
 
-        internal fun cleanXrayLogLine(rawLine: String, socksReady: Boolean = true): String {
-            val cleaned = stripAnsiCodes(rawLine).trim()
+        internal fun isQuietLogLevel(logLevel: String?): Boolean {
+            val norm = normalizeDpiLogLevel(logLevel)
+            return norm == "warn" || norm == "error"
+        }
+
+        internal fun cleanXrayLogLine(
+            rawLine: String,
+            socksReady: Boolean = true,
+            quietLogLevel: Boolean = false
+        ): String {
+            if (rawLine.isEmpty()) return ""
+            val noAnsi = if (rawLine.indexOf('\u001B') >= 0) stripAnsiCodes(rawLine) else rawLine
+            val cleaned = noAnsi.trim()
+            if (cleaned.isEmpty()) return ""
+            if (quietLogLevel) {
+                val hasEndStream = cleaned.indexOf("END_STREAM") >= 0 || cleaned.indexOf("end_stream") >= 0
+                val hasSocksEof = !socksReady && (cleaned.indexOf("EOF") >= 0 || cleaned.indexOf("eof") >= 0)
+                if (!hasEndStream && !hasSocksEof) {
+                    return cleaned
+                }
+            }
             if (cleaned.contains("protocol error: received DATA after END_STREAM", ignoreCase = true)) {
                 return ""
             }
@@ -624,7 +650,10 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                         logLevel = config.sbLogLevel,
                         dpiEvasion = dialDesync,
                         upstreamSocksPort = upstreamSocksPort,
-                        dpiTuning = config.dpiEvasionTuningParams()
+                        dpiTuning = config.dpiEvasionTuningParams(),
+                        policyBufferSizeKb = config.xrayPolicyBufferSizeKb,
+                        policyConnIdleSec = config.xrayPolicyConnIdleSec,
+                        tcpKeepAliveIntervalSec = config.xrayTcpKeepAliveIntervalSec
                     ).getOrThrow()
                 },
                 timeoutMs = timeoutMs,
@@ -683,13 +712,14 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 }
                 proc = pb.start()
 
+                val quietLogLevel = isQuietLogLevel(logLevel)
                 // Continuously drain combined stdout/stderr so a full OS pipe buffer can never deadlock the core
                 drainJob = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     runCatching {
                         BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
                             var line: String? = reader.readLine()
                             while (isActive && line != null) {
-                                val cleaned = cleanXrayLogLine(line)
+                                val cleaned = cleanXrayLogLine(line, quietLogLevel = quietLogLevel)
                                 if (cleaned.isNotEmpty()) {
                                     if (cleaned.contains("dpievasion", ignoreCase = true)) {
                                         DiagnosticsLog.record("Xray", cleaned)

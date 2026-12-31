@@ -18,6 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 object DiagnosticsLog {
     internal const val MAX_ENTRIES = 2000
     private const val UI_BURST_EMIT_INTERVAL_MS = 250L
+    internal const val IDENTICAL_LINE_RATE_WINDOW_MS = 1000L
 
     private val lock = Any()
     private val ring = ArrayDeque<String>(MAX_ENTRIES)
@@ -26,6 +27,10 @@ object DiagnosticsLog {
     private var lastPattern: String? = null
     private var lastCleanMessage: String? = null
     private var lastTag: String? = null
+    private var lastRawTag: String? = null
+    private var lastRawMessage: String? = null
+    private var lastRawTs: String = ""
+    private var lastRawEmitMs: Long = 0L
     private var repeatCount: Int = 0
     private var lastUiEmitMs: Long = 0L
     private var lastSoarTelemetryBody: String? = null
@@ -148,6 +153,33 @@ object DiagnosticsLog {
     }
 
     internal fun recordInternal(tag: String, message: String, nowMs: Long) {
+        // Fast-path: rate-limit repeated identical lines before regex/date/buffer work,
+        // keeping the exact (xN) count suffix up to date.
+        var notifyFastMsg: String? = null
+        synchronized(lock) {
+            if (ring.isNotEmpty() && lastRawTag == tag && lastRawMessage == message && lastCleanMessage != null) {
+                repeatCount++
+                val baseMsg = lastCleanMessage!!
+                val elapsed = nowMs - lastRawEmitMs
+                ring[ring.lastIndex] = "$lastRawTs [$tag] $baseMsg (x$repeatCount)"
+                if (repeatCount <= 2 || elapsed >= IDENTICAL_LINE_RATE_WINDOW_MS) {
+                    lastRawEmitMs = nowMs
+                    lastUiEmitMs = nowMs
+                    _logsFlow.value = ring.toList()
+                    if (repeatCount <= 2) {
+                        notifyFastMsg = baseMsg
+                    }
+                }
+                if (notifyFastMsg == null) return
+            }
+        }
+        if (notifyFastMsg != null) {
+            for (listener in listeners) {
+                runCatching { listener(tag, notifyFastMsg!!) }
+            }
+            return
+        }
+
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(nowMs))
         var clean = message
         secretPatterns.forEach { rx ->
@@ -200,6 +232,10 @@ object DiagnosticsLog {
                 lastPattern = pattern
                 lastCleanMessage = clean
                 lastTag = tag
+                lastRawTag = tag
+                lastRawMessage = message
+                lastRawTs = ts
+                lastRawEmitMs = nowMs
                 repeatCount = 1
                 val line = "$ts [$tag] $clean"
                 if (ring.size >= MAX_ENTRIES) ring.removeFirst()
@@ -229,6 +265,10 @@ object DiagnosticsLog {
         lastPattern = null
         lastCleanMessage = null
         lastTag = null
+        lastRawTag = null
+        lastRawMessage = null
+        lastRawTs = ""
+        lastRawEmitMs = 0L
         repeatCount = 0
         lastUiEmitMs = 0L
         lastSoarTelemetryBody = null
@@ -251,6 +291,10 @@ object DiagnosticsLog {
                 lastPattern = null
                 lastCleanMessage = null
                 lastTag = null
+                lastRawTag = null
+                lastRawMessage = null
+                lastRawTs = ""
+                lastRawEmitMs = 0L
                 repeatCount = 0
             }
             if (ring.none { it.contains("[Soar] Resolvers:") }) {

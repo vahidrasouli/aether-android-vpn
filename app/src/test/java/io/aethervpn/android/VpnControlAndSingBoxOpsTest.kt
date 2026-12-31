@@ -226,4 +226,38 @@ class VpnControlAndSingBoxOpsTest {
         val realErr = "proxy/socks: failed to read request > connection reset by peer"
         assertEquals(realErr, SingBoxEngineManager.cleanXrayLogLine(realErr, socksReady = false))
     }
+
+    @Test
+    fun cleanXrayLogLine_quietFastPathAndAnsiHandling() {
+        assertTrue(SingBoxEngineManager.isQuietLogLevel("warn"))
+        assertTrue(SingBoxEngineManager.isQuietLogLevel("warning"))
+        assertTrue(SingBoxEngineManager.isQuietLogLevel("error"))
+        assertFalse(SingBoxEngineManager.isQuietLogLevel("info"))
+        assertFalse(SingBoxEngineManager.isQuietLogLevel("debug"))
+
+        val plain = "2026/01/01 12:00:00 [Warning] normal warning message"
+        assertEquals(plain, SingBoxEngineManager.cleanXrayLogLine(plain, socksReady = true, quietLogLevel = true))
+
+        val ansi = "\u001B[33m[Warning]\u001B[0m stripped line"
+        assertEquals("[Warning] stripped line", SingBoxEngineManager.cleanXrayLogLine(ansi, socksReady = true, quietLogLevel = true))
+
+        val spam = "protocol error: received DATA after END_STREAM"
+        assertEquals("", SingBoxEngineManager.cleanXrayLogLine(spam, socksReady = true, quietLogLevel = true))
+
+        val eofLine = "proxy/socks: failed to read request > EOF"
+        assertEquals("", SingBoxEngineManager.cleanXrayLogLine(eofLine, socksReady = false, quietLogLevel = true))
+        assertEquals(eofLine, SingBoxEngineManager.cleanXrayLogLine(eofLine, socksReady = true, quietLogLevel = true))
+    }
+
+    @Test
+    fun diagnosticsLog_rateCapsIdenticalLinesWithCountSuffix() {
+        io.aethervpn.android.core.DiagnosticsLog.clear()
+        val baseMs = 1_700_000_000_000L
+        repeat(50) { i ->
+            io.aethervpn.android.core.DiagnosticsLog.recordInternal("Xray", "repeated identical error", baseMs + i * 5L)
+        }
+        val entries = io.aethervpn.android.core.DiagnosticsLog.entries()
+        assertEquals(1, entries.size)
+        assertTrue("Expected (x50) count suffix, got: ${entries[0]}", entries[0].endsWith("repeated identical error (x50)"))
+    }
 }

@@ -186,7 +186,8 @@ class SingBoxTuningTest {
             )
         )
         assertTrue(yaml.contains("mtu: 1500"))
-        assertTrue(yaml.contains("tcp-buffer-size: 262144"))
+        assertTrue(yaml.contains("tcp-buffer-size: 196608"))
+        assertTrue(yaml.contains("max-session-count: 384"))
         assertTrue(yaml.contains("log-level: 'warn'"))
         assertTrue(yaml.contains("task-stack-size: 81920"))
         assertTrue(yaml.contains("connect-timeout: 15000"))
@@ -535,7 +536,7 @@ class SingBoxTuningTest {
         assertEquals("tls", offStream.getString("security"))
         val offSockopt = offStream.getJSONObject("sockopt")
         assertFalse(offSockopt.has("dpiEvasion"))
-        assertEquals(30, offSockopt.getInt("tcpKeepAliveInterval"))
+        assertEquals(45, offSockopt.getInt("tcpKeepAliveInterval"))
 
         val offXhttp = offStream.getJSONObject("xhttpSettings")
         assertEquals("packet-up", offXhttp.getString("mode"))
@@ -561,7 +562,7 @@ class SingBoxTuningTest {
             .getJSONObject("streamSettings")
         val inheritSockopt = inheritStream.getJSONObject("sockopt")
         assertFalse(inheritSockopt.has("dpiEvasion"))
-        assertEquals(30, inheritSockopt.getInt("tcpKeepAliveInterval"))
+        assertEquals(45, inheritSockopt.getInt("tcpKeepAliveInterval"))
 
         // 3. DPI Evasion ON (dns.auto.chatgpt.com) -> emit streamSettings.sockopt.dpiEvasion
         val onConfig = DialDesyncConfig(
@@ -956,7 +957,7 @@ class SingBoxTuningTest {
         val rawSockopt = rawStream.getJSONObject("sockopt")
         assertEquals("upstream-chain", rawSockopt.getString("dialerProxy"))
         assertFalse(rawSockopt.has("dpiEvasion"))
-        assertEquals(30, rawSockopt.getInt("tcpKeepAliveInterval"))
+        assertEquals(45, rawSockopt.getInt("tcpKeepAliveInterval"))
         val rawChainUpstream = rawChain.getJSONArray("outbounds").getJSONObject(1)
         assertEquals("upstream-chain", rawChainUpstream.getString("tag"))
         assertEquals("socks", rawChainUpstream.getString("protocol"))
@@ -1221,7 +1222,7 @@ class SingBoxTuningTest {
         val xhttpRoot = JSONObject(XrayConfigBuilder.buildRuntimeConfig(xhttpUri).getOrThrow())
         val xhttpOut = xhttpRoot.getJSONArray("outbounds").getJSONObject(0)
         val policyLevel0 = xhttpRoot.getJSONObject("policy").getJSONObject("levels").getJSONObject("0")
-        assertEquals(128, policyLevel0.getInt("bufferSize"))
+        assertEquals(64, policyLevel0.getInt("bufferSize"))
         assertEquals(6, policyLevel0.getInt("handshake"))
         assertEquals(300, policyLevel0.getInt("connIdle"))
         val xmux = xhttpOut.getJSONObject("streamSettings").getJSONObject("xhttpSettings").getJSONObject("xmux")
@@ -1231,7 +1232,7 @@ class SingBoxTuningTest {
         assertEquals("600-900", xmux.getString("hMaxRequestTimes"))
         assertEquals("1800-3000", xmux.getString("hMaxReusableSecs"))
         assertEquals(30, xmux.getInt("hKeepAlivePeriod"))
-        assertEquals(30, xhttpOut.getJSONObject("streamSettings").getJSONObject("sockopt").getInt("tcpKeepAliveInterval"))
+        assertEquals(45, xhttpOut.getJSONObject("streamSettings").getJSONObject("sockopt").getInt("tcpKeepAliveInterval"))
         assertFalse("xhttp should use xmux, not outbound mux", xhttpOut.has("mux"))
 
         // ws URI gets conservative outbound mux defaults.
@@ -1280,6 +1281,94 @@ class SingBoxTuningTest {
         assertEquals(15, rawWsOut.getJSONObject("streamSettings").getJSONObject("sockopt").getInt("tcpKeepAliveInterval"))
         assertFalse("raw JSON explicit mux.enabled=false must win", rawWsOut.getJSONObject("mux").getBoolean("enabled"))
         assertEquals(-1, rawWsOut.getJSONObject("mux").getInt("concurrency"))
+    }
+
+    @Test
+    fun xrayConfigBuilderPresetMatrixAndCustomOverrides() {
+        val uri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls&sni=example.com"
+        val presets = listOf(
+            Triple(io.aethervpn.android.core.EngineLabPreset.ECO, Triple(32, 180, 60), Pair(256, 131072)),
+            Triple(io.aethervpn.android.core.EngineLabPreset.BALANCED, Triple(64, 300, 45), Pair(384, 196608)),
+            Triple(io.aethervpn.android.core.EngineLabPreset.TURBO, Triple(128, 300, 30), Pair(512, 262144))
+        )
+        for ((preset, xrayExpected, hevExpected) in presets) {
+            val cfg = VpnConfig().applyEngineLabPreset(preset)
+            assertEquals(preset, cfg.detectEngineLabPreset())
+            assertEquals(xrayExpected.first, cfg.xrayPolicyBufferSizeKb)
+            assertEquals(xrayExpected.second, cfg.xrayPolicyConnIdleSec)
+            assertEquals(xrayExpected.third, cfg.xrayTcpKeepAliveIntervalSec)
+            assertEquals(hevExpected.first, cfg.hevMaxSessionCount)
+            assertEquals(hevExpected.second, cfg.hevTcpBufferSizeBytes)
+
+            val root = JSONObject(
+                XrayConfigBuilder.buildRuntimeConfig(
+                    rawUriOrJson = uri,
+                    policyBufferSizeKb = cfg.xrayPolicyBufferSizeKb,
+                    policyConnIdleSec = cfg.xrayPolicyConnIdleSec,
+                    tcpKeepAliveIntervalSec = cfg.xrayTcpKeepAliveIntervalSec
+                ).getOrThrow()
+            )
+            val level0 = root.getJSONObject("policy").getJSONObject("levels").getJSONObject("0")
+            assertEquals("${preset.name} bufferSize", xrayExpected.first, level0.getInt("bufferSize"))
+            assertEquals("${preset.name} connIdle", xrayExpected.second, level0.getInt("connIdle"))
+            val keepAlive = root.getJSONArray("outbounds").getJSONObject(0)
+                .getJSONObject("streamSettings").getJSONObject("sockopt").getInt("tcpKeepAliveInterval")
+            assertEquals("${preset.name} tcpKeepAliveInterval", xrayExpected.third, keepAlive)
+        }
+
+        // Stored custom values survive builder without preset clobbering.
+        val customCfg = VpnConfig(
+            xrayPolicyBufferSizeKb = 96,
+            xrayPolicyConnIdleSec = 240,
+            xrayTcpKeepAliveIntervalSec = 20
+        )
+        val customRoot = JSONObject(
+            XrayConfigBuilder.buildRuntimeConfig(
+                rawUriOrJson = uri,
+                policyBufferSizeKb = customCfg.xrayPolicyBufferSizeKb,
+                policyConnIdleSec = customCfg.xrayPolicyConnIdleSec,
+                tcpKeepAliveIntervalSec = customCfg.xrayTcpKeepAliveIntervalSec
+            ).getOrThrow()
+        )
+        val customLevel0 = customRoot.getJSONObject("policy").getJSONObject("levels").getJSONObject("0")
+        assertEquals(96, customLevel0.getInt("bufferSize"))
+        assertEquals(240, customLevel0.getInt("connIdle"))
+        assertEquals(
+            20,
+            customRoot.getJSONArray("outbounds").getJSONObject(0)
+                .getJSONObject("streamSettings").getJSONObject("sockopt").getInt("tcpKeepAliveInterval")
+        )
+    }
+
+    @Test
+    fun xrayConfigBuilderSniffingQuicOnlyAndRuleMatches() {
+        val uri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls&sni=example.com"
+        val root = JSONObject(XrayConfigBuilder.buildRuntimeConfig(uri).getOrThrow())
+        val sniffing = root.getJSONArray("inbounds").getJSONObject(0).getJSONObject("sniffing")
+        assertTrue(sniffing.getBoolean("enabled"))
+        assertTrue(sniffing.getBoolean("routeOnly"))
+        val destOverride = sniffing.getJSONArray("destOverride")
+        assertEquals(1, destOverride.length())
+        assertEquals("quic", destOverride.getString(0))
+
+        // Verify Google-QUIC allow rule stays ordered before generic UDP:443 block rule.
+        val rules = root.getJSONObject("routing").getJSONArray("rules")
+        var googleQuicIdx = -1
+        var blockQuicIdx = -1
+        for (i in 0 until rules.length()) {
+            val r = rules.getJSONObject(i)
+            if (r.optString("network") == "udp" && r.optString("port") == "443") {
+                val domains = r.optJSONArray("domain")
+                if (domains != null && r.optString("outboundTag") == "proxy") {
+                    googleQuicIdx = i
+                    assertTrue(domains.toString().contains("domain:google.com"))
+                } else if (domains == null && r.optString("outboundTag") == "block") {
+                    blockQuicIdx = i
+                }
+            }
+        }
+        assertTrue("Expected Google-QUIC UDP:443 allow rule", googleQuicIdx >= 0)
+        assertTrue("Expected fallback UDP:443 block rule", blockQuicIdx > googleQuicIdx)
     }
 
     @Test

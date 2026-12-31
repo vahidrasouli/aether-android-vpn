@@ -73,8 +73,8 @@ class HevTunnelManager(private val cacheDir: File) {
             append("misc:\n")
             // Bounded coroutine stack & UDP session lifetime from Engine & Performance Lab
             append("  task-stack-size: ").append(config.taskStackSize).append('\n')
-            append("  tcp-buffer-size: ").append(TCP_BUFFER_SIZE_BYTES).append('\n')
-            append("  max-session-count: 512\n")
+            append("  tcp-buffer-size: ").append(config.hevTcpBufferSizeBytes).append('\n')
+            append("  max-session-count: ").append(config.hevMaxSessionCount).append('\n')
             append("  connect-timeout: ").append(CONNECT_TIMEOUT_MS).append('\n')
             append("  tcp-read-write-timeout: 300000\n")
             append("  udp-read-write-timeout: ").append(config.udpTimeoutMs).append('\n')
@@ -166,9 +166,10 @@ class HevTunnelManager(private val cacheDir: File) {
     }
 
     companion object {
-        // 256 KiB per-session TCP buffer gives ~1.8 MB/s BDP headroom at ~140ms RTT
-        // while staying bounded for low-RAM Android devices.
-        const val TCP_BUFFER_SIZE_BYTES = 262144
+        // Balanced default: 192 KiB per-session TCP buffer and 384 max sessions.
+        // Eco: 128 KiB / 256, Turbo: 256 KiB / 512 (configured via VpnConfig presets).
+        const val TCP_BUFFER_SIZE_BYTES = 196608
+        const val MAX_SESSION_COUNT = 384
         const val CONNECT_TIMEOUT_MS = 15000
     }
 }
