@@ -321,7 +321,9 @@ object XrayConfigBuilder {
         }
 
         val outbound = outboundResult.getOrThrow()
-        sanitizeRawTlsSettings(outbound)
+        runCatching { sanitizeRawTlsSettings(outbound) }.onFailure {
+            return Result.failure(it)
+        }
         outbound.put("tag", cleanTag)
 
         // Loop-safety: validate destination is not an app TUN / loopback address.
