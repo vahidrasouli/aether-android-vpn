@@ -523,7 +523,7 @@
                 android:layout_height="18dp"
                 android:contentDescription="@null"
                 android:src="@drawable/ic_tunnel_24"
-                app:tint="@color/singbox_accent_light" />
+                app:tint="@color/accent_primary" />
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -558,7 +558,7 @@
             android:layout_marginTop="8dp"
             android:clickable="true"
             android:focusable="true"
-            app:strokeColor="@color/singbox_accent"
+            app:strokeColor="@color/accent_primary"
             app:strokeWidth="1dp">
 
             <LinearLayout
@@ -580,7 +580,7 @@
                         android:contentDescription="@null"
                         android:padding="7dp"
                         android:src="@drawable/ic_protocol_24"
-                        app:tint="@color/singbox_accent_light" />
+                        app:tint="@color/accent_primary" />
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -611,7 +611,8 @@
                         android:id="@+id/switchSingBoxEnabled"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="6dp" />
+                        android:layout_marginEnd="6dp"
+                        android:contentDescription="@string/singbox_entry_title" />
 
                     <ImageView
                         android:layout_width="20dp"
@@ -639,7 +640,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="ROUTING CHAIN"
-                        android:textColor="@color/singbox_accent_light"
+                        android:textColor="@color/accent_primary"
                         android:textSize="11sp"
                         android:textStyle="bold" />
 

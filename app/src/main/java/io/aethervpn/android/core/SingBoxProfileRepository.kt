@@ -845,6 +845,40 @@ object SingBoxProfileRepository {
         else -> profiles.filter { it.subscriptionId == tabId }
     }
 
+    fun matchesSearchFilter(
+        profile: SingBoxProfile,
+        query: String,
+        aliveOnly: Boolean,
+        host: String = ""
+    ): Boolean {
+        if (aliveOnly && !isHealthyLatency(profile.lastPingMs)) return false
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return true
+        return profile.name.contains(trimmed, ignoreCase = true) ||
+            profile.protocol.contains(trimmed, ignoreCase = true) ||
+            (host.isNotEmpty() && host.contains(trimmed, ignoreCase = true))
+    }
+
+    fun filterProfiles(
+        profiles: List<SingBoxProfile>,
+        tabId: String,
+        query: String = "",
+        aliveOnly: Boolean = false,
+        hostProvider: (SingBoxProfile) -> String = { "" }
+    ): List<SingBoxProfile> {
+        val inTab = filterProfilesByTab(profiles, tabId)
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() && !aliveOnly) return inTab
+        return inTab.filter { p ->
+            matchesSearchFilter(
+                profile = p,
+                query = trimmed,
+                aliveOnly = aliveOnly,
+                host = if (trimmed.isNotEmpty()) hostProvider(p) else ""
+            )
+        }
+    }
+
     fun filterProfilesForTestAll(profiles: List<SingBoxProfile>, selectedTabId: String): List<SingBoxProfile> =
         filterProfilesByTab(profiles, selectedTabId)
 
@@ -1001,6 +1035,35 @@ object SingBoxProfileRepository {
 
     fun deleteProfile(filesDir: File, profileId: String): SingBoxProfileStoreState =
         deleteProfiles(filesDir, setOf(profileId))
+
+    fun restoreProfile(
+        filesDir: File,
+        profile: SingBoxProfile,
+        index: Int = -1,
+        restoreAsActive: Boolean = false
+    ): SingBoxProfileStoreState {
+        val current = load(filesDir)
+        if (current.profiles.any { it.id == profile.id }) {
+            val nextActive = if (restoreAsActive) profile.id else current.activeProfileId
+            return if (nextActive == current.activeProfileId) {
+                current
+            } else {
+                current.copy(activeProfileId = nextActive).also { save(filesDir, it) }
+            }
+        }
+        val restored = ArrayList<SingBoxProfile>(current.profiles.size + 1)
+        restored.addAll(current.profiles)
+        val insertAt = if (index < 0) restored.size else index.coerceIn(0, restored.size)
+        restored.add(insertAt, profile)
+        val nextActive = if (restoreAsActive || current.activeProfileId == null) {
+            profile.id
+        } else {
+            current.activeProfileId
+        }
+        val updated = current.copy(activeProfileId = nextActive, profiles = restored)
+        save(filesDir, updated)
+        return updated
+    }
 
     fun deleteProfiles(filesDir: File, profileIds: Set<String>): SingBoxProfileStoreState {
         val current = load(filesDir)

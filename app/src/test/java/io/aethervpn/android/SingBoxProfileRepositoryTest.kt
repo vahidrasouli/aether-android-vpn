@@ -182,4 +182,140 @@ class SingBoxProfileRepositoryTest {
         val leftoverTmps = dir.listFiles().orEmpty().filter { it.name.endsWith(".tmp") }
         assertTrue("Expected no leftover .tmp files, found: $leftoverTmps", leftoverTmps.isEmpty())
     }
+
+    @Test
+    fun filterProfilesByNameHostProtocolAndAliveOnly() {
+        val p1 = SingBoxProfile(
+            id = "p1",
+            name = "Germany Fast",
+            protocol = "VLESS",
+            rawUriOrJson = "vless://11111111-2222-3333-4444-555555555555@de.example.com:443",
+            lastPingMs = 85L,
+            subscriptionId = "sub1"
+        )
+        val p2 = SingBoxProfile(
+            id = "p2",
+            name = "Netherlands Backup",
+            protocol = "TROJAN",
+            rawUriOrJson = "trojan://pass@nl.example.org:8443",
+            lastPingMs = SingBoxProfileRepository.FAILED_PING_MS,
+            subscriptionId = "sub1"
+        )
+        val p3 = SingBoxProfile(
+            id = "p3",
+            name = "Finland Relay",
+            protocol = "VMESS",
+            rawUriOrJson = "vmess://eyJhZGQiOiJmaS5leGFtcGxlLm5ldCJ9",
+            lastPingMs = null,
+            subscriptionId = null
+        )
+        val p4 = SingBoxProfile(
+            id = "p4",
+            name = "France Edge",
+            protocol = "SHADOWSOCKS",
+            rawUriOrJson = "ss://YWVzLTEyOC1nY206cGFzcw==@198.51.100.42:443",
+            lastPingMs = 210L,
+            subscriptionId = "sub2"
+        )
+        val hostMap = mapOf(
+            "p1" to "de.example.com:443",
+            "p2" to "nl.example.org:8443",
+            "p3" to "fi.example.net:443",
+            "p4" to "198.51.100.42:443"
+        )
+        val all = listOf(p1, p2, p3, p4)
+
+        // By name (case-insensitive)
+        assertEquals(
+            listOf("p1"),
+            SingBoxProfileRepository.filterProfiles(all, SingBoxProfileRepository.TAB_ALL_ID, query = "germany") { hostMap[it.id].orEmpty() }.map { it.id }
+        )
+        // By host
+        assertEquals(
+            listOf("p4"),
+            SingBoxProfileRepository.filterProfiles(all, SingBoxProfileRepository.TAB_ALL_ID, query = "198.51.100.42") { hostMap[it.id].orEmpty() }.map { it.id }
+        )
+        // By protocol
+        assertEquals(
+            listOf("p2"),
+            SingBoxProfileRepository.filterProfiles(all, SingBoxProfileRepository.TAB_ALL_ID, query = "trojan") { hostMap[it.id].orEmpty() }.map { it.id }
+        )
+        // Alive only (excludes null and FAILED_PING_MS)
+        assertEquals(
+            listOf("p1", "p4"),
+            SingBoxProfileRepository.filterProfiles(all, SingBoxProfileRepository.TAB_ALL_ID, aliveOnly = true) { hostMap[it.id].orEmpty() }.map { it.id }
+        )
+        // Scoped to active card + aliveOnly
+        assertEquals(
+            listOf("p1"),
+            SingBoxProfileRepository.filterProfiles(all, "sub1", aliveOnly = true) { hostMap[it.id].orEmpty() }.map { it.id }
+        )
+        // Scoped to active card + query mismatch
+        assertTrue(
+            SingBoxProfileRepository.filterProfiles(all, "sub1", query = "france") { hostMap[it.id].orEmpty() }.isEmpty()
+        )
+    }
+
+    @Test
+    fun restoreProfileRestoresSnapshotIndexPingAndActiveState() {
+        val dir = tempFolder.newFolder("singbox_undo_restore")
+        SingBoxProfileRepository.clearCache()
+
+        val p1 = SingBoxProfileRepository.addProfile(
+            dir,
+            "vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443?security=tls#One"
+        ).getOrThrow()
+        val p2 = SingBoxProfileRepository.addProfile(
+            dir,
+            "trojan://pass@198.51.100.2:443#Two"
+        ).getOrThrow()
+        val p3 = SingBoxProfileRepository.addProfile(
+            dir,
+            "vless://11111111-2222-3333-4444-555555555555@198.51.100.3:443?security=tls#Three"
+        ).getOrThrow()
+
+        SingBoxProfileRepository.setActiveProfile(dir, p2.id)
+        var state = SingBoxProfileRepository.updateTestResult(
+            dir,
+            p2.id,
+            pingMs = 112L,
+            exitIp = "203.0.113.20",
+            country = "DE"
+        )
+        val snapshot = state.profiles.first { it.id == p2.id }
+        val originalIndex = state.profiles.indexOfFirst { it.id == p2.id }
+        assertEquals(1, originalIndex)
+        assertEquals(p2.id, state.activeProfileId)
+
+        // Delete active middle profile
+        state = SingBoxProfileRepository.deleteProfile(dir, p2.id)
+        assertEquals(listOf(p1.id, p3.id), state.profiles.map { it.id })
+        assertEquals(p1.id, state.activeProfileId)
+
+        // Undo restore with active flag
+        state = SingBoxProfileRepository.restoreProfile(
+            filesDir = dir,
+            profile = snapshot,
+            index = originalIndex,
+            restoreAsActive = true
+        )
+        assertEquals(listOf(p1.id, p2.id, p3.id), state.profiles.map { it.id })
+        assertEquals(p2.id, state.activeProfileId)
+        val restoredP2 = state.profiles[1]
+        assertEquals(112L, restoredP2.lastPingMs)
+        assertEquals("203.0.113.20", restoredP2.lastExitIp)
+        assertEquals("DE", restoredP2.lastCountry)
+
+        // Deleting and restoring a non-active profile keeps active profile unchanged
+        val p3Snapshot = state.profiles.first { it.id == p3.id }
+        state = SingBoxProfileRepository.deleteProfile(dir, p3.id)
+        state = SingBoxProfileRepository.restoreProfile(
+            filesDir = dir,
+            profile = p3Snapshot,
+            index = 2,
+            restoreAsActive = false
+        )
+        assertEquals(p2.id, state.activeProfileId)
+        assertEquals(listOf(p1.id, p2.id, p3.id), state.profiles.map { it.id })
+    }
 }

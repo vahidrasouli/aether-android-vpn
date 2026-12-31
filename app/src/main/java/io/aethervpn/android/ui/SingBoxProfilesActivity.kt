@@ -66,6 +66,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -95,6 +96,10 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     private var isSelectionMode = false
     private val multiSelectedIds = LinkedHashSet<String>()
     private var listBuildJob: Job? = null
+    private var searchDebounceJob: Job? = null
+    private var searchQuery: String = ""
+    private var aliveOnlyFilter: Boolean = false
+    private var isClearingSearch: Boolean = false
     private val countFormat: NumberFormat by lazy { NumberFormat.getIntegerInstance() }
     private var selectedTabId: String = SingBoxProfileRepository.TAB_ALL_ID
     private var tabIds: List<String> = emptyList()
@@ -303,11 +308,46 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             refreshSelectedSubscription()
         }
 
+        binding.etSearchProfiles.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (isClearingSearch) return
+                val next = s?.toString().orEmpty()
+                if (next == searchQuery) return
+                searchQuery = next
+                searchDebounceJob?.cancel()
+                if (next.isEmpty()) {
+                    renderList()
+                } else {
+                    searchDebounceJob = lifecycleScope.launch {
+                        delay(150L)
+                        renderList()
+                    }
+                }
+            }
+        })
+
+        binding.chipAliveOnly.setOnCheckedChangeListener { _, isChecked ->
+            if (isClearingSearch) return@setOnCheckedChangeListener
+            if (aliveOnlyFilter == isChecked) return@setOnCheckedChangeListener
+            aliveOnlyFilter = isChecked
+            renderList()
+        }
+
+        binding.btnClearFilters.setOnClickListener {
+            clearSearchAndFilters()
+        }
+
         bindSwitches()
         refreshAll(restoreScrollToActive = true)
     }
 
     override fun onDestroy() {
+        searchDebounceJob?.cancel()
+        searchDebounceJob = null
+        listBuildJob?.cancel()
+        listBuildJob = null
         fastScroller?.detach()
         fastScroller = null
         super.onDestroy()
@@ -465,28 +505,65 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         binding.btnRefreshSubscription.visibility = if (!sub?.url.isNullOrBlank()) View.VISIBLE else View.GONE
     }
 
+    private fun isFilterActive(): Boolean = searchQuery.isNotBlank() || aliveOnlyFilter
+
+    private fun clearSearchAndFilters() {
+        searchDebounceJob?.cancel()
+        isClearingSearch = true
+        try {
+            searchQuery = ""
+            aliveOnlyFilter = false
+            binding.etSearchProfiles.setText("")
+            binding.chipAliveOnly.isChecked = false
+        } finally {
+            isClearingSearch = false
+        }
+        renderList()
+    }
+
     private fun renderList(scrollToActive: Boolean = false) {
-        val visibleProfiles = SingBoxProfileRepository.filterProfilesByTab(storeState.profiles, selectedTabId)
-        val empty = visibleProfiles.isEmpty()
-        binding.tvProfileCountBadge.text = countFormat.format(visibleProfiles.size)
-        binding.tvProfilesEmpty.visibility = if (empty) View.VISIBLE else View.GONE
-        binding.rvSingBoxProfiles.visibility = if (empty) View.GONE else View.VISIBLE
-        submitProfilesList(scrollToActive = scrollToActive, visibleProfiles = visibleProfiles)
+        val hasAnyProfiles = storeState.profiles.isNotEmpty()
+        binding.layoutSearchFilter.visibility = if (hasAnyProfiles) View.VISIBLE else View.GONE
+        submitProfilesList(scrollToActive = scrollToActive)
     }
 
     private fun submitProfilesList(
-        scrollToActive: Boolean = false,
-        visibleProfiles: List<SingBoxProfile> = SingBoxProfileRepository.filterProfilesByTab(storeState.profiles, selectedTabId)
+        scrollToActive: Boolean = false
     ) {
+        val allProfiles = storeState.profiles
+        val tabId = selectedTabId
+        val query = searchQuery
+        val aliveOnly = aliveOnlyFilter
+        val filterActive = query.isNotBlank() || aliveOnly
         val activeId = storeState.activeProfile?.id
         listBuildJob?.cancel()
         listBuildJob = lifecycleScope.launch {
-            val items = withContext(Dispatchers.Default) {
-                buildUiItems(visibleProfiles, activeId)
+            val (items, tabProfiles) = withContext(Dispatchers.Default) {
+                val inTab = SingBoxProfileRepository.filterProfilesByTab(allProfiles, tabId)
+                val uiItems = buildUiItems(inTab, query, aliveOnly, activeId)
+                uiItems to inTab
+            }
+            binding.tvProfileCountBadge.text = if (filterActive) {
+                "${countFormat.format(items.size)}/${countFormat.format(tabProfiles.size)}"
+            } else {
+                countFormat.format(tabProfiles.size)
+            }
+            val isEmpty = items.isEmpty()
+            binding.layoutProfilesEmpty.visibility = if (isEmpty) View.VISIBLE else View.GONE
+            binding.rvSingBoxProfiles.visibility = if (isEmpty) View.GONE else View.VISIBLE
+            if (isEmpty) {
+                if (tabProfiles.isNotEmpty() && filterActive) {
+                    binding.tvProfilesEmpty.text = "No profiles match your search or filter."
+                    binding.btnClearFilters.visibility = View.VISIBLE
+                } else {
+                    binding.tvProfilesEmpty.text =
+                        "No Xray profiles yet.\nTap + in the top bar to paste VLESS, VMess, Trojan, SS, or JSON."
+                    binding.btnClearFilters.visibility = View.GONE
+                }
             }
             adapter.submitList(items) {
                 if (scrollToActive && items.isNotEmpty()) {
-                    val activeIndex = SingBoxProfileRepository.findActiveProfileIndex(visibleProfiles, activeId)
+                    val activeIndex = items.indexOfFirst { it.id == activeId }
                     if (activeIndex >= 0) {
                         binding.rvSingBoxProfiles.post {
                             val lm = binding.rvSingBoxProfiles.layoutManager as? LinearLayoutManager ?: return@post
@@ -500,44 +577,92 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun buildUiItems(
-        profiles: List<SingBoxProfile>,
+        profilesInTab: List<SingBoxProfile>,
+        query: String,
+        aliveOnly: Boolean,
         activeId: String?
     ): List<SingBoxProfileUiItem> {
-        val out = ArrayList<SingBoxProfileUiItem>(profiles.size)
-        for (p in profiles) {
+        val trimmedQuery = query.trim()
+        val filtered = if (trimmedQuery.isEmpty() && !aliveOnly) {
+            profilesInTab
+        } else {
+            profilesInTab.filter { p ->
+                val host = if (trimmedQuery.isNotEmpty()) serverPreviewCache[p.id].orEmpty() else ""
+                SingBoxProfileRepository.matchesSearchFilter(
+                    profile = p,
+                    query = trimmedQuery,
+                    aliveOnly = aliveOnly,
+                    host = host
+                )
+            }
+        }
+        val out = ArrayList<SingBoxProfileUiItem>(filtered.size)
+        for (p in filtered) {
             val isTesting = testingIds.contains(p.id)
             val progressPct = testProgressMap[p.id]
             val err = testErrors[p.id]
             val isUnsupported = !XrayConfigBuilder.isXrayCompatible(p.rawUriOrJson)
             val pingText: String
+            val pingA11y: String
             val pingColor: Int
             when {
                 isUnsupported -> {
-                    pingText = "Unsupported"
+                    pingText = "⊘ Unsupported"
+                    pingA11y = "Unsupported"
                     pingColor = colorErrorText
                 }
                 isTesting -> {
-                    pingText = if (progressPct != null) "$progressPct%" else "Testing…"
+                    pingText = if (progressPct != null) "… $progressPct%" else "… Testing"
+                    pingA11y = if (progressPct != null) "Testing $progressPct percent" else "Testing"
                     pingColor = colorAccentSecondary
                 }
                 !err.isNullOrBlank() || SingBoxProfileRepository.isFailedLatency(p.lastPingMs) -> {
-                    pingText = "Timeout"
+                    pingText = "✕ Timeout"
+                    pingA11y = "Timeout"
                     pingColor = colorErrorText
                 }
                 SingBoxProfileRepository.isHealthyLatency(p.lastPingMs) -> {
                     val ms = p.lastPingMs!!
-                    pingText = "$ms ms"
-                    pingColor = when {
-                        ms < 150L -> colorLogSuccess
-                        ms <= 400L -> colorWarningText
-                        else -> colorErrorText
+                    when {
+                        ms < 150L -> {
+                            pingText = "✓ $ms ms"
+                            pingA11y = "$ms ms, fast"
+                            pingColor = colorLogSuccess
+                        }
+                        ms <= 400L -> {
+                            pingText = "● $ms ms"
+                            pingA11y = "$ms ms, fair"
+                            pingColor = colorWarningText
+                        }
+                        else -> {
+                            pingText = "▲ $ms ms"
+                            pingA11y = "$ms ms, slow"
+                            pingColor = colorErrorText
+                        }
                     }
                 }
                 else -> {
                     pingText = "--"
+                    pingA11y = "untested"
                     pingColor = colorTextSecondary
                 }
             }
+            val exitCountry = p.lastCountry?.trim()?.takeIf { it.isNotBlank() }?.uppercase()
+            val exitFlag = if (exitCountry != null && exitCountry.length == 2) {
+                val iso = if (exitCountry == "UK") "GB" else exitCountry
+                val emoji = SingBoxConfigParser.countryCodeToFlagEmoji(iso)
+                if (emoji.isNotEmpty()) "$emoji $iso" else iso
+            } else {
+                exitCountry
+            }
+            val exitIp = p.lastExitIp?.trim()?.takeIf { it.isNotBlank() }
+            val exitInfoText = when {
+                exitFlag != null && exitIp != null -> "$exitFlag • $exitIp"
+                exitFlag != null -> exitFlag
+                exitIp != null -> exitIp
+                else -> null
+            }
+
             val cardOverride = if (p.subscriptionId.isNullOrBlank()) {
                 storeState.manualDialDesync
             } else {
@@ -547,21 +672,35 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             val effectiveDesync = DialDesyncConfig.resolveEffective(p.dialDesync, cardOverride)
             val dsInherited = directOverride == null && effectiveDesync.isActive
             val dsBadge = if (effectiveDesync.isActive) effectiveDesync.badgeLabel(inherited = dsInherited) else null
+            val protocolBadge = protocolBadgeCache[p.id] ?: p.protocol.uppercase()
+            val hostPort = serverPreviewCache[p.id] ?: ""
+            val isSelected = p.id == activeId
+
+            val rowA11y = buildString(96) {
+                append(p.name)
+                append(", ").append(protocolBadge)
+                append(", ").append(pingA11y)
+                if (hostPort.isNotEmpty()) append(", ").append(hostPort)
+                if (exitInfoText != null) append(", exit ").append(exitInfoText)
+                if (isSelected) append(", active")
+            }
 
             out.add(
                 SingBoxProfileUiItem(
                     id = p.id,
                     name = p.name,
-                    protocolBadge = protocolBadgeCache[p.id] ?: p.protocol.uppercase(),
-                    hostPort = serverPreviewCache[p.id] ?: "",
+                    protocolBadge = protocolBadge,
+                    hostPort = hostPort,
                     pingText = pingText,
                     pingColor = pingColor,
-                    isSelected = p.id == activeId,
+                    isSelected = isSelected,
                     speedText = testSpeeds[p.id],
                     isMultiSelected = isSelectionMode && multiSelectedIds.contains(p.id),
                     inSelectionMode = isSelectionMode,
                     dialDesyncBadge = dsBadge,
-                    dialDesyncInherited = dsInherited
+                    dialDesyncInherited = dsInherited,
+                    exitInfoText = exitInfoText,
+                    rowContentDescription = rowA11y
                 )
             )
         }
@@ -2118,7 +2257,13 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun selectAllVisibleProfiles() {
-        val visible = SingBoxProfileRepository.filterProfilesByTab(storeState.profiles, selectedTabId)
+        val visible = SingBoxProfileRepository.filterProfiles(
+            profiles = storeState.profiles,
+            tabId = selectedTabId,
+            query = searchQuery,
+            aliveOnly = aliveOnlyFilter,
+            hostProvider = { serverPreviewCache[it.id].orEmpty() }
+        )
         visible.forEach { multiSelectedIds.add(it.id) }
         updateMultiSelectBar()
         submitProfilesList()
@@ -2357,7 +2502,9 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         val isMultiSelected: Boolean = false,
         val inSelectionMode: Boolean = false,
         val dialDesyncBadge: String? = null,
-        val dialDesyncInherited: Boolean = false
+        val dialDesyncInherited: Boolean = false,
+        val exitInfoText: String? = null,
+        val rowContentDescription: String = ""
     )
 
     private object ProfileDiffCallback : DiffUtil.ItemCallback<SingBoxProfileUiItem>() {
@@ -2397,11 +2544,19 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             b.cbMultiSelect.visibility = if (item.inSelectionMode) View.VISIBLE else View.GONE
             b.cbMultiSelect.isChecked = item.isMultiSelected
             b.btnMoreProfile.visibility = if (item.inSelectionMode) View.INVISIBLE else View.VISIBLE
+            b.cardProfileItem.contentDescription = item.rowContentDescription
             b.tvProfileName.text = item.name
             b.tvProtocolBadge.text = item.protocolBadge
             b.tvServerPreview.text = item.hostPort
             b.tvProfilePingBadge.text = item.pingText
             b.tvProfilePingBadge.setTextColor(item.pingColor)
+
+            if (item.exitInfoText != null) {
+                b.tvExitInfo.visibility = View.VISIBLE
+                b.tvExitInfo.text = item.exitInfoText
+            } else {
+                b.tvExitInfo.visibility = View.GONE
+            }
 
             if (item.dialDesyncBadge != null) {
                 b.tvDialDesyncBadge.visibility = View.VISIBLE
@@ -2482,20 +2637,57 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                                 true
                             }
                             6 -> {
+                                val deletedProfile = p
+                                val deletedIndex = storeState.profiles.indexOfFirst { it.id == p.id }
+                                val wasActive = storeState.activeProfileId == p.id
+                                val prevSpeed = testSpeeds[p.id]
+                                val prevErr = testErrors[p.id]
+                                val prevPreview = serverPreviewCache[p.id]
+                                val prevBadge = protocolBadgeCache[p.id]
                                 lifecycleScope.launch {
                                     val updated = withContext(Dispatchers.IO) {
-                                        SingBoxProfileRepository.deleteProfile(filesDir, p.id)
+                                        SingBoxProfileRepository.deleteProfile(filesDir, deletedProfile.id)
                                     }
-                                    testingIds.remove(p.id)
-                                    testProgressMap.remove(p.id)
-                                    testErrors.remove(p.id)
-                                    testSpeeds.remove(p.id)
-                                    serverPreviewCache.remove(p.id)
-                                    protocolBadgeCache.remove(p.id)
+                                    testingIds.remove(deletedProfile.id)
+                                    testProgressMap.remove(deletedProfile.id)
+                                    testErrors.remove(deletedProfile.id)
+                                    testSpeeds.remove(deletedProfile.id)
+                                    serverPreviewCache.remove(deletedProfile.id)
+                                    protocolBadgeCache.remove(deletedProfile.id)
                                     storeState = updated
                                     profileById = updated.profiles.associateBy { it.id }
                                     renderTabs()
                                     renderList()
+                                    Snackbar.make(
+                                        binding.singBoxRoot,
+                                        "Deleted ${deletedProfile.name}",
+                                        Snackbar.LENGTH_LONG
+                                    ).apply {
+                                        setBackgroundTint(ContextCompat.getColor(this@SingBoxProfilesActivity, R.color.surface_elevated))
+                                        setTextColor(ContextCompat.getColor(this@SingBoxProfilesActivity, R.color.text_primary))
+                                        setActionTextColor(colorAccentPrimary)
+                                        setAction("Undo") {
+                                            lifecycleScope.launch {
+                                                val restored = withContext(Dispatchers.IO) {
+                                                    SingBoxProfileRepository.restoreProfile(
+                                                        filesDir = filesDir,
+                                                        profile = deletedProfile,
+                                                        index = deletedIndex,
+                                                        restoreAsActive = wasActive
+                                                    )
+                                                }
+                                                if (prevSpeed != null) testSpeeds[deletedProfile.id] = prevSpeed
+                                                if (prevErr != null) testErrors[deletedProfile.id] = prevErr
+                                                if (prevPreview != null) serverPreviewCache[deletedProfile.id] = prevPreview
+                                                if (prevBadge != null) protocolBadgeCache[deletedProfile.id] = prevBadge
+                                                storeState = restored
+                                                profileById = restored.profiles.associateBy { it.id }
+                                                renderTabs()
+                                                renderList()
+                                            }
+                                        }
+                                        show()
+                                    }
                                 }
                                 true
                             }

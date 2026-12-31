@@ -122,7 +122,7 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/layoutMultiSelectBar"
-        app:strokeColor="@color/singbox_accent"
+        app:strokeColor="@color/accent_primary"
         app:strokeWidth="1dp">
 
         <LinearLayout
@@ -161,8 +161,10 @@
                     android:orientation="vertical">
 
                     <TextView
+                        android:id="@+id/tvSingBoxCoreTitle"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:labelFor="@id/switchSingBoxMaster"
                         android:text="Xray Core"
                         android:textColor="@color/text_primary"
                         android:textSize="13.5sp"
@@ -183,7 +185,8 @@
                     android:id="@+id/switchSingBoxMaster"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:minHeight="0dp" />
+                    android:contentDescription="Xray Core master switch"
+                    android:minHeight="48dp" />
             </LinearLayout>
 
             <!-- Collapsible Body (Collapsed by Default) -->
@@ -381,32 +384,118 @@
 
         <ImageButton
             android:id="@+id/btnRefreshSubscription"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:layout_marginStart="4dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="2dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/action_refresh_subscription"
-            android:padding="5dp"
+            android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_refresh_24"
             android:visibility="gone"
             app:tint="@color/accent_primary" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/tvProfilesEmpty"
+    <!-- Compact Search & Alive-only Filter Row -->
+    <LinearLayout
+        android:id="@+id/layoutSearchFilter"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/layoutSubscriptionTabs">
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/tilSearchProfiles"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:hint="Search name, host, protocol"
+            app:boxBackgroundColor="@color/card_bg"
+            app:boxCornerRadiusBottomEnd="10dp"
+            app:boxCornerRadiusBottomStart="10dp"
+            app:boxCornerRadiusTopEnd="10dp"
+            app:boxCornerRadiusTopStart="10dp"
+            app:boxStrokeColor="@color/card_border"
+            app:endIconMode="clear_text"
+            app:endIconTint="@color/text_secondary"
+            app:hintEnabled="false">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etSearchProfiles"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="Search profiles by name, host, or protocol"
+                android:hint="Search name, host, protocol"
+                android:imeOptions="actionSearch"
+                android:inputType="textNoSuggestions"
+                android:maxLines="1"
+                android:minHeight="40dp"
+                android:paddingVertical="8dp"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_secondary"
+                android:textSize="13sp" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipAliveOnly"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:checkable="true"
+            android:contentDescription="Filter to show alive profiles only"
+            android:text="Alive only"
+            android:textColor="@color/text_primary"
+            android:textSize="11.5sp"
+            app:checkedIconVisible="true"
+            app:chipBackgroundColor="@color/card_bg"
+            app:chipCornerRadius="10dp"
+            app:chipMinHeight="40dp"
+            app:chipStrokeColor="@color/card_border"
+            app:chipStrokeWidth="1dp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/layoutProfilesEmpty"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:gravity="center"
+        android:orientation="vertical"
         android:padding="32dp"
-        android:text="No Xray profiles yet.\nTap + in the top bar to paste VLESS, VMess, Trojan, SS, or JSON."
-        android:textColor="@color/text_secondary"
-        android:textSize="14sp"
         android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/layoutSubscriptionTabs" />
+        app:layout_constraintTop_toBottomOf="@id/layoutSearchFilter">
+
+        <TextView
+            android:id="@+id/tvProfilesEmpty"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="No Xray profiles yet.\nTap + in the top bar to paste VLESS, VMess, Trojan, SS, or JSON."
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnClearFilters"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:minHeight="48dp"
+            android:text="Clear filter"
+            android:textColor="@color/accent_primary"
+            android:visibility="gone"
+            app:backgroundTint="@color/accent_primary_container" />
+    </LinearLayout>
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvSingBoxProfiles"
@@ -419,6 +508,6 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/layoutSubscriptionTabs" />
+        app:layout_constraintTop_toBottomOf="@id/layoutSearchFilter" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>
