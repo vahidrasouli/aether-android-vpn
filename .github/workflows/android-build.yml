@@ -171,16 +171,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app/src/main/jniLibs/arm64-v8a/libxray.so
-          key: xray-${{ env.XRAY_VERSION }}-go-1.27-dpievasion-${{ hashFiles('patches/xray/**', 'scripts/build-xray.sh') }}-arm64-v1
+          key: xray-${{ env.XRAY_VERSION }}-go-1.27.5-slim-dpievasion-${{ hashFiles('patches/xray/**', 'scripts/build-xray.sh') }}-arm64-v1
 
-      - name: Set up Go 1.27 (for Xray-core compilation)
+      - name: Set up Go 1.27.5 (for Xray-core compilation)
         if: steps.cache-xray.outputs.cache-hit != 'true'
         uses: actions/setup-go@v5
         with:
-          go-version: "1.27.x"
+          go-version: "1.27.5"
           cache: false
 
-      - name: Cache Go build and modules (Xray-core Go 1.27)
+      - name: Cache Go build and modules (Xray-core Go 1.27.5)
         id: cache-xray-go
         if: steps.cache-xray.outputs.cache-hit != 'true'
         uses: actions/cache@v4
@@ -188,8 +188,9 @@ jobs:
           path: |
             ~/.cache/go-build-xray
             ~/go/pkg/mod-xray
-          key: ${{ runner.os }}-go-1.27-xray-${{ env.XRAY_VERSION }}-${{ hashFiles('patches/xray/**', 'scripts/build-xray.sh') }}-v1
+          key: ${{ runner.os }}-go-1.27.5-xray-${{ env.XRAY_VERSION }}-slim-${{ hashFiles('patches/xray/**', 'scripts/build-xray.sh') }}-v1
           restore-keys: |
+            ${{ runner.os }}-go-1.27.5-xray-${{ env.XRAY_VERSION }}-
             ${{ runner.os }}-go-1.27-xray-${{ env.XRAY_VERSION }}-
 
       - name: Build ARM64 Xray-core (Go layer)
@@ -207,9 +208,14 @@ jobs:
             exit 1
           fi
           echo "Xray-core built successfully."
+          grep -E "(SLIM_MEASURE|SLIM_GATE_|SMOKE|\[OK\]|Verified Xray-core)" "$LOG" | tail -n 30 || true
           grep -E "^(BenchmarkDpiEvasion|fuzz:|PASS)" "$LOG" | tail -n 40 || true
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
             {
+              echo "### Xray Slim Gate & Smoke Summary"
+              echo '```text'
+              grep -E "(SLIM_MEASURE|SLIM_GATE_|\[OK\]|Verified Xray-core)" "$LOG" | tail -n 30 || true
+              echo '```'
               echo "### DpiEvasion Benchmarks & Fuzz Summary"
               echo '```text'
               grep -E "^(BenchmarkDpiEvasion|fuzz:|PASS)" "$LOG" | tail -n 40 || true

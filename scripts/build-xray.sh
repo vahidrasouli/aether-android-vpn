@@ -5,6 +5,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 JNILIBS_ARM64="${ROOT_DIR}/app/src/main/jniLibs/arm64-v8a"
 XRAY_REPO="${XRAY_REPO:-https://github.com/XTLS/Xray-core.git}"
 XRAY_VERSION="${XRAY_VERSION:-v26.12.22}"
+XRAY_EXPECTED_COMMIT="${XRAY_EXPECTED_COMMIT:-cb0b20ee851d7fd68a903756b0c6ae3cd6486349}"
+XRAY_BASELINE_RAW_BYTES="${XRAY_BASELINE_RAW_BYTES:-35651842}"
+XRAY_MIN_SAVING_BYTES="${XRAY_MIN_SAVING_BYTES:-1048576}"
 XRAY_SRC_DIR="${XRAY_SRC_DIR:-${ROOT_DIR}/native/xray-core}"
 
 echo "[*] Building official XTLS/Xray-core (${XRAY_VERSION}) for ARM64 (android/arm64)..."
@@ -32,6 +35,14 @@ if [ ! -d "${XRAY_SRC_DIR}/main" ]; then
 fi
 
 pushd "${XRAY_SRC_DIR}" >/dev/null
+
+# Verify pinned Xray-core tag commit SHA
+ACTUAL_COMMIT="$(git rev-parse HEAD)"
+if [ "${ACTUAL_COMMIT}" != "${XRAY_EXPECTED_COMMIT}" ]; then
+  echo "[!] ERROR: Xray-core commit mismatch for ${XRAY_VERSION}: expected ${XRAY_EXPECTED_COMMIT}, got ${ACTUAL_COMMIT}" >&2
+  exit 1
+fi
+echo "[+] Verified Xray-core ${XRAY_VERSION} commit SHA: ${ACTUAL_COMMIT}"
 
 # Apply modular DPI Evasion patch (pinned to Xray-core v26.12.22)
 DPI_PATCH_DIR="${ROOT_DIR}/patches/xray"
@@ -61,6 +72,12 @@ if [ -d "${DPI_PATCH_DIR}" ]; then
     cp -f "${DPI_PATCH_DIR}/api_loop.go" "main/"
     cp -f "${DPI_PATCH_DIR}/api_loop_test.go" "main/"
     echo "[*] Copied api_loop.go + api_loop_test.go into main/."
+  fi
+  if [ -d "${DPI_PATCH_DIR}/slim" ]; then
+    cp -f "${DPI_PATCH_DIR}/slim/creators.go" "core/creators.go"
+    cp -f "${DPI_PATCH_DIR}/slim/transports.go" "core/transports.go"
+    cp -f "${DPI_PATCH_DIR}/slim/commands.go" "main/commands/all/commands.go"
+    echo "[*] Applied slim Xray-core registries (core/creators.go, core/transports.go, main/commands/all/commands.go)."
   fi
   if git apply --reverse --check "${DPI_PATCH_DIR}/apply-hook.patch" >/dev/null 2>&1; then
     echo "[*] DPI Evasion hook already applied."
@@ -95,6 +112,15 @@ if go version | grep -qE "go1\.(2[3-9]|[3-9][0-9])"; then
   LDFLAGS="${LDFLAGS} -checklinkname=0"
 fi
 
+if [ -f "${DPI_PATCH_DIR}/slim/smoke-test.sh" ]; then
+  HOST_XRAY="$(mktemp -u)/xray-host"
+  mkdir -p "$(dirname "${HOST_XRAY}")"
+  echo "[*] Building host Xray-core binary for config-acceptance smoke test..."
+  GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o "${HOST_XRAY}" ./main
+  bash "${DPI_PATCH_DIR}/slim/smoke-test.sh" "${HOST_XRAY}"
+  rm -rf "$(dirname "${HOST_XRAY}")"
+fi
+
 export GOOS=android
 export GOARCH=arm64
 export CGO_ENABLED=0
@@ -108,6 +134,15 @@ go build -trimpath -ldflags="${LDFLAGS}" -o "${OUTPUT_SO}" ./main
 chmod 755 "${OUTPUT_SO}"
 
 popd >/dev/null
+
+RAW_BYTES="$(stat -c%s "${OUTPUT_SO}" 2>/dev/null || wc -c < "${OUTPUT_SO}")"
+SAVING_BYTES=$((XRAY_BASELINE_RAW_BYTES - RAW_BYTES))
+echo "[*] SLIM_MEASURE: baseline_raw=${XRAY_BASELINE_RAW_BYTES} slim_raw=${RAW_BYTES} saving_bytes=${SAVING_BYTES} min_gate=${XRAY_MIN_SAVING_BYTES}"
+if [ "${SAVING_BYTES}" -lt "${XRAY_MIN_SAVING_BYTES}" ]; then
+  echo "[!] SLIM_GATE_FAIL: raw saving ${SAVING_BYTES} B < ${XRAY_MIN_SAVING_BYTES} B (1 MiB) — stopping per measurement gate!" >&2
+  exit 1
+fi
+echo "[+] SLIM_GATE_PASS: raw saving ${SAVING_BYTES} B >= ${XRAY_MIN_SAVING_BYTES} B"
 
 echo "[+] Successfully compiled ARM64 libxray.so:"
 ls -lh "${OUTPUT_SO}"
