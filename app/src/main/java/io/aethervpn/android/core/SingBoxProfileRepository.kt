@@ -1,10 +1,15 @@
 package io.aethervpn.android.core
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.util.UUID
 
 data class SingBoxProfile(
@@ -44,7 +49,8 @@ data class SingBoxProfileStoreState(
     val testAllWorkers: Int = SingBoxProfileRepository.DEFAULT_TEST_ALL_WORKERS,
     val testerWorkers: Int = ConfigTesterEngine.DEFAULT_WORKERS,
     val testerGcPercent: Int = ConfigTesterEngine.DEFAULT_GC_PERCENT,
-    val manualDialDesync: DialDesyncConfig? = null
+    val manualDialDesync: DialDesyncConfig? = null,
+    val loadError: String? = null
 ) {
     val activeProfile: SingBoxProfile?
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
@@ -55,6 +61,8 @@ data class SingBoxProfileStoreState(
  */
 object SingBoxProfileRepository {
     private const val STORE_FILENAME = "singbox_profiles.json"
+    const val STORE_BACKUP_FILENAME = "$STORE_FILENAME.bak"
+    const val CORRUPT_STORE_PREFIX = "$STORE_FILENAME.corrupt."
     const val TAB_ALL_ID = "__ALL__"
     const val TAB_MANUAL_ID = "__MANUAL__"
     const val MIN_TEST_ALL_WORKERS = 1
@@ -131,15 +139,134 @@ object SingBoxProfileRepository {
     }
 
     private val cacheLock = Any()
+    private val saveMutex = Mutex()
     @Volatile
     private var cachedDirPath: String? = null
     @Volatile
     private var cachedState: SingBoxProfileStoreState? = null
+    @Volatile
+    var lastLoadError: String? = null
+        private set
 
     fun clearCache() {
         synchronized(cacheLock) {
             cachedDirPath = null
             cachedState = null
+        }
+        lastLoadError = null
+    }
+
+    private fun parseStoreJson(rawJson: String): SingBoxProfileStoreState {
+        val root = JSONObject(rawJson)
+        val activeId = root.optString("activeProfileId").takeIf { it.isNotBlank() }
+        val arr = root.optJSONArray("profiles") ?: JSONArray()
+        val list = ArrayList<SingBoxProfile>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
+            val raw = o.optString("rawUriOrJson").takeIf { it.isNotBlank() } ?: continue
+            list.add(
+                SingBoxProfile(
+                    id = id,
+                    name = o.optString("name").ifBlank { "Profile" },
+                    protocol = o.optString("protocol").ifBlank { "RAW" },
+                    rawUriOrJson = raw,
+                    lastPingMs = if (o.has("lastPingMs") && !o.isNull("lastPingMs")) o.optLong("lastPingMs") else null,
+                    lastExitIp = o.optString("lastExitIp").takeIf { it.isNotBlank() },
+                    lastCountry = o.optString("lastCountry").takeIf { it.isNotBlank() },
+                    subscriptionId = o.optString("subscriptionId").takeIf { it.isNotBlank() },
+                    subscriptionName = o.optString("subscriptionName").takeIf { it.isNotBlank() },
+                    tlsFragmentEnabled = o.optBoolean("tlsFragmentEnabled", false),
+                    tlsFragmentFallbackDelay = o.optString("tlsFragmentFallbackDelay").ifBlank { "500ms" },
+                    utlsEnabled = o.optBoolean("utlsEnabled", false),
+                    utlsFingerprint = o.optString("utlsFingerprint").ifBlank { "chrome" },
+                    echEnabled = o.optBoolean("echEnabled", false),
+                    echConfig = o.optString("echConfig", ""),
+                    dialDesync = DialDesyncConfig.fromPersistenceJson(o.optJSONObject("dialDesync"))
+                )
+            )
+        }
+        val subArr = root.optJSONArray("subscriptions") ?: JSONArray()
+        val subs = ArrayList<SingBoxSubscription>(subArr.length())
+        for (i in 0 until subArr.length()) {
+            val s = subArr.optJSONObject(i) ?: continue
+            val id = s.optString("id").takeIf { it.isNotBlank() } ?: continue
+            val name = s.optString("name").takeIf { it.isNotBlank() } ?: "Subscription"
+            val url = s.optString("url").takeIf { it.isNotBlank() }
+            val dialDesync = DialDesyncConfig.fromPersistenceJson(s.optJSONObject("dialDesync"))
+            subs.add(SingBoxSubscription(id = id, name = name, url = url, dialDesync = dialDesync))
+        }
+        val adBlockSrsEnabled = root.optBoolean("adBlockSrsEnabled", false)
+        val bypassDomesticLanEnabled = root.optBoolean("bypassDomesticLanEnabled", false)
+        val selectedTabId = root.optString("selectedTabId").takeIf { it.isNotBlank() } ?: TAB_ALL_ID
+        val manualTabName = root.optString("manualTabName").takeIf { it.isNotBlank() }
+        val testAllWorkers = clampWorkerCount(
+            root.optInt("testAllWorkers", DEFAULT_TEST_ALL_WORKERS)
+        )
+        val testerWorkers = ConfigTesterEngine.clampTesterWorkers(
+            root.optInt("testerWorkers", ConfigTesterEngine.DEFAULT_WORKERS)
+        )
+        val testerGcPercent = ConfigTesterEngine.normalizeGcPercent(
+            root.optInt("testerGcPercent", ConfigTesterEngine.DEFAULT_GC_PERCENT)
+        )
+        val manualDialDesync = DialDesyncConfig.fromPersistenceJson(root.optJSONObject("manualDialDesync"))
+        return SingBoxProfileStoreState(
+            activeProfileId = activeId,
+            profiles = list,
+            subscriptions = subs,
+            adBlockSrsEnabled = adBlockSrsEnabled,
+            bypassDomesticLanEnabled = bypassDomesticLanEnabled,
+            selectedTabId = selectedTabId,
+            manualTabName = manualTabName,
+            testAllWorkers = testAllWorkers,
+            testerWorkers = testerWorkers,
+            testerGcPercent = testerGcPercent,
+            manualDialDesync = manualDialDesync
+        )
+    }
+
+    private fun quarantineCorruptFile(filesDir: File, corruptFile: File): File? {
+        if (!corruptFile.exists()) return null
+        val ts = System.currentTimeMillis()
+        var target = File(filesDir, "$CORRUPT_STORE_PREFIX$ts.json")
+        if (target.exists()) {
+            target = File(filesDir, "$CORRUPT_STORE_PREFIX${ts}_${UUID.randomUUID().toString().take(8)}.json")
+        }
+        if (corruptFile.renameTo(target)) return target
+        return runCatching {
+            corruptFile.copyTo(target, overwrite = false)
+            corruptFile.delete()
+            target
+        }.getOrNull()
+    }
+
+    private fun writeFileAtomicWithFsync(target: File, bytes: ByteArray) {
+        val parent = target.parentFile ?: File(".")
+        parent.mkdirs()
+        val uniqueTmp = File(parent, "${target.name}.${UUID.randomUUID()}.tmp")
+        try {
+            FileOutputStream(uniqueTmp).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+                fos.fd.sync()
+            }
+            if (!uniqueTmp.renameTo(target)) {
+                if (target.exists()) {
+                    val displaced = File(parent, "${target.name}.${UUID.randomUUID()}.old")
+                    if (target.renameTo(displaced)) {
+                        if (uniqueTmp.renameTo(target)) {
+                            displaced.delete()
+                            return
+                        }
+                        displaced.renameTo(target)
+                    }
+                }
+                throw IOException("Failed to atomically replace ${target.name} from ${uniqueTmp.name}")
+            }
+        } finally {
+            if (uniqueTmp.exists()) {
+                uniqueTmp.delete()
+            }
         }
     }
 
@@ -155,6 +282,22 @@ object SingBoxProfileRepository {
         }
         val file = File(filesDir, STORE_FILENAME)
         if (!file.exists()) {
+            val backupFile = File(filesDir, STORE_BACKUP_FILENAME)
+            if (backupFile.exists()) {
+                val recovered = runCatching { parseStoreJson(backupFile.readText(Charsets.UTF_8)) }.getOrNull()
+                if (recovered != null) {
+                    val msg = "Primary profile store missing; recovered ${recovered.profiles.size} profile(s) from backup"
+                    lastLoadError = msg
+                    DiagnosticsLog.record("Xray", "lvl=WARN comp=profiles $msg")
+                    val stateWithNotice = recovered.copy(loadError = msg)
+                    synchronized(cacheLock) {
+                        cachedDirPath = dirPath
+                        cachedState = stateWithNotice
+                    }
+                    return stateWithNotice
+                }
+            }
+            lastLoadError = null
             val empty = SingBoxProfileStoreState()
             synchronized(cacheLock) {
                 cachedDirPath = dirPath
@@ -162,90 +305,64 @@ object SingBoxProfileRepository {
             }
             return empty
         }
-        val loaded = runCatching {
-            val root = JSONObject(file.readText(Charsets.UTF_8))
-            val activeId = root.optString("activeProfileId").takeIf { it.isNotBlank() }
-            val arr = root.optJSONArray("profiles") ?: JSONArray()
-            val list = ArrayList<SingBoxProfile>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
-                val raw = o.optString("rawUriOrJson").takeIf { it.isNotBlank() } ?: continue
-                list.add(
-                    SingBoxProfile(
-                        id = id,
-                        name = o.optString("name").ifBlank { "Profile" },
-                        protocol = o.optString("protocol").ifBlank { "RAW" },
-                        rawUriOrJson = raw,
-                        lastPingMs = if (o.has("lastPingMs") && !o.isNull("lastPingMs")) o.optLong("lastPingMs") else null,
-                        lastExitIp = o.optString("lastExitIp").takeIf { it.isNotBlank() },
-                        lastCountry = o.optString("lastCountry").takeIf { it.isNotBlank() },
-                        subscriptionId = o.optString("subscriptionId").takeIf { it.isNotBlank() },
-                        subscriptionName = o.optString("subscriptionName").takeIf { it.isNotBlank() },
-                        tlsFragmentEnabled = o.optBoolean("tlsFragmentEnabled", false),
-                        tlsFragmentFallbackDelay = o.optString("tlsFragmentFallbackDelay").ifBlank { "500ms" },
-                        utlsEnabled = o.optBoolean("utlsEnabled", false),
-                        utlsFingerprint = o.optString("utlsFingerprint").ifBlank { "chrome" },
-                        echEnabled = o.optBoolean("echEnabled", false),
-                        echConfig = o.optString("echConfig", ""),
-                        dialDesync = DialDesyncConfig.fromPersistenceJson(o.optJSONObject("dialDesync"))
-                    )
-                )
-            }
-            val subArr = root.optJSONArray("subscriptions") ?: JSONArray()
-            val subs = ArrayList<SingBoxSubscription>(subArr.length())
-            for (i in 0 until subArr.length()) {
-                val s = subArr.optJSONObject(i) ?: continue
-                val id = s.optString("id").takeIf { it.isNotBlank() } ?: continue
-                val name = s.optString("name").takeIf { it.isNotBlank() } ?: "Subscription"
-                val url = s.optString("url").takeIf { it.isNotBlank() }
-                val dialDesync = DialDesyncConfig.fromPersistenceJson(s.optJSONObject("dialDesync"))
-                subs.add(SingBoxSubscription(id = id, name = name, url = url, dialDesync = dialDesync))
-            }
-            val adBlockSrsEnabled = root.optBoolean("adBlockSrsEnabled", false)
-            val bypassDomesticLanEnabled = root.optBoolean("bypassDomesticLanEnabled", false)
-            val selectedTabId = root.optString("selectedTabId").takeIf { it.isNotBlank() } ?: TAB_ALL_ID
-            val manualTabName = root.optString("manualTabName").takeIf { it.isNotBlank() }
-            val testAllWorkers = clampWorkerCount(
-                root.optInt("testAllWorkers", DEFAULT_TEST_ALL_WORKERS)
-            )
-            val testerWorkers = ConfigTesterEngine.clampTesterWorkers(
-                root.optInt("testerWorkers", ConfigTesterEngine.DEFAULT_WORKERS)
-            )
-            val testerGcPercent = ConfigTesterEngine.normalizeGcPercent(
-                root.optInt("testerGcPercent", ConfigTesterEngine.DEFAULT_GC_PERCENT)
-            )
-            val manualDialDesync = DialDesyncConfig.fromPersistenceJson(root.optJSONObject("manualDialDesync"))
-            SingBoxProfileStoreState(
-                activeProfileId = activeId,
-                profiles = list,
-                subscriptions = subs,
-                adBlockSrsEnabled = adBlockSrsEnabled,
-                bypassDomesticLanEnabled = bypassDomesticLanEnabled,
-                selectedTabId = selectedTabId,
-                manualTabName = manualTabName,
-                testAllWorkers = testAllWorkers,
-                testerWorkers = testerWorkers,
-                testerGcPercent = testerGcPercent,
-                manualDialDesync = manualDialDesync
-            )
-        }.getOrDefault(SingBoxProfileStoreState())
-        synchronized(cacheLock) {
-            cachedDirPath = dirPath
-            cachedState = loaded
+        val loadedResult = runCatching {
+            parseStoreJson(file.readText(Charsets.UTF_8))
         }
-        return loaded
+        if (loadedResult.isSuccess) {
+            lastLoadError = null
+            val loaded = loadedResult.getOrThrow()
+            synchronized(cacheLock) {
+                cachedDirPath = dirPath
+                cachedState = loaded
+            }
+            return loaded
+        }
+
+        val err = loadedResult.exceptionOrNull()
+        val quarantined = quarantineCorruptFile(filesDir, file)
+        val quarantineNote = quarantined?.name ?: "quarantine-failed"
+        val backupFile = File(filesDir, STORE_BACKUP_FILENAME)
+        if (backupFile.exists()) {
+            val recovered = runCatching { parseStoreJson(backupFile.readText(Charsets.UTF_8)) }.getOrNull()
+            if (recovered != null) {
+                val msg = "Corrupt profile store quarantined ($quarantineNote: ${err?.message}); recovered ${recovered.profiles.size} profile(s) from backup"
+                lastLoadError = msg
+                DiagnosticsLog.record("Xray", "lvl=ERROR comp=profiles $msg")
+                val stateWithNotice = recovered.copy(loadError = msg)
+                synchronized(cacheLock) {
+                    cachedDirPath = dirPath
+                    cachedState = stateWithNotice
+                }
+                return stateWithNotice
+            }
+        }
+
+        val msg = "Corrupt profile store quarantined ($quarantineNote: ${err?.message}); no valid backup available"
+        lastLoadError = msg
+        DiagnosticsLog.record("Xray", "lvl=ERROR comp=profiles $msg")
+        // Do NOT cache empty state on parse failure so the next save cannot silently overwrite profiles.
+        synchronized(cacheLock) {
+            if (cachedDirPath == dirPath) {
+                cachedDirPath = null
+                cachedState = null
+            }
+        }
+        return SingBoxProfileStoreState(loadError = msg)
     }
 
     fun save(filesDir: File, state: SingBoxProfileStoreState) {
+        runBlocking {
+            saveMutex.withLock {
+                saveUnlocked(filesDir, state)
+            }
+        }
+    }
+
+    private fun saveUnlocked(filesDir: File, state: SingBoxProfileStoreState) {
         filesDir.mkdirs()
         val dirPath = filesDir.absolutePath
-        synchronized(cacheLock) {
-            cachedDirPath = dirPath
-            cachedState = state
-        }
         val file = File(filesDir, STORE_FILENAME)
-        val tmpFile = File(filesDir, "$STORE_FILENAME.tmp")
+        val backupFile = File(filesDir, STORE_BACKUP_FILENAME)
         val arr = JSONArray()
         for (p in state.profiles) {
             arr.put(JSONObject().apply {
@@ -311,11 +428,25 @@ object SingBoxProfileRepository {
                 put("manualDialDesync", it.toPersistenceJson())
             }
         }
-        val jsonPayload = root.toString()
-        tmpFile.writeText(jsonPayload, Charsets.UTF_8)
-        if (!tmpFile.renameTo(file)) {
-            file.writeText(jsonPayload, Charsets.UTF_8)
-            tmpFile.delete()
+        val payloadBytes = root.toString().toByteArray(Charsets.UTF_8)
+
+        // Keep last-good .bak before replacing the primary store.
+        if (file.exists()) {
+            val existingBytes = runCatching { file.readBytes() }.getOrNull()
+            if (existingBytes != null) {
+                val isExistingValid = runCatching {
+                    JSONObject(String(existingBytes, Charsets.UTF_8))
+                }.isSuccess
+                if (isExistingValid) {
+                    runCatching { writeFileAtomicWithFsync(backupFile, existingBytes) }
+                }
+            }
+        }
+
+        writeFileAtomicWithFsync(file, payloadBytes)
+        synchronized(cacheLock) {
+            cachedDirPath = dirPath
+            cachedState = state
         }
     }
 

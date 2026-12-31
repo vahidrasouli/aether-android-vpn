@@ -20,6 +20,8 @@ import java.net.Socket
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocket
 
@@ -78,7 +80,17 @@ class SingBoxEngineManager(private val privateDataDir: File) {
     private var isSocksReady: Boolean = false
 
     private var logReaderJob: Job? = null
+    private var deathWatcherJob: Job? = null
     private var activeConfigFile: File? = null
+    private val processGen = AtomicLong(0L)
+    private var activeIntentionalStop = AtomicBoolean(false)
+
+    /**
+     * Invoked at most once when the active Xray process exits unexpectedly after becoming ready.
+     * Never invoked on [stop], restart, or startup failure.
+     */
+    @Volatile
+    var onUnexpectedExit: ((exitCode: Int) -> Unit)? = null
 
     suspend fun start(
         context: Context,
@@ -136,7 +148,13 @@ class SingBoxEngineManager(private val privateDataDir: File) {
 
         val logTag = "Xray"
         val engineName = "xray-core"
-        val envMap = resolveXrayEnvironment(effectiveDialDesync, config.sbLogLevel)
+        val envMap = resolveXrayEnvironment(
+            dpiEvasion = effectiveDialDesync,
+            logLevel = config.sbLogLevel,
+            goMemLimit = config.goMemLimit,
+            goMaxProcs = config.goMaxProcs,
+            goGc = config.goGc
+        )
         val dpiLabel = formatStartupDpiEvasionLabel(effectiveDialDesync, upstreamSocksPort)
         val ifaceLabel = activeNetIface.ifBlank { "-" }
         val netTypeLabel = activeNetType.ifBlank { "-" }
@@ -144,6 +162,12 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             "Xray",
             "Starting xray-core on 127.0.0.1:$listenPort [dpiEvasion=$dpiLabel] [iface=$ifaceLabel netType=$netTypeLabel epoch=$activeNetEpoch]"
         )
+        if (normalizeDpiLogLevel(config.sbLogLevel) == "debug") {
+            DiagnosticsLog.record(
+                logTag,
+                "lvl=DEBUG comp=env GOMEMLIMIT=${envMap["GOMEMLIMIT"] ?: "-"} GOMAXPROCS=${envMap["GOMAXPROCS"] ?: "auto"} GOGC=${envMap["GOGC"] ?: "-"}"
+            )
+        }
 
         val pb = ProcessBuilder(binary.absolutePath, "run", "-c", configFile.absolutePath)
             .directory(stateDir)
@@ -163,6 +187,9 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 IllegalStateException("Failed to launch ${binary.name}: ${err.message}", err)
             )
         }
+        val gen = processGen.incrementAndGet()
+        val intentionalStop = AtomicBoolean(false)
+        activeIntentionalStop = intentionalStop
         activeProcess = proc
         isSocksReady = false
         startLogPump(proc, logTag)
@@ -182,6 +209,25 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             if (isSocks5Ready(listenPort)) {
                 isSocksReady = true
                 DiagnosticsLog.record(logTag, "Ready on 127.0.0.1:$listenPort")
+                deathWatcherJob?.cancel()
+                deathWatcherJob = startDeathWatcher(
+                    scope = logScope,
+                    proc = proc,
+                    gen = gen,
+                    currentGen = { processGen.get() },
+                    intentionalStop = intentionalStop,
+                    label = engineName
+                ) { exitCode ->
+                    isSocksReady = false
+                    if (activeProcess === proc) {
+                        activeProcess = null
+                    }
+                    DiagnosticsLog.record(
+                        logTag,
+                        "lvl=ERROR comp=watchdog $engineName exited unexpectedly (exitCode=$exitCode)"
+                    )
+                    onUnexpectedExit?.invoke(exitCode)
+                }
                 return Result.success(Unit)
             }
             delay(backoffMs)
@@ -199,7 +245,11 @@ class SingBoxEngineManager(private val privateDataDir: File) {
     }
 
     fun stop() {
+        activeIntentionalStop.set(true)
+        processGen.incrementAndGet()
         isSocksReady = false
+        deathWatcherJob?.cancel()
+        deathWatcherJob = null
         val proc = activeProcess
         activeProcess = null
         logReaderJob?.cancel()
@@ -406,12 +456,68 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             activeNetEpoch = epoch
         }
 
+        const val MIN_GO_MEM_LIMIT_MIB = 16
+        const val MAX_GO_MEM_LIMIT_MIB = 512
+        const val DEFAULT_GO_MEM_LIMIT_MIB = 48
+        const val MIN_GO_MAX_PROCS = 1
+        const val MAX_GO_MAX_PROCS = 8
+        const val MIN_GO_GC = 10
+        const val MAX_GO_GC = 200
+        const val DEFAULT_GO_GC = 50
+        private val GO_MEM_REGEX = Regex("^\\s*(\\d+)\\s*(?:MiB|MB|M)?\\s*$", RegexOption.IGNORE_CASE)
+
+        internal fun clampGoMemLimit(raw: String?): String {
+            val match = raw?.let { GO_MEM_REGEX.matchEntire(it) }
+            val parsed = match?.groupValues?.get(1)?.toIntOrNull()
+            val clamped = (parsed ?: DEFAULT_GO_MEM_LIMIT_MIB).coerceIn(MIN_GO_MEM_LIMIT_MIB, MAX_GO_MEM_LIMIT_MIB)
+            return "${clamped}MiB"
+        }
+
+        internal fun clampGoMaxProcs(raw: String?): String? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty() || trimmed.equals("auto", ignoreCase = true)) return null
+            val parsed = trimmed.toIntOrNull() ?: return null
+            return parsed.coerceIn(MIN_GO_MAX_PROCS, MAX_GO_MAX_PROCS).toString()
+        }
+
+        internal fun clampGoGc(raw: String?): String {
+            val trimmed = raw?.trim()?.removeSuffix("%")?.trim().orEmpty()
+            val parsed = trimmed.toIntOrNull()
+            return (parsed ?: DEFAULT_GO_GC).coerceIn(MIN_GO_GC, MAX_GO_GC).toString()
+        }
+
+        internal fun startDeathWatcher(
+            scope: CoroutineScope,
+            proc: Process,
+            gen: Long,
+            currentGen: () -> Long,
+            intentionalStop: AtomicBoolean,
+            label: String,
+            onUnexpectedExit: (Int) -> Unit
+        ): Job = scope.launch {
+            val exitCode = try {
+                proc.waitFor()
+            } catch (_: InterruptedException) {
+                return@launch
+            } catch (_: Throwable) {
+                return@launch
+            }
+            if (intentionalStop.get() || gen != currentGen()) {
+                return@launch
+            }
+            onUnexpectedExit(exitCode)
+        }
+
         internal fun resolveXrayEnvironment(
             dpiEvasion: DialDesyncConfig? = null,
-            logLevel: String = dpiLogLevel
+            logLevel: String = dpiLogLevel,
+            goMemLimit: String? = "48MiB",
+            goMaxProcs: String? = "2",
+            goGc: String? = "50"
         ): Map<String, String?> = linkedMapOf<String, String?>().apply {
-            put("GOMEMLIMIT", null)
-            put("GOGC", "100")
+            put("GOMEMLIMIT", clampGoMemLimit(goMemLimit))
+            put("GOMAXPROCS", clampGoMaxProcs(goMaxProcs))
+            put("GOGC", clampGoGc(goGc))
             put(NET_IFACE_ENV_VAR, activeNetIface.takeIf { it.isNotBlank() })
             put(NET_TYPE_ENV_VAR, activeNetType.takeIf { it.isNotBlank() })
             put(NET_EPOCH_ENV_VAR, activeNetEpoch.takeIf { it > 0L }?.toString())

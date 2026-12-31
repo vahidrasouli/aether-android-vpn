@@ -330,9 +330,17 @@ class AetherVpnService : VpnService() {
         instanceRef = WeakReference(this)
         NotificationHelper.ensureChannel(this)
         engineManager = AetherEngineManager(filesDir)
-        singBoxManager = SingBoxEngineManager(filesDir)
+        singBoxManager = SingBoxEngineManager(filesDir).apply {
+            onUnexpectedExit = { exitCode ->
+                handleUnexpectedProcessExit("xray-core", exitCode)
+            }
+        }
         soarManager = SoarEngineManager(filesDir)
-        hevManager = HevTunnelManager(cacheDir)
+        hevManager = HevTunnelManager(cacheDir).apply {
+            onUnexpectedStop = {
+                handleUnexpectedProcessExit("hev-socks5-tunnel", -1)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -1830,6 +1838,30 @@ class AetherVpnService : VpnService() {
             lower.startsWith("eth") -> "ethernet"
             else -> ""
         }
+    }
+
+    private fun handleUnexpectedProcessExit(engineName: String, exitCode: Int) {
+        if (userRequestedStop || !isCoreRunning) return
+        val gen = reconnectGen.incrementAndGet()
+        DiagnosticsLog.record(
+            "System",
+            "lvl=ERROR comp=watchdog engine=$engineName exitCode=$exitCode action=fail_closed_and_reconnect epoch=${netEpoch.get()} gen=$gen"
+        )
+        // Enter fail-closed state immediately (close TUN & stop HEV) so traffic cannot leak
+        // through a dead local proxy while the existing reconnect path runs.
+        isCoreRunning = false
+        isTunRunning = false
+        stopUpstreamWatchdog()
+        hevManager.stop()
+        closeTun()
+        stopEnginesInReverseOrder()
+        VpnStateStore.update(
+            VpnStateStore.state.value.copy(
+                phase = TunnelPhase.RECONNECTING,
+                errorMessage = "$engineName exited unexpectedly (code $exitCode)"
+            )
+        )
+        scheduleReconnectWithBackoff(gen)
     }
 
     private fun unregisterNetworkCallback() {

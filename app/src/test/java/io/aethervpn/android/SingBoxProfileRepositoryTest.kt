@@ -8,6 +8,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class SingBoxProfileRepositoryTest {
 
@@ -68,5 +73,113 @@ class SingBoxProfileRepositoryTest {
         assertTrue(restored.singBoxEnabled)
         assertTrue(restored.singBoxOnly)
         assertTrue(restored.isSingBoxOnlyActive)
+    }
+
+    @Test
+    fun corruptPrimaryFileQuarantinedAndRecoversFromBackup() {
+        val dir = tempFolder.newFolder("singbox_corrupt_with_bak")
+        SingBoxProfileRepository.clearCache()
+        val p1 = SingBoxProfileRepository.addProfile(
+            dir,
+            "vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443?security=tls#First"
+        ).getOrThrow()
+        SingBoxProfileRepository.addProfile(
+            dir,
+            "trojan://pass@198.51.100.2:443#Second"
+        ).getOrThrow()
+
+        val bakFile = File(dir, SingBoxProfileRepository.STORE_BACKUP_FILENAME)
+        assertTrue("Expected .bak to be created after second save", bakFile.exists())
+
+        val primary = File(dir, "singbox_profiles.json")
+        primary.writeText("{corrupt json", Charsets.UTF_8)
+        SingBoxProfileRepository.clearCache()
+
+        val loaded = SingBoxProfileRepository.load(dir)
+        assertNotNull("Expected loadError to be surfaced", loaded.loadError)
+        assertNotNull("Expected global lastLoadError to be surfaced", SingBoxProfileRepository.lastLoadError)
+        assertTrue("Expected backup file to stay intact", bakFile.exists())
+        assertEquals(1, loaded.profiles.size)
+        assertEquals(p1.id, loaded.profiles.first().id)
+
+        val quarantined = dir.listFiles().orEmpty()
+            .filter { it.name.startsWith(SingBoxProfileRepository.CORRUPT_STORE_PREFIX) }
+        assertEquals("Expected corrupt file to be quarantined", 1, quarantined.size)
+    }
+
+    @Test
+    fun corruptPrimaryFileWithoutBackupDoesNotCacheEmptyState() {
+        val dir = tempFolder.newFolder("singbox_corrupt_no_bak")
+        SingBoxProfileRepository.clearCache()
+        val primary = File(dir, "singbox_profiles.json")
+        primary.writeText("{not valid", Charsets.UTF_8)
+
+        val loaded = SingBoxProfileRepository.load(dir)
+        assertNotNull("Expected loadError to be surfaced", loaded.loadError)
+        assertTrue(loaded.profiles.isEmpty())
+
+        val quarantined = dir.listFiles().orEmpty()
+            .filter { it.name.startsWith(SingBoxProfileRepository.CORRUPT_STORE_PREFIX) }
+        assertEquals(1, quarantined.size)
+
+        // Because empty state was NOT cached, writing a valid file directly is immediately seen on next load.
+        val valid = """{"activeProfileId":"id1","profiles":[{"id":"id1","name":"Saved","protocol":"VLESS","rawUriOrJson":"vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443"}]}"""
+        primary.writeText(valid, Charsets.UTF_8)
+        val reloaded = SingBoxProfileRepository.load(dir)
+        assertNull(reloaded.loadError)
+        assertEquals(1, reloaded.profiles.size)
+        assertEquals("Saved", reloaded.profiles.first().name)
+    }
+
+    @Test
+    fun concurrentSavesDoNotCorruptStore() {
+        val dir = tempFolder.newFolder("singbox_concurrent_saves")
+        SingBoxProfileRepository.clearCache()
+        val threadCount = 8
+        val iterationsPerThread = 6
+        val pool = Executors.newFixedThreadPool(threadCount)
+        val startGate = CountDownLatch(1)
+        val doneGate = CountDownLatch(threadCount)
+        val failure = AtomicReference<Throwable?>(null)
+
+        try {
+            repeat(threadCount) { t ->
+                pool.submit {
+                    try {
+                        startGate.await()
+                        repeat(iterationsPerThread) { i ->
+                            val state = SingBoxProfileStoreState(
+                                activeProfileId = "p-$t-$i",
+                                profiles = listOf(
+                                    SingBoxProfile(
+                                        id = "p-$t-$i",
+                                        name = "Profile-$t-$i",
+                                        protocol = "VLESS",
+                                        rawUriOrJson = "vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443#P$t-$i"
+                                    )
+                                )
+                            )
+                            SingBoxProfileRepository.save(dir, state)
+                        }
+                    } catch (e: Throwable) {
+                        failure.compareAndSet(null, e)
+                    } finally {
+                        doneGate.countDown()
+                    }
+                }
+            }
+            startGate.countDown()
+            assertTrue("Concurrent saves timed out", doneGate.await(15, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+
+        assertNull("Unexpected failure during concurrent saves: ${failure.get()}", failure.get())
+        SingBoxProfileRepository.clearCache()
+        val finalState = SingBoxProfileRepository.load(dir)
+        assertNull("Final store should load cleanly without error", finalState.loadError)
+        assertEquals(1, finalState.profiles.size)
+        val leftoverTmps = dir.listFiles().orEmpty().filter { it.name.endsWith(".tmp") }
+        assertTrue("Expected no leftover .tmp files, found: $leftoverTmps", leftoverTmps.isEmpty())
     }
 }

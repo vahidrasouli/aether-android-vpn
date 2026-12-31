@@ -1189,6 +1189,123 @@ class SingBoxTuningTest {
     }
 
     @Test
+    fun xrayResourceCapsClampAndPresetMapping() {
+        // Clamp checks
+        assertEquals("16MiB", SingBoxEngineManager.clampGoMemLimit("8MiB"))
+        assertEquals("512MiB", SingBoxEngineManager.clampGoMemLimit("2048MiB"))
+        assertEquals("96MiB", SingBoxEngineManager.clampGoMemLimit("96MB"))
+        assertEquals("48MiB", SingBoxEngineManager.clampGoMemLimit("Auto"))
+        assertEquals("48MiB", SingBoxEngineManager.clampGoMemLimit(""))
+        assertEquals("1", SingBoxEngineManager.clampGoMaxProcs("0"))
+        assertEquals("8", SingBoxEngineManager.clampGoMaxProcs("32"))
+        assertNull(SingBoxEngineManager.clampGoMaxProcs("Auto"))
+        assertNull(SingBoxEngineManager.clampGoMaxProcs(""))
+        assertEquals("10", SingBoxEngineManager.clampGoGc("5"))
+        assertEquals("200", SingBoxEngineManager.clampGoGc("500"))
+        assertEquals("75", SingBoxEngineManager.clampGoGc("75%"))
+        assertEquals("50", SingBoxEngineManager.clampGoGc("invalid"))
+
+        // Preset mappings: ECO / BALANCED / TURBO
+        val eco = VpnConfig().applyEngineLabPreset(EngineLabPreset.ECO)
+        val ecoEnv = SingBoxEngineManager.resolveXrayEnvironment(null, "warn", eco.goMemLimit, eco.goMaxProcs, eco.goGc)
+        assertEquals("32MiB", ecoEnv["GOMEMLIMIT"])
+        assertEquals("1", ecoEnv["GOMAXPROCS"])
+        assertEquals("25", ecoEnv["GOGC"])
+
+        val bal = VpnConfig().applyEngineLabPreset(EngineLabPreset.BALANCED)
+        val balEnv = SingBoxEngineManager.resolveXrayEnvironment(null, "warn", bal.goMemLimit, bal.goMaxProcs, bal.goGc)
+        assertEquals("48MiB", balEnv["GOMEMLIMIT"])
+        assertEquals("2", balEnv["GOMAXPROCS"])
+        assertEquals("50", balEnv["GOGC"])
+
+        val turbo = VpnConfig().applyEngineLabPreset(EngineLabPreset.TURBO)
+        val turboEnv = SingBoxEngineManager.resolveXrayEnvironment(null, "warn", turbo.goMemLimit, turbo.goMaxProcs, turbo.goGc)
+        assertEquals("64MiB", turboEnv["GOMEMLIMIT"])
+        assertEquals("4", turboEnv["GOMAXPROCS"])
+        assertEquals("100", turboEnv["GOGC"])
+    }
+
+    @Test
+    fun xrayDeathWatcherUnexpectedExitVsIntentionalStop() {
+        class FakeProcess(private val code: Int) : Process() {
+            private val exitLatch = java.util.concurrent.CountDownLatch(1)
+            fun triggerExit() = exitLatch.countDown()
+            override fun getOutputStream() = java.io.ByteArrayOutputStream()
+            override fun getInputStream() = java.io.ByteArrayInputStream(ByteArray(0))
+            override fun getErrorStream() = java.io.ByteArrayInputStream(ByteArray(0))
+            override fun waitFor(): Int {
+                exitLatch.await()
+                return code
+            }
+            override fun exitValue(): Int = code
+            override fun destroy() {
+                exitLatch.countDown()
+            }
+        }
+
+        val scope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+        )
+        try {
+            // 1. Unexpected exit fires callback once with exit code.
+            val unexpectedProc = FakeProcess(137)
+            val unexpectedLatch = java.util.concurrent.CountDownLatch(1)
+            val seenCodes = java.util.Collections.synchronizedList(mutableListOf<Int>())
+            val currentGen = java.util.concurrent.atomic.AtomicLong(1L)
+            SingBoxEngineManager.startDeathWatcher(
+                scope = scope,
+                proc = unexpectedProc,
+                gen = 1L,
+                currentGen = { currentGen.get() },
+                intentionalStop = java.util.concurrent.atomic.AtomicBoolean(false),
+                label = "xray-core"
+            ) { code ->
+                seenCodes.add(code)
+                unexpectedLatch.countDown()
+            }
+            unexpectedProc.triggerExit()
+            assertTrue("Expected unexpected exit callback", unexpectedLatch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(listOf(137), seenCodes)
+
+            // 2. Intentional stop suppresses callback.
+            val intentionalProc = FakeProcess(143)
+            val intentionalFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+            val intentionalFired = java.util.concurrent.atomic.AtomicBoolean(false)
+            val intentionalJob = SingBoxEngineManager.startDeathWatcher(
+                scope = scope,
+                proc = intentionalProc,
+                gen = 2L,
+                currentGen = { 2L },
+                intentionalStop = intentionalFlag,
+                label = "xray-core"
+            ) { intentionalFired.set(true) }
+            intentionalFlag.set(true)
+            intentionalProc.destroy()
+            kotlinx.coroutines.runBlocking { intentionalJob.join() }
+            assertFalse("Intentional stop must not fire watchdog", intentionalFired.get())
+
+            // 3. Generation mismatch (restart / network switch) suppresses callback.
+            val staleProc = FakeProcess(1)
+            val staleFired = java.util.concurrent.atomic.AtomicBoolean(false)
+            val genRef = java.util.concurrent.atomic.AtomicLong(10L)
+            val staleJob = SingBoxEngineManager.startDeathWatcher(
+                scope = scope,
+                proc = staleProc,
+                gen = 10L,
+                currentGen = { genRef.get() },
+                intentionalStop = java.util.concurrent.atomic.AtomicBoolean(false),
+                label = "xray-core"
+            ) { staleFired.set(true) }
+            genRef.set(11L)
+            staleProc.triggerExit()
+            kotlinx.coroutines.runBlocking { staleJob.join() }
+            assertFalse("Stale generation exit must not fire watchdog", staleFired.get())
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
+    @Test
     fun xrayLogLevelFollowsUserSettingUriAndRawJson() {
         val vlessUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls"
         val rawJson = """{"log":{"loglevel":"info"},"outbounds":[{"protocol":"vless","settings":{"address":"example.com","port":443,"id":"11111111-2222-3333-4444-555555555555"}}]}"""

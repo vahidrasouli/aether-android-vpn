@@ -16,6 +16,14 @@ class HevTunnelManager(private val cacheDir: File) {
 
     private var activeConfigFile: File? = null
 
+    /**
+     * Note: `libhev-socks5-tunnel.so` runs in-process via JNI (`TProxyService`) and exposes no
+     * `Process.waitFor()` handle, so a zero-polling `waitFor()` death watcher is not possible
+     * without native C changes. Callers may invoke [checkUnexpectedStop] on lifecycle events.
+     */
+    @Volatile
+    var onUnexpectedStop: (() -> Unit)? = null
+
     fun generateYamlConfig(
         config: VpnConfig,
         tunIpv4: String = VpnConfig.TUN_IPV4_ADDRESS,
@@ -117,6 +125,22 @@ class HevTunnelManager(private val cacheDir: File) {
     fun isRunning(): Boolean {
         if (!running || !TProxyService.ensureLoaded()) return false
         return runCatching { TProxyService.TProxyIsRunning() }.getOrDefault(false)
+    }
+
+    /**
+     * Event-driven (zero polling) liveness check: if HEV was expected to be running but native
+     * `TProxyIsRunning()` reports false, notifies [onUnexpectedStop] once and clears [running].
+     */
+    fun checkUnexpectedStop(): Boolean {
+        if (!running) return false
+        if (!isRunning()) {
+            running = false
+            activeConfigFile?.delete()
+            activeConfigFile = null
+            onUnexpectedStop?.invoke()
+            return true
+        }
+        return false
     }
 
     /** On-demand atomic stats snapshot; call only when UI is visible. */
