@@ -5,6 +5,7 @@ import io.aethervpn.android.core.DialDesyncMode
 import io.aethervpn.android.core.DiagnosticLogBuffer
 import io.aethervpn.android.core.DiagnosticSessionMetadata
 import io.aethervpn.android.core.DpiEvasionTuningParams
+import io.aethervpn.android.core.EngineLabPreset
 import io.aethervpn.android.core.SingBoxBlockQuicMode
 import io.aethervpn.android.core.SingBoxConfigParser
 import io.aethervpn.android.core.SingBoxEngineManager
