@@ -1111,29 +1111,20 @@ class ConfigTesterTest {
     @Test
     fun dedupeConfigsGroupsSameHostPortProtocolSniAndSharesResult() {
         val state = SingBoxProfileStoreState()
-        val p1 = SingBoxProfile(
-            id = "p1",
-            name = "Sib 1",
-            protocol = "vless",
-            server = "cdn.example.com",
-            port = 443,
-            rawUriOrJson = "vless://11111111-2222-3333-4444-555555555555@cdn.example.com:443?type=ws&security=tls&sni=edge.example.com&path=/a#One"
+        val p1 = profile(
+            "p1",
+            "Sib 1",
+            "vless://11111111-2222-3333-4444-555555555555@cdn.example.com:443?type=ws&security=tls&sni=edge.example.com&path=/a#One"
         )
-        val p2 = SingBoxProfile(
-            id = "p2",
-            name = "Sib 2",
-            protocol = "vless",
-            server = "cdn.example.com",
-            port = 443,
-            rawUriOrJson = "vless://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee@cdn.example.com:443?type=xhttp&security=tls&sni=edge.example.com&path=/b#Two"
+        val p2 = profile(
+            "p2",
+            "Sib 2",
+            "vless://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee@cdn.example.com:443?type=xhttp&security=tls&sni=edge.example.com&path=/b#Two"
         )
-        val pDiffSni = SingBoxProfile(
-            id = "p3",
-            name = "Diff SNI",
-            protocol = "vless",
-            server = "cdn.example.com",
-            port = 443,
-            rawUriOrJson = "vless://11111111-2222-3333-4444-555555555555@cdn.example.com:443?type=ws&security=tls&sni=other.example.com#Three"
+        val pDiffSni = profile(
+            "p3",
+            "Diff SNI",
+            "vless://11111111-2222-3333-4444-555555555555@cdn.example.com:443?type=ws&security=tls&sni=other.example.com#Three"
         )
 
         val deduped = ConfigTesterEngine.dedupeConfigs(listOf(p1, p2, pDiffSni), state)
