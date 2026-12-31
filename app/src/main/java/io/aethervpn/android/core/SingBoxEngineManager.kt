@@ -2,13 +2,14 @@ package io.aethervpn.android.core
 
 import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.coroutineContext
 import java.io.BufferedReader
 import java.io.EOFException
@@ -195,21 +196,19 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         activeIntentionalStop = intentionalStop
         activeProcess = proc
         isSocksReady = false
-        startLogPump(proc, logTag, quietLogLevel = isQuietLogLevel(config.sbLogLevel))
+        val readySignal = CompletableDeferred<Unit>()
+        startLogPump(proc, logTag, quietLogLevel = isQuietLogLevel(config.sbLogLevel), readySignal = readySignal)
 
-        // Allow Xray/HEV listener to bind before issuing the first SOCKS5 readiness probe.
-        delay(INITIAL_READINESS_DELAY_MS)
         val deadline = System.currentTimeMillis() + effectiveReadinessTimeoutMs
-        var backoffMs = 50L
-        var attempts = 0
-        while (System.currentTimeMillis() < deadline && attempts < MAX_READINESS_ATTEMPTS) {
-            attempts++
-            if (!proc.isAlive) {
-                val exitCode = runCatching { proc.exitValue() }.getOrDefault(-1)
-                stop()
-                return Result.failure(IllegalStateException("$engineName exited prematurely (code $exitCode)"))
-            }
-            if (isSocks5Ready(listenPort)) {
+        val readiness = awaitSocksReadiness(
+            isAlive = { proc.isAlive },
+            readySignal = readySignal,
+            probeReady = { isSocks5Ready(listenPort) },
+            deadlineMs = deadline,
+            fallbackTimeoutMs = READINESS_FALLBACK_PROBE_MS
+        )
+        when (readiness) {
+            ReadinessResult.READY -> {
                 isSocksReady = true
                 DiagnosticsLog.record(logTag, "Ready on 127.0.0.1:$listenPort")
                 deathWatcherJob?.cancel()
@@ -233,14 +232,18 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 }
                 return Result.success(Unit)
             }
-            delay(backoffMs)
-            backoffMs = (backoffMs + 30L).coerceAtMost(250L)
+            ReadinessResult.EXITED -> {
+                val exitCode = runCatching { proc.exitValue() }.getOrDefault(-1)
+                stop()
+                return Result.failure(IllegalStateException("$engineName exited prematurely (code $exitCode)"))
+            }
+            ReadinessResult.TIMED_OUT -> {
+                stop()
+                return Result.failure(
+                    IllegalStateException("Timed out waiting for $engineName listener on 127.0.0.1:$listenPort")
+                )
+            }
         }
-
-        stop()
-        return Result.failure(
-            IllegalStateException("Timed out waiting for $engineName listener on 127.0.0.1:$listenPort")
-        )
     }
 
     fun isRunning(): Boolean {
@@ -274,34 +277,97 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         runCatching { f?.delete() }
     }
 
-    private fun startLogPump(proc: Process, tag: String, quietLogLevel: Boolean = false) {
+    private fun startLogPump(
+        proc: Process,
+        tag: String,
+        quietLogLevel: Boolean = false,
+        readySignal: CompletableDeferred<Unit>? = null
+    ) {
         logReaderJob?.cancel()
         logReaderJob = logScope.launch {
-            runCatching {
-                BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
-                    var line: String? = reader.readLine()
-                    while (isActive && line != null) {
-                        val cleaned = cleanXrayLogLine(
-                            rawLine = line,
-                            socksReady = isSocksReady,
-                            quietLogLevel = quietLogLevel
-                        )
-                        if (cleaned.isNotEmpty()) {
-                            DiagnosticsLog.record(tag, cleaned)
+            try {
+                runCatching {
+                    BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
+                        var line: String? = reader.readLine()
+                        while (isActive && line != null) {
+                            val cleaned = cleanXrayLogLine(
+                                rawLine = line,
+                                socksReady = isSocksReady,
+                                quietLogLevel = quietLogLevel
+                            )
+                            if (cleaned.isNotEmpty()) {
+                                if (readySignal != null && !readySignal.isCompleted && isXrayReadyLogLine(cleaned)) {
+                                    readySignal.complete(Unit)
+                                }
+                                DiagnosticsLog.record(tag, cleaned)
+                            }
+                            line = reader.readLine()
                         }
-                        line = reader.readLine()
                     }
+                }
+            } finally {
+                if (readySignal != null && !readySignal.isCompleted && !proc.isAlive) {
+                    readySignal.complete(Unit)
                 }
             }
         }
     }
 
+    internal enum class ReadinessResult {
+        READY,
+        EXITED,
+        TIMED_OUT
+    }
+
     companion object {
         internal const val STOP_GRACE_MS = 150L
-        internal const val INITIAL_READINESS_DELAY_MS = 50L
-        internal const val MAX_READINESS_ATTEMPTS = 100
+        internal const val READINESS_FALLBACK_PROBE_MS = 1_500L
         internal const val DEFAULT_READINESS_TIMEOUT_MS = 15_000L
         internal const val EPHEMERAL_TEST_TIMEOUT_MS = 6_000L
+
+        internal fun isXrayReadyLogLine(line: String): Boolean {
+            return (line.contains("core: Xray", ignoreCase = true) && line.contains("started", ignoreCase = true)) ||
+                line.contains("listening on", ignoreCase = true)
+        }
+
+        /**
+         * Event-driven listener readiness check with zero polling loop:
+         * - Waits for [readySignal] from the existing log pump, capped at [fallbackTimeoutMs] (1.5s).
+         * - Performs one SOCKS probe upon event or fallback timeout.
+         * - If no event arrived within [fallbackTimeoutMs] and budget remains, waits once more for
+         *   the event up to [deadlineMs] and performs one final probe.
+         */
+        internal suspend fun awaitSocksReadiness(
+            isAlive: () -> Boolean,
+            readySignal: CompletableDeferred<Unit>,
+            probeReady: suspend () -> Boolean,
+            deadlineMs: Long,
+            fallbackTimeoutMs: Long = READINESS_FALLBACK_PROBE_MS,
+            nowMs: () -> Long = System::currentTimeMillis
+        ): ReadinessResult {
+            if (!isAlive()) return ReadinessResult.EXITED
+            val initialBudget = (deadlineMs - nowMs()).coerceAtLeast(0L)
+            if (initialBudget == 0L) {
+                return if (probeReady()) ReadinessResult.READY else ReadinessResult.TIMED_OUT
+            }
+
+            val eventReceived = withTimeoutOrNull(minOf(fallbackTimeoutMs, initialBudget)) {
+                readySignal.await()
+            } != null
+
+            if (!isAlive()) return ReadinessResult.EXITED
+            if (probeReady()) return ReadinessResult.READY
+            if (eventReceived) return ReadinessResult.TIMED_OUT
+
+            val remainingMs = (deadlineMs - nowMs()).coerceAtLeast(0L)
+            if (remainingMs <= 0L) return ReadinessResult.TIMED_OUT
+
+            withTimeoutOrNull(remainingMs) {
+                readySignal.await()
+            }
+            if (!isAlive()) return ReadinessResult.EXITED
+            return if (probeReady()) ReadinessResult.READY else ReadinessResult.TIMED_OUT
+        }
 
         private val ANSI_ESCAPE_REGEX = Regex("\\u001B\\[[0-9;]*m")
         private val SINGBOX_PREFIX_REGEX = Regex(
@@ -713,31 +779,41 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 proc = pb.start()
 
                 val quietLogLevel = isQuietLogLevel(logLevel)
+                val readySignal = CompletableDeferred<Unit>()
                 // Continuously drain combined stdout/stderr so a full OS pipe buffer can never deadlock the core
                 drainJob = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                    runCatching {
-                        BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
-                            var line: String? = reader.readLine()
-                            while (isActive && line != null) {
-                                val cleaned = cleanXrayLogLine(line, quietLogLevel = quietLogLevel)
-                                if (cleaned.isNotEmpty()) {
-                                    if (cleaned.contains("dpievasion", ignoreCase = true)) {
-                                        DiagnosticsLog.record("Xray", cleaned)
-                                    }
-                                    synchronized(outputTail) {
-                                        if (outputTail.isNotEmpty()) outputTail.append('\n')
-                                        outputTail.append(cleaned)
-                                        if (outputTail.length > 600) {
-                                            outputTail.delete(0, outputTail.length - 300)
+                    try {
+                        runCatching {
+                            BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
+                                var line: String? = reader.readLine()
+                                while (isActive && line != null) {
+                                    val cleaned = cleanXrayLogLine(line, quietLogLevel = quietLogLevel)
+                                    if (cleaned.isNotEmpty()) {
+                                        if (!readySignal.isCompleted && isXrayReadyLogLine(cleaned)) {
+                                            readySignal.complete(Unit)
                                         }
-                                        recentLines.addLast(cleaned)
-                                        while (recentLines.size > maxLogLines) {
-                                            recentLines.removeFirst()
+                                        if (cleaned.contains("dpievasion", ignoreCase = true)) {
+                                            DiagnosticsLog.record("Xray", cleaned)
+                                        }
+                                        synchronized(outputTail) {
+                                            if (outputTail.isNotEmpty()) outputTail.append('\n')
+                                            outputTail.append(cleaned)
+                                            if (outputTail.length > 600) {
+                                                outputTail.delete(0, outputTail.length - 300)
+                                            }
+                                            recentLines.addLast(cleaned)
+                                            while (recentLines.size > maxLogLines) {
+                                                recentLines.removeFirst()
+                                            }
                                         }
                                     }
+                                    line = reader.readLine()
                                 }
-                                line = reader.readLine()
                             }
+                        }
+                    } finally {
+                        if (!readySignal.isCompleted && !proc.isAlive) {
+                            readySignal.complete(Unit)
                         }
                     }
                 }
@@ -745,24 +821,22 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 val totalDeadline = System.currentTimeMillis() + timeoutMs
                 val startupBudgetMs = minOf(timeoutMs - 1_500L, 3_500L).coerceAtLeast(1_500L)
                 val startupDeadline = System.currentTimeMillis() + startupBudgetMs
-                var ready = false
-                while (System.currentTimeMillis() < startupDeadline) {
-                    if (!proc.isAlive) {
-                        val output = synchronized(outputTail) { outputTail.toString().trim().takeLast(300) }
-                        return Result.failure(
-                            IllegalStateException(
-                                if (output.isNotBlank()) "$engineName exited: $output" else "$engineName exited during test startup"
-                            )
+                val readiness = awaitSocksReadiness(
+                    isAlive = { proc.isAlive },
+                    readySignal = readySignal,
+                    probeReady = { isSocks5Ready(ephemeralPort) },
+                    deadlineMs = startupDeadline,
+                    fallbackTimeoutMs = READINESS_FALLBACK_PROBE_MS
+                )
+                if (readiness == ReadinessResult.EXITED) {
+                    val output = synchronized(outputTail) { outputTail.toString().trim().takeLast(300) }
+                    return Result.failure(
+                        IllegalStateException(
+                            if (output.isNotBlank()) "$engineName exited: $output" else "$engineName exited during test startup"
                         )
-                    }
-                    if (isSocks5Ready(ephemeralPort)) {
-                        ready = true
-                        break
-                    }
-                    delay(75L)
+                    )
                 }
-
-                if (!ready) {
+                if (readiness != ReadinessResult.READY) {
                     return Result.failure(IllegalStateException("Timed out waiting for test $engineName listener"))
                 }
 

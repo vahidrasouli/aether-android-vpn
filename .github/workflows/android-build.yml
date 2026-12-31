@@ -70,6 +70,23 @@ jobs:
           cache-read-only: false
           validate-wrappers: false
 
+      - name: Guard against new delay-poll loops
+        run: |
+          # Explicit allowlist of existing delay() call sites (all other files must be event-driven):
+          #   AetherEngineManager.kt      - native Aether Rust JNI readiness backoff (no Kotlin log pump)
+          #   SoarEngineManager.kt        - native libsoar.so readiness backoff (separate engine)
+          #   MainActivity.kt             - lifecycle-scoped UI timer/status refresh & button debounce
+          #   SingBoxProfilesActivity.kt  - one-shot UI search debounce
+          #   UpdateActivity.kt           - download progress refresh & retry backoff
+          #   AetherVpnService.kt         - network-switch debounce & reconnect backoff
+          ALLOWED_RE='/(AetherEngineManager|SoarEngineManager|MainActivity|SingBoxProfilesActivity|UpdateActivity|AetherVpnService)\.kt:'
+          BAD="$(grep -rnE '\bdelay\s*\(' app/src/main/java/ | grep -vE "$ALLOWED_RE" || true)"
+          if [ -n "$BAD" ]; then
+            echo "::error::New delay() call outside allowlist (use event-driven signals instead):"
+            echo "$BAD"
+            exit 1
+          fi
+
       - name: Fail-fast Kotlin compilation and unit tests
         run: |
           if ! gradle --max-workers=2 --quiet :app:compileDebugKotlin :app:testDebugUnitTest; then

@@ -1,6 +1,7 @@
 package io.aethervpn.android.core
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -294,7 +295,9 @@ class ConfigTesterTest {
         val activeOutbounds = ConcurrentHashMap.newKeySet<String>()
         val hostStopped = AtomicBoolean(false)
         val gcController = TesterSubprocessGcController(defaultGcPercent = 100)
-        val severeChecks = AtomicInteger(0)
+        val severe = AtomicBoolean(false)
+        val enteredCooling = CompletableDeferred<Unit>()
+        val releaseCooling = CompletableDeferred<Unit>()
         val sawCooling = AtomicBoolean(false)
 
         val items = (1..4).map { i ->
@@ -323,6 +326,7 @@ class ConfigTesterTest {
             probeDriver = object : TesterProbeDriver {
                 override suspend fun probeLatency(socksPort: Int, testUrl: String, timeoutMs: Long): Result<Long> {
                     assertEquals(150, gcController.activeGcPercent)
+                    severe.set(true)
                     delay(10L)
                     return Result.success(50L)
                 }
@@ -332,18 +336,28 @@ class ConfigTesterTest {
             portAllocator = { n -> Result.success((22000 until 22000 + n).toList()) },
             gcController = gcController,
             thermalGuard = object : ThermalGuard {
-                override fun isSevere(): Boolean = severeChecks.incrementAndGet() <= 2
-            },
-            thermalPollMs = 15L
+                override fun isSevere(): Boolean = severe.get()
+                override suspend fun awaitCooling() {
+                    enteredCooling.complete(Unit)
+                    releaseCooling.await()
+                }
+            }
         )
 
-        val outcome = runner.run(
-            items = items,
-            options = TesterOptions(maxWorkers = 2, gcPercent = 150, speedTopK = 0),
-            onProgress = { p -> if (p.stage == TesterStage.COOLING) sawCooling.set(true) }
-        )
+        val runDeferred = launch {
+            val outcome = runner.run(
+                items = items,
+                options = TesterOptions(maxWorkers = 2, gcPercent = 150, speedTopK = 0),
+                onProgress = { p -> if (p.stage == TesterStage.COOLING) sawCooling.set(true) }
+            )
+            assertFalse(outcome.cancelled)
+        }
+        enteredCooling.await()
         assertTrue("Thermal guard must emit COOLING stage when severe", sawCooling.get())
-        assertFalse(outcome.cancelled)
+        severe.set(false)
+        releaseCooling.complete(Unit)
+        runDeferred.join()
+
         assertTrue(hostStopped.get())
         assertEquals(100, gcController.activeGcPercent)
         assertTrue("No leaked outbounds: $activeOutbounds", activeOutbounds.isEmpty())
@@ -351,6 +365,7 @@ class ConfigTesterTest {
         // Also confirm immediate cancellation while cooling restores GC and cleans up.
         val cancelHostStopped = AtomicBoolean(false)
         val cancelGc = TesterSubprocessGcController(defaultGcPercent = 100)
+        val cancelEntered = CompletableDeferred<Unit>()
         val cancelRunner = ConfigTesterRunner(
             hostLifecycle = object : TesterHostLifecycle {
                 override suspend fun startHost(apiPort: Int, workerPorts: List<Int>, logLevel: String, gcPercent: Int) =
@@ -374,8 +389,11 @@ class ConfigTesterTest {
             gcController = cancelGc,
             thermalGuard = object : ThermalGuard {
                 override fun isSevere(): Boolean = true
-            },
-            thermalPollMs = 50L
+                override suspend fun awaitCooling() {
+                    cancelEntered.complete(Unit)
+                    CompletableDeferred<Unit>().await()
+                }
+            }
         )
         var cancelled = false
         val job = launch {
@@ -385,7 +403,7 @@ class ConfigTesterTest {
                 cancelled = true
             }
         }
-        delay(80L)
+        cancelEntered.await()
         job.cancel()
         job.join()
         assertTrue(cancelled)
@@ -778,5 +796,295 @@ class ConfigTesterTest {
         val updatedProfiles = cardProfiles.map { p -> p.copy(lastPingMs = batch[p.id]?.first) }
         val sorted = SingBoxProfileRepository.sortProfilesBySpeed(updatedProfiles, errors.keys)
         assertEquals(listOf("p2", "p3", "p1", "p4"), sorted.map { it.id })
+    }
+
+    @Test
+    fun readinessEventProbesOnceAndFallbackFiresWhenSilent() = runBlocking {
+        assertTrue(SingBoxEngineManager.isXrayReadyLogLine("[Warning] core: Xray 26.12.22 started"))
+        assertTrue(SingBoxEngineManager.isXrayReadyLogLine("proxy/socks: listening on 127.0.0.1:1819"))
+        assertFalse(SingBoxEngineManager.isXrayReadyLogLine("dial tcp 1.2.3.4:443: i/o timeout"))
+
+        // 1) Log event fires immediately -> exactly 1 SOCKS probe, READY.
+        val readySignal = CompletableDeferred<Unit>().apply { complete(Unit) }
+        val eventProbes = AtomicInteger(0)
+        val eventRes = SingBoxEngineManager.awaitSocksReadiness(
+            isAlive = { true },
+            readySignal = readySignal,
+            probeReady = { eventProbes.incrementAndGet(); true },
+            deadlineMs = System.currentTimeMillis() + 5_000L,
+            fallbackTimeoutMs = 1_500L
+        )
+        assertEquals(SingBoxEngineManager.ReadinessResult.READY, eventRes)
+        assertEquals(1, eventProbes.get())
+
+        // 2) No log event -> bounded fallback probe fires and returns READY.
+        val silentSignal = CompletableDeferred<Unit>()
+        val fallbackProbes = AtomicInteger(0)
+        val fallbackRes = SingBoxEngineManager.awaitSocksReadiness(
+            isAlive = { true },
+            readySignal = silentSignal,
+            probeReady = { fallbackProbes.incrementAndGet(); true },
+            deadlineMs = System.currentTimeMillis() + 2_000L,
+            fallbackTimeoutMs = 40L
+        )
+        assertEquals(SingBoxEngineManager.ReadinessResult.READY, fallbackRes)
+        assertEquals(1, fallbackProbes.get())
+
+        // 3) Process exits early -> EXITED with 0 probes.
+        val exitProbes = AtomicInteger(0)
+        val exitRes = SingBoxEngineManager.awaitSocksReadiness(
+            isAlive = { false },
+            readySignal = CompletableDeferred(),
+            probeReady = { exitProbes.incrementAndGet(); true },
+            deadlineMs = System.currentTimeMillis() + 5_000L
+        )
+        assertEquals(SingBoxEngineManager.ReadinessResult.EXITED, exitRes)
+        assertEquals(0, exitProbes.get())
+    }
+
+    @Test
+    fun thermalListenerSuspendsUnregistersOnCoolAndOnCancelAndRaceSafe() = runBlocking {
+        // 1) Not severe -> returns immediately without registering.
+        val notSevereRegs = AtomicInteger(0)
+        awaitThermalCooling(
+            isSevereNow = { false },
+            register = { notSevereRegs.incrementAndGet(); Unit },
+            unregister = {}
+        )
+        assertEquals(0, notSevereRegs.get())
+
+        // 2) Severe -> registers once, waits for listener callback, unregisters once.
+        val severe = AtomicBoolean(true)
+        var cb: (() -> Unit)? = null
+        val regs = AtomicInteger(0)
+        val unregs = AtomicInteger(0)
+        val waiter = launch {
+            awaitThermalCooling(
+                isSevereNow = { severe.get() },
+                register = { onCooled ->
+                    regs.incrementAndGet()
+                    cb = onCooled
+                    "token"
+                },
+                unregister = { unregs.incrementAndGet() }
+            )
+        }
+        delay(20L)
+        assertEquals(1, regs.get())
+        assertEquals(0, unregs.get())
+        severe.set(false)
+        cb?.invoke()
+        waiter.join()
+        assertEquals(1, unregs.get())
+
+        // 3) Cancel while waiting -> unregisters cleanly.
+        val cancelRegs = AtomicInteger(0)
+        val cancelUnregs = AtomicInteger(0)
+        val registered = CompletableDeferred<Unit>()
+        val cancelJob = launch {
+            awaitThermalCooling(
+                isSevereNow = { true },
+                register = {
+                    cancelRegs.incrementAndGet()
+                    registered.complete(Unit)
+                    "tok-cancel"
+                },
+                unregister = { cancelUnregs.incrementAndGet() }
+            )
+        }
+        registered.await()
+        cancelJob.cancel()
+        cancelJob.join()
+        assertEquals(1, cancelRegs.get())
+        assertEquals(1, cancelUnregs.get())
+
+        // 4) Race where thermal cools between initial check and register -> unregisters immediately.
+        val checks = AtomicInteger(0)
+        val raceUnregs = AtomicInteger(0)
+        awaitThermalCooling(
+            isSevereNow = { checks.incrementAndGet() == 1 },
+            register = { "tok-race" },
+            unregister = { raceUnregs.incrementAndGet() }
+        )
+        assertEquals(1, raceUnregs.get())
+    }
+
+    @Test
+    fun slidingWindowRefillsWithoutIdleSlotAndCancelsCleanly() = runBlocking {
+        // 1 slow config (220ms) + 5 fast configs (30ms) on 2 workers:
+        //   chunked(2) batch barrier: batch1=max(220,30)=220, batch2=30, batch3=30 => 280ms
+        //   sliding window: slot0 holds 220ms, slot1 drains all 5 fast configs (5*30=150ms) => ~220ms
+        val latencies = mapOf(
+            "s1.example.com" to 220L,
+            "s2.example.com" to 30L,
+            "s3.example.com" to 30L,
+            "s4.example.com" to 30L,
+            "s5.example.com" to 30L,
+            "s6.example.com" to 30L
+        )
+        val items = (1..6).map { i ->
+            TesterConfigItem("p$i", "S$i", "VLESS", sampleVless("s$i.example.com"), "k$i")
+        }
+        val activeOutbounds = ConcurrentHashMap.newKeySet<String>()
+        val tagToHost = ConcurrentHashMap<String, String>()
+        val portToTag = ConcurrentHashMap<Int, String>()
+        val ports = (23000..23010).toList()
+        ports.drop(1).forEachIndexed { idx, p -> portToTag[p] = ConfigTesterEngine.workerOutboundTag(idx) }
+
+        val slowStarted = CompletableDeferred<Unit>()
+        val fastRefilledWhileSlowActive = AtomicBoolean(false)
+        val maxConcurrent = AtomicInteger(0)
+        val currentConcurrent = AtomicInteger(0)
+        val slowFinished = AtomicBoolean(false)
+
+        val runner = ConfigTesterRunner(
+            hostLifecycle = object : TesterHostLifecycle {
+                override suspend fun startHost(apiPort: Int, workerPorts: List<Int>, logLevel: String, gcPercent: Int) =
+                    Result.success(Unit)
+                override fun stopHost() {}
+            },
+            apiClient = object : XrayApiClient {
+                override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int) =
+                    addOutboundsBatch(apiPort, listOf(outboundJson), timeoutSec)
+                override suspend fun addOutboundsBatch(apiPort: Int, outboundJsons: List<String>, timeoutSec: Int): Result<Unit> {
+                    for (j in outboundJsons) {
+                        val obj = JSONObject(j)
+                        val tag = obj.getString("tag")
+                        activeOutbounds.add(tag)
+                        tagToHost[tag] = obj.getJSONObject("settings").getString("address")
+                    }
+                    return Result.success(Unit)
+                }
+                override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int) =
+                    removeOutboundsBatch(apiPort, listOf(outboundTag), timeoutSec)
+                override suspend fun removeOutboundsBatch(apiPort: Int, outboundTags: List<String>, timeoutSec: Int): Result<Unit> {
+                    outboundTags.forEach { activeOutbounds.remove(it) }
+                    return Result.success(Unit)
+                }
+                override suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeRouteRule(apiPort: Int, ruleTag: String, timeoutSec: Int) = Result.success(Unit)
+            },
+            probeDriver = object : TesterProbeDriver {
+                override suspend fun probeLatency(socksPort: Int, testUrl: String, timeoutMs: Long): Result<Long> {
+                    val host = portToTag[socksPort]?.let { tagToHost[it] }.orEmpty()
+                    val now = currentConcurrent.incrementAndGet()
+                    maxConcurrent.updateAndGet { maxOf(it, now) }
+                    try {
+                        if (host == "s1.example.com") {
+                            slowStarted.complete(Unit)
+                            delay(latencies[host] ?: 220L)
+                            slowFinished.set(true)
+                        } else {
+                            if (host == "s3.example.com" && slowStarted.isCompleted && !slowFinished.get()) {
+                                fastRefilledWhileSlowActive.set(true)
+                            }
+                            delay(latencies[host] ?: 30L)
+                        }
+                        return Result.success(latencies[host] ?: 30L)
+                    } finally {
+                        currentConcurrent.decrementAndGet()
+                    }
+                }
+                override suspend fun probeSpeed(socksPort: Int, speedTestUrl: String, timeoutMs: Long, maxBytes: Long) =
+                    Result.success(SpeedProbeResult(1024, 100L, 10L))
+            },
+            portAllocator = { n -> Result.success(ports.take(n)) }
+        )
+
+        val outcome = runner.run(items, TesterOptions(maxWorkers = 2, speedTopK = 0))
+        assertFalse(outcome.cancelled)
+        assertEquals(6, outcome.results.size)
+        assertTrue("Slot must refill immediately while slow worker is active", fastRefilledWhileSlowActive.get())
+        assertTrue("Concurrency must never exceed workerCount=2", maxConcurrent.get() <= 2)
+        assertTrue("No leaked outbounds after sliding window", activeOutbounds.isEmpty())
+
+        // Verify cancellation mid-run cleans up all active outbounds with zero leak.
+        val cancelActive = ConcurrentHashMap.newKeySet<String>()
+        val startedTwo = AtomicInteger(0)
+        val bothRunning = CompletableDeferred<Unit>()
+        val cancelRunner = ConfigTesterRunner(
+            hostLifecycle = object : TesterHostLifecycle {
+                override suspend fun startHost(apiPort: Int, workerPorts: List<Int>, logLevel: String, gcPercent: Int) =
+                    Result.success(Unit)
+                override fun stopHost() {}
+            },
+            apiClient = object : XrayApiClient {
+                override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int) =
+                    addOutboundsBatch(apiPort, listOf(outboundJson), timeoutSec)
+                override suspend fun addOutboundsBatch(apiPort: Int, outboundJsons: List<String>, timeoutSec: Int): Result<Unit> {
+                    for (j in outboundJsons) {
+                        cancelActive.add(JSONObject(j).getString("tag"))
+                    }
+                    return Result.success(Unit)
+                }
+                override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int) =
+                    removeOutboundsBatch(apiPort, listOf(outboundTag), timeoutSec)
+                override suspend fun removeOutboundsBatch(apiPort: Int, outboundTags: List<String>, timeoutSec: Int): Result<Unit> {
+                    outboundTags.forEach { cancelActive.remove(it) }
+                    return Result.success(Unit)
+                }
+                override suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeRouteRule(apiPort: Int, ruleTag: String, timeoutSec: Int) = Result.success(Unit)
+            },
+            probeDriver = object : TesterProbeDriver {
+                override suspend fun probeLatency(socksPort: Int, testUrl: String, timeoutMs: Long): Result<Long> {
+                    if (startedTwo.incrementAndGet() >= 2) bothRunning.complete(Unit)
+                    delay(5_000L)
+                    return Result.success(50L)
+                }
+                override suspend fun probeSpeed(socksPort: Int, speedTestUrl: String, timeoutMs: Long, maxBytes: Long) =
+                    Result.success(SpeedProbeResult(1024, 100L, 10L))
+            },
+            portAllocator = { n -> Result.success((23100 until 23100 + n).toList()) }
+        )
+        var cancelled = false
+        val job = launch {
+            try {
+                cancelRunner.run(items, TesterOptions(maxWorkers = 2, speedTopK = 0))
+            } catch (_: CancellationException) {
+                cancelled = true
+            }
+        }
+        bothRunning.await()
+        job.cancel()
+        job.join()
+        assertTrue(cancelled)
+        assertTrue("All active outbounds must be removed on cancel: $cancelActive", cancelActive.isEmpty())
+    }
+
+    @Test
+    fun progressThrottlerCapsAtTenPerSecondAndAlwaysForcesFinal() {
+        var clock = 1_000L
+        val emitted = ArrayList<TesterProgress>()
+        val throttler = ProgressThrottler(
+            minIntervalMs = 100L,
+            nowMs = { clock },
+            emit = { emitted.add(it) }
+        )
+        fun prog(stage: TesterStage, completed: Int) = TesterProgress(
+            stage = stage,
+            completed = completed,
+            total = 20,
+            aliveCount = completed,
+            speedCompleted = 0,
+            speedTotal = 0,
+            bytesUsed = 0L,
+            activeWorkers = 4,
+            elapsedMs = clock - 1_000L
+        )
+        // Burst 20 updates over 190ms (10ms apart) -> should emit only at t=1000 and t=1100 (2 emits).
+        for (i in 1..20) {
+            throttler.maybeEmit(prog(TesterStage.LIVENESS, i))
+            clock += 10L
+        }
+        assertEquals(2, emitted.size)
+        assertEquals(1, emitted[0].completed)
+        assertEquals(11, emitted[1].completed)
+
+        // Forced final DONE immediately after -> MUST emit.
+        throttler.maybeEmit(prog(TesterStage.DONE, 20), force = true)
+        assertEquals(3, emitted.size)
+        assertEquals(TesterStage.DONE, emitted.last().stage)
+        assertEquals(20, emitted.last().completed)
     }
 }
