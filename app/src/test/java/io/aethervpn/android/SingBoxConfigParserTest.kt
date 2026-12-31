@@ -283,7 +283,6 @@ class SingBoxConfigParserTest {
             "trojan://trojanpass@trojan.example.com:443?sni=trojan.example.com#Trojan",
             "ss://" + java.util.Base64.getEncoder().encodeToString("aes-256-gcm:sspass".toByteArray()) + "@ss.example.com:8388#SS",
             "hy2://hy2pass@hy2.example.com:8443?sni=hy2.example.com#HY2",
-            "socks://user:pass@socks.example.com:1080#SOCKS",
             """{"type":"http","server":"http.example.com","server_port":8080}"""
         )
 

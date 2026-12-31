@@ -71,12 +71,13 @@ class ConfigTesterTest {
             profile("2", "Server A Copy", sampleVless("a.example.com", "r2")),
             profile("3", "Server A Decoy", sampleVless("a.example.com", "r3"), dpi = decoyA),
             profile("4", "Server A Decoy DNS", sampleVless("a.example.com", "r4"), dpi = decoyB),
-            profile("5", "Legacy Hysteria2", "hysteria2://pw@h.example.com:443#hy2")
+            profile("5", "Hysteria2", "hysteria2://pw@h.example.com:443#hy2"),
+            profile("6", "Unsupported TUIC", "tuic://uuid:pw@t.example.com:443#tuic")
         )
         val res = ConfigTesterEngine.dedupeConfigs(profiles, SingBoxProfileStoreState(profiles = profiles))
-        assertEquals(3, res.uniqueItems.size)
+        assertEquals(4, res.uniqueItems.size)
         assertEquals(1, res.duplicatesRemoved)
-        assertEquals(listOf("1", "3", "4"), res.uniqueItems.map { it.profileId })
+        assertEquals(listOf("1", "3", "4", "5"), res.uniqueItems.map { it.profileId })
     }
 
     @Test

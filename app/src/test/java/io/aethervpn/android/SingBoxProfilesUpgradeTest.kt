@@ -97,15 +97,16 @@ class SingBoxProfilesUpgradeTest {
             sbLogLevel = "info"
         )
         val exported = SingBoxConfigParser.exportPrettyRuntimeConfig(uri, cfg).getOrThrow()
-        val expected = SingBoxConfigParser.buildRuntimeConfig(uri, config = cfg).getOrThrow()
+        val expected = XrayConfigBuilder.exportPrettyRuntimeConfig(uri, config = cfg).getOrThrow()
 
         assertEquals(expected, exported)
         assertTrue(exported.contains("\n  \""))
+        assertTrue(XrayConfigBuilder.isXrayCompatible(exported))
 
         val root = JSONObject(exported)
-        assertEquals("info", root.getJSONObject("log").getString("level"))
+        assertEquals("info", root.getJSONObject("log").getString("loglevel"))
         val proxyOutbound = root.getJSONArray("outbounds").getJSONObject(0)
-        assertTrue(proxyOutbound.getJSONObject("tls").getBoolean("fragment"))
+        assertEquals("vless", proxyOutbound.getString("protocol"))
     }
 
     @Test
