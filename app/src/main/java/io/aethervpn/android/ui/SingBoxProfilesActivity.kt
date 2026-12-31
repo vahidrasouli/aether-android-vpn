@@ -1813,40 +1813,40 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 setPadding(padH, padV, padH, 0)
             }
             val tvMeta = android.widget.TextView(this@SingBoxProfilesActivity).apply {
-                text = "Card: $cardLabel (${scopedSnapshot.size} configs)\nTest URL: $activeUrl"
+                text = "Card: $cardLabel (${scopedSnapshot.size} configs)\nTest URL: $activeUrl\nSingle Xray core + persistent api-loop"
                 setTextColor(colorTextSecondary)
                 textSize = 12f
             }
             val tvWorkersLabel = android.widget.TextView(this@SingBoxProfilesActivity).apply {
-                text = "Parallel workers"
+                val initial = io.aethervpn.android.core.ConfigTesterEngine.clampTesterWorkers(storeState.testerWorkers)
+                text = "Parallel workers: $initial"
                 setPadding(0, (12 * density).toInt(), 0, (4 * density).toInt())
                 textSize = 13f
             }
-            val chipGroup = ChipGroup(this@SingBoxProfilesActivity).apply {
-                isSingleSelection = true
-                isSelectionRequired = true
-                chipSpacingHorizontal = (8 * density).toInt()
+            var chosenWorkers = io.aethervpn.android.core.ConfigTesterEngine.clampTesterWorkers(storeState.testerWorkers)
+            val tvWorkersWarn = android.widget.TextView(this@SingBoxProfilesActivity).apply {
+                text = "Higher workers increase heat, battery, and DPI load."
+                setTextColor(android.graphics.Color.parseColor("#D29922"))
+                textSize = 11f
+                visibility = if (chosenWorkers > io.aethervpn.android.core.ConfigTesterEngine.DEFAULT_WORKERS) View.VISIBLE else View.GONE
             }
-
-            var chosenWorkers = SingBoxProfileRepository.clampWorkerCount(storeState.testAllWorkers)
-            for (preset in SingBoxProfileRepository.TEST_ALL_WORKER_PRESETS) {
-                val chip = Chip(this@SingBoxProfilesActivity).apply {
-                    id = View.generateViewId()
-                    text = "$preset workers"
-                    isCheckable = true
-                    isChecked = chosenWorkers == preset
-                    setOnClickListener { chosenWorkers = preset }
+            val slider = com.google.android.material.slider.Slider(this@SingBoxProfilesActivity).apply {
+                valueFrom = io.aethervpn.android.core.ConfigTesterEngine.MIN_WORKERS.toFloat()
+                valueTo = io.aethervpn.android.core.ConfigTesterEngine.MAX_WORKERS.toFloat()
+                stepSize = 1f
+                value = chosenWorkers.toFloat()
+                labelBehavior = com.google.android.material.slider.LabelFormatter.LABEL_GONE
+                addOnChangeListener { _, v, _ ->
+                    chosenWorkers = io.aethervpn.android.core.ConfigTesterEngine.clampTesterWorkers(v.toInt())
+                    tvWorkersLabel.text = "Parallel workers: $chosenWorkers"
+                    tvWorkersWarn.visibility = if (chosenWorkers > io.aethervpn.android.core.ConfigTesterEngine.DEFAULT_WORKERS) View.VISIBLE else View.GONE
                 }
-                chipGroup.addView(chip)
-            }
-            if (SingBoxProfileRepository.TEST_ALL_WORKER_PRESETS.none { it == chosenWorkers }) {
-                (chipGroup.getChildAt(1) as? Chip)?.isChecked = true
-                chosenWorkers = SingBoxProfileRepository.DEFAULT_TEST_ALL_WORKERS
             }
 
             container.addView(tvMeta)
             container.addView(tvWorkersLabel)
-            container.addView(chipGroup)
+            container.addView(slider)
+            container.addView(tvWorkersWarn)
 
             MaterialAlertDialogBuilder(this@SingBoxProfilesActivity)
                 .setTitle("Test Active Card")
@@ -1873,15 +1873,11 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                             }
                         },
                         onCompleted = { results ->
-                            val batch = HashMap<String, Triple<Long?, String?, String?>>()
-                            for (r in results) {
-                                val existing = profileById[r.profileId]
-                                if (r.alive && r.latencyMs != null && r.latencyMs > 0L) {
-                                    batch[r.profileId] = Triple(r.latencyMs, existing?.lastExitIp, existing?.lastCountry)
-                                } else {
-                                    batch[r.profileId] = Triple(SingBoxProfileRepository.FAILED_PING_MS, null, null)
-                                }
-                            }
+                            val (batch, _) = io.aethervpn.android.core.ConfigTesterEngine.mapResultsToProfileBatch(
+                                results = results,
+                                profiles = scopedSnapshot,
+                                storeState = storeState
+                            )
                             if (batch.isNotEmpty()) {
                                 lifecycleScope.launch(Dispatchers.IO) {
                                     val updated = SingBoxProfileRepository.batchUpdateTestResults(filesDir, batch)
@@ -1897,9 +1893,9 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 }
                 .setNegativeButton(R.string.action_cancel, null)
                 .setPositiveButton("Start Test") { _, _ ->
-                    val clamped = SingBoxProfileRepository.clampWorkerCount(chosenWorkers)
+                    val clamped = io.aethervpn.android.core.ConfigTesterEngine.clampTesterWorkers(chosenWorkers)
                     lifecycleScope.launch(Dispatchers.IO) {
-                        val updated = SingBoxProfileRepository.setTestAllWorkers(filesDir, clamped)
+                        val updated = SingBoxProfileRepository.setTesterWorkers(filesDir, clamped)
                         withContext(Dispatchers.Main) {
                             storeState = updated
                         }
@@ -1911,7 +1907,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun runTestAll(
-        workers: Int = storeState.testAllWorkers,
+        workers: Int = storeState.testerWorkers,
         cfg: VpnConfig? = null,
         snapshot: List<SingBoxProfile> = SingBoxProfileRepository.filterProfilesForTestAll(storeState.profiles, selectedTabId)
     ) {
@@ -1923,97 +1919,105 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             showSnack("No profiles in this card to test")
             return
         }
-        val concurrency = SingBoxProfileRepository.clampWorkerCount(workers)
+        val concurrency = io.aethervpn.android.core.ConfigTesterEngine.clampTesterWorkers(workers)
         val tabSnapshot = selectedTabId
 
         testAllJob = lifecycleScope.launch {
             binding.layoutTestAllProgress.visibility = View.VISIBLE
-            binding.tvTestAllStatus.text = "Testing 0 / ${snapshot.size} ($concurrency workers)…"
+            binding.tvTestAllStatus.text = "Starting single Xray core ($concurrency workers)…"
             val resolvedCfg = cfg ?: withContext(Dispatchers.IO) { VpnConfig.load(this@SingBoxProfilesActivity) }
-            val testUrl = resolvedCfg.effectiveSbSpeedTestUrl()
-            val semaphore = Semaphore(concurrency)
-            val repoMutex = Mutex()
-            val completedCount = AtomicInteger(0)
-            val passedCount = AtomicInteger(0)
-            val pendingResults = ConcurrentHashMap<String, Triple<Long?, String?, String?>>()
-            val lastUiRefreshMs = java.util.concurrent.atomic.AtomicLong(0L)
+            val xrayBin = SingBoxEngineManager.findXrayBinary(this@SingBoxProfilesActivity)
+            if (xrayBin == null) {
+                binding.layoutTestAllProgress.visibility = View.GONE
+                showSnack("Xray-core binary (libxray.so) not found")
+                return@launch
+            }
+
+            val stateSnapshot = storeState
+            val dedupe = io.aethervpn.android.core.ConfigTesterEngine.dedupeConfigs(snapshot, stateSnapshot)
+            val unsupportedIds = snapshot.filterNot {
+                io.aethervpn.android.core.XrayConfigBuilder.isXrayCompatible(it.rawUriOrJson)
+            }.map { it.id }
+
+            val options = io.aethervpn.android.core.TesterOptions(
+                maxWorkers = concurrency,
+                gcPercent = io.aethervpn.android.core.ConfigTesterEngine.normalizeGcPercent(stateSnapshot.testerGcPercent),
+                pingTimeoutMs = io.aethervpn.android.core.TesterOptions.DEFAULT_PING_TIMEOUT_MS,
+                speedTopK = 0, // Stage-1 liveness/ping only for Test All
+                testUrl = resolvedCfg.effectiveSbSpeedTestUrl(),
+                speedTestUrl = resolvedCfg.effectiveSbSpeedTestUrl(),
+                logLevel = resolvedCfg.sbLogLevel,
+                dpiTuning = resolvedCfg.dpiEvasionTuningParams()
+            )
+            val workDir = java.io.File(cacheDir, "xray-tester").apply { mkdirs() }
+            val runner = io.aethervpn.android.core.ConfigTesterRunner(
+                hostLifecycle = io.aethervpn.android.core.ProcessTesterHostLifecycle(xrayBin, workDir),
+                apiClient = io.aethervpn.android.core.PersistentXrayApiClient(xrayBin, workDir),
+                probeDriver = io.aethervpn.android.core.DefaultTesterProbeDriver(),
+                thermalGuard = io.aethervpn.android.core.AndroidThermalGuard(this@SingBoxProfilesActivity)
+            )
+
+            var latestResults: List<io.aethervpn.android.core.TesterResult> = emptyList()
             var completedNormally = false
+            var runError: String? = null
+            val lastUiRefreshMs = java.util.concurrent.atomic.AtomicLong(0L)
+
+            // Mark unsupported protocols failed immediately without launching Xray for them.
+            val unsupportedBatch = HashMap<String, Triple<Long?, String?, String?>>()
+            for (uid in unsupportedIds) {
+                testErrors[uid] = "Unsupported protocol"
+                unsupportedBatch[uid] = Triple(SingBoxProfileRepository.FAILED_PING_MS, null, null)
+            }
 
             try {
-                coroutineScope {
-                    snapshot.map { profile ->
-                        async(Dispatchers.IO) {
-                            semaphore.withPermit {
-                                if (!isActive) return@withPermit
-                                testingIds.add(profile.id)
-                                testErrors.remove(profile.id)
-
-                                val effectiveDesync = SingBoxProfileRepository.resolveEffectiveDialDesync(
-                                    state = storeState,
-                                    profile = profile
-                                )
-                                val result = SingBoxEngineManager.runEphemeralUrlLatencyTest(
-                                    context = this@SingBoxProfilesActivity,
-                                    config = resolvedCfg,
-                                    rawUriOrJson = profile.rawUriOrJson,
-                                    testUrl = testUrl,
-                                    timeoutMs = SingBoxEngineManager.EPHEMERAL_TEST_TIMEOUT_MS,
-                                    dialDesync = effectiveDesync
-                                )
-
-                                val latencyMs = result.getOrNull()
-                                if (result.isSuccess && SingBoxProfileRepository.isHealthyLatency(latencyMs)) {
-                                    passedCount.incrementAndGet()
-                                    testErrors.remove(profile.id)
-                                    pendingResults[profile.id] = Triple(latencyMs, profile.lastExitIp, profile.lastCountry)
-                                } else {
-                                    val errMsg = result.exceptionOrNull()?.message
-                                        ?: if (result.isSuccess) "Timeout (no valid numeric ping)" else "Test failed"
-                                    testErrors[profile.id] = errMsg
-                                    pendingResults[profile.id] = Triple(
-                                        SingBoxProfileRepository.FAILED_PING_MS,
-                                        null,
-                                        null
-                                    )
-                                }
-
-                                testingIds.remove(profile.id)
-                                val done = completedCount.incrementAndGet()
-
-                                if (pendingResults.size >= 25) {
-                                    repoMutex.withLock {
-                                        if (pendingResults.isNotEmpty()) {
-                                            val batch = HashMap(pendingResults)
-                                            pendingResults.clear()
-                                            val updated = SingBoxProfileRepository.batchUpdateTestResults(filesDir, batch)
-                                            withContext(Dispatchers.Main.immediate) {
-                                                storeState = updated
-                                                profileById = updated.profiles.associateBy { it.id }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                val now = android.os.SystemClock.uptimeMillis()
-                                val prev = lastUiRefreshMs.get()
-                                if (done == snapshot.size || (now - prev >= 150L && lastUiRefreshMs.compareAndSet(prev, now))) {
-                                    withContext(Dispatchers.Main.immediate) {
-                                        binding.tvTestAllStatus.text =
-                                            "Tested $done / ${snapshot.size} (${passedCount.get()} passed)"
-                                        submitProfilesList()
+                if (dedupe.uniqueItems.isNotEmpty()) {
+                    val outcome = runner.run(
+                        items = dedupe.uniqueItems,
+                        options = options,
+                        duplicatesRemoved = dedupe.duplicatesRemoved,
+                        onProgress = { p ->
+                            latestResults = p.currentResults
+                            val now = android.os.SystemClock.uptimeMillis()
+                            val prev = lastUiRefreshMs.get()
+                            val isTerminal = p.stage == io.aethervpn.android.core.TesterStage.DONE ||
+                                p.stage == io.aethervpn.android.core.TesterStage.CANCELLED ||
+                                p.stage == io.aethervpn.android.core.TesterStage.COOLING
+                            if (isTerminal || p.completed == p.total || (now - prev >= 150L && lastUiRefreshMs.compareAndSet(prev, now))) {
+                                lifecycleScope.launch(Dispatchers.Main.immediate) {
+                                    binding.tvTestAllStatus.text = when (p.stage) {
+                                        io.aethervpn.android.core.TesterStage.STARTING_CORE ->
+                                            "Starting single Xray core ($concurrency workers)…"
+                                        io.aethervpn.android.core.TesterStage.COOLING ->
+                                            "Cooling down (device warm) — auto-resuming…"
+                                        else ->
+                                            "Tested ${p.completed} / ${p.total} (${p.aliveCount} passed)"
                                     }
                                 }
                             }
                         }
-                    }.awaitAll()
+                    )
+                    latestResults = outcome.results
+                    runError = outcome.error
+                    completedNormally = !outcome.cancelled && outcome.error == null && isActive
+                } else {
+                    completedNormally = isActive
                 }
-                completedNormally = isActive
             } finally {
-                if (pendingResults.isNotEmpty()) {
-                    val batch = HashMap(pendingResults)
-                    pendingResults.clear()
+                val (mappedBatch, mappedErrors) = io.aethervpn.android.core.ConfigTesterEngine.mapResultsToProfileBatch(
+                    results = latestResults,
+                    profiles = snapshot,
+                    storeState = stateSnapshot
+                )
+                val fullBatch = HashMap<String, Triple<Long?, String?, String?>>(unsupportedBatch)
+                fullBatch.putAll(mappedBatch)
+                for ((id, err) in mappedErrors) testErrors[id] = err
+                for (id in mappedBatch.keys) {
+                    if (!mappedErrors.containsKey(id)) testErrors.remove(id)
+                }
+
+                if (fullBatch.isNotEmpty()) {
                     val updated = withContext(Dispatchers.IO) {
-                        SingBoxProfileRepository.batchUpdateTestResults(filesDir, batch)
+                        SingBoxProfileRepository.batchUpdateTestResults(filesDir, fullBatch)
                     }
                     storeState = updated
                     profileById = updated.profiles.associateBy { it.id }
@@ -2029,7 +2033,10 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     }
                     storeState = sortedState
                     profileById = sortedState.profiles.associateBy { it.id }
-                    showSnack("Tested ${snapshot.size} profiles (${passedCount.get()} passed) — sorted by speed")
+                    val passedCount = fullBatch.values.count { SingBoxProfileRepository.isHealthyLatency(it.first) }
+                    showSnack("Tested ${snapshot.size} profiles ($passedCount passed) — sorted by ping")
+                } else if (runError != null) {
+                    showSnack("Test All failed: $runError")
                 }
                 testingIds.clear()
                 binding.layoutTestAllProgress.visibility = View.GONE

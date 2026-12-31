@@ -693,4 +693,90 @@ class ConfigTesterTest {
             )
         }
     }
+
+    @Test
+    fun testAllStage1UsesSingleHostMapsDuplicatesAndSortsByPing() = runBlocking {
+        val hostStarts = AtomicInteger(0)
+        val speedProbes = AtomicInteger(0)
+        val closed = AtomicBoolean(false)
+        val hostStopped = AtomicBoolean(false)
+        val activeOutbounds = ConcurrentHashMap.newKeySet<String>()
+
+        val pSlow = profile("p1", "Slow", sampleVless("slow.example.com", "r1"))
+        val pFast = profile("p2", "Fast", sampleVless("fast.example.com", "r2"))
+        val pFastDup = profile("p3", "Fast Copy", sampleVless("fast.example.com", "r3"))
+        val pDead = profile("p4", "Dead", sampleVless("dead.example.com", "r4"))
+        val cardProfiles = listOf(pSlow, pFast, pFastDup, pDead)
+        val storeState = SingBoxProfileStoreState(profiles = cardProfiles)
+        val dedupe = ConfigTesterEngine.dedupeConfigs(cardProfiles, storeState)
+        assertEquals(3, dedupe.uniqueItems.size)
+
+        val tagToHost = ConcurrentHashMap<String, String>()
+        val portToTag = ConcurrentHashMap<Int, String>()
+        val ports = (22400..22410).toList()
+        ports.drop(1).forEachIndexed { idx, p -> portToTag[p] = ConfigTesterEngine.workerOutboundTag(idx) }
+
+        val runner = ConfigTesterRunner(
+            hostLifecycle = object : TesterHostLifecycle {
+                override suspend fun startHost(apiPort: Int, workerPorts: List<Int>, logLevel: String, gcPercent: Int): Result<Unit> {
+                    hostStarts.incrementAndGet()
+                    return Result.success(Unit)
+                }
+                override fun stopHost() { hostStopped.set(true) }
+            },
+            apiClient = object : XrayApiClient, java.io.Closeable {
+                override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun addOutboundsBatch(apiPort: Int, outboundJsons: List<String>, timeoutSec: Int): Result<Unit> {
+                    for (j in outboundJsons) {
+                        val obj = JSONObject(j)
+                        val tag = obj.getString("tag")
+                        activeOutbounds.add(tag)
+                        tagToHost[tag] = obj.getJSONObject("settings").getString("address")
+                    }
+                    return Result.success(Unit)
+                }
+                override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeOutboundsBatch(apiPort: Int, outboundTags: List<String>, timeoutSec: Int): Result<Unit> {
+                    outboundTags.forEach { activeOutbounds.remove(it) }
+                    return Result.success(Unit)
+                }
+                override suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeRouteRule(apiPort: Int, ruleTag: String, timeoutSec: Int) = Result.success(Unit)
+                override fun close() { closed.set(true) }
+            },
+            probeDriver = object : TesterProbeDriver {
+                override suspend fun probeLatency(socksPort: Int, testUrl: String, timeoutMs: Long): Result<Long> {
+                    val host = portToTag[socksPort]?.let { tagToHost[it] }.orEmpty()
+                    return when (host) {
+                        "slow.example.com" -> Result.success(320L)
+                        "fast.example.com" -> Result.success(75L)
+                        else -> Result.failure(IllegalStateException("timeout"))
+                    }
+                }
+                override suspend fun probeSpeed(socksPort: Int, speedTestUrl: String, timeoutMs: Long, maxBytes: Long): Result<SpeedProbeResult> {
+                    speedProbes.incrementAndGet()
+                    return Result.success(SpeedProbeResult(1024, 100L, 10L))
+                }
+            },
+            portAllocator = { n -> Result.success(ports.take(n)) }
+        )
+
+        val outcome = runner.run(dedupe.uniqueItems, TesterOptions(maxWorkers = 4, speedTopK = 0))
+        assertEquals("Test All must start exactly 1 tester host", 1, hostStarts.get())
+        assertEquals("Test All (Stage-1) must run 0 speed probes", 0, speedProbes.get())
+        assertTrue("Host must stop cleanly", hostStopped.get())
+        assertTrue("Persistent API client must close cleanly", closed.get())
+        assertTrue("No leaked outbounds", activeOutbounds.isEmpty())
+
+        val (batch, errors) = ConfigTesterEngine.mapResultsToProfileBatch(outcome.results, cardProfiles, storeState)
+        assertEquals(320L, batch["p1"]?.first)
+        assertEquals(75L, batch["p2"]?.first)
+        assertEquals("Duplicate sibling must receive same ping", 75L, batch["p3"]?.first)
+        assertEquals(SingBoxProfileRepository.FAILED_PING_MS, batch["p4"]?.first)
+        assertTrue(errors.containsKey("p4"))
+
+        val updatedProfiles = cardProfiles.map { p -> p.copy(lastPingMs = batch[p.id]?.first) }
+        val sorted = SingBoxProfileRepository.sortProfilesBySpeed(updatedProfiles, errors.keys)
+        assertEquals(listOf("p2", "p3", "p1", "p4"), sorted.map { it.id })
+    }
 }

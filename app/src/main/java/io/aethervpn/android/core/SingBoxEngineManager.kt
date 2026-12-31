@@ -548,41 +548,6 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         }
 
         /**
-         * Runs an isolated ephemeral sing-box instance and measures HTTP(S) response latency
-         * against [testUrl] (configured in Core & Engine, defaulting to [VpnConfig.DEFAULT_SB_SPEED_TEST_URL]).
-         */
-        suspend fun runEphemeralUrlLatencyTest(
-            context: Context,
-            config: VpnConfig,
-            rawUriOrJson: String,
-            testUrl: String = config.effectiveSbSpeedTestUrl(),
-            timeoutMs: Long = EPHEMERAL_TEST_TIMEOUT_MS,
-            dialDesync: DialDesyncConfig? = null
-        ): Result<Long> {
-            val effectiveUrl = testUrl.trim().ifBlank { config.effectiveSbSpeedTestUrl() }
-            return withEphemeralSingBox(
-                context = context,
-                config = config,
-                rawUriOrJson = rawUriOrJson,
-                timeoutMs = timeoutMs,
-                dialDesync = dialDesync
-            ) { ephemeralPort, totalDeadline ->
-                val remainingTimeoutMs = (totalDeadline - System.currentTimeMillis()).coerceIn(1_500L, timeoutMs).toInt()
-                val probe = runDirectSocks5UrlLatencyProbe(
-                    socksPort = ephemeralPort,
-                    testUrl = effectiveUrl,
-                    timeoutMs = remainingTimeoutMs
-                )
-                val latencyMs = probe.getOrNull()
-                if (probe.isSuccess && !SingBoxProfileRepository.isHealthyLatency(latencyMs)) {
-                    Result.failure(IllegalStateException("Timeout (no valid numeric ping)"))
-                } else {
-                    probe
-                }
-            }
-        }
-
-        /**
          * Runs an isolated ephemeral Xray trace test followed by a direct SOCKS5
          * throughput probe while VpnService is OFF (A/B isolation vs. VPN ON).
          */

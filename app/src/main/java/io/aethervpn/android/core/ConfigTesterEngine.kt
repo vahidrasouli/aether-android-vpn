@@ -1056,6 +1056,42 @@ object ConfigTesterEngine {
     fun formatPlainSummary(uniqueConfigs: Int, workers: Int, estimatedMaxBytes: Long): String =
         "$uniqueConfigs configs • $workers workers • est. up to ${TesterEstimate.formatBytes(estimatedMaxBytes)}"
 
+    /**
+     * Maps Stage-1 [results] back onto all matching profiles in [profiles] (including
+     * deduplicated siblings with the same canonical key) for repository persistence.
+     * Dead/failed/non-positive entries map to [SingBoxProfileRepository.FAILED_PING_MS].
+     */
+    fun mapResultsToProfileBatch(
+        results: List<TesterResult>,
+        profiles: List<SingBoxProfile>,
+        storeState: SingBoxProfileStoreState
+    ): Pair<Map<String, Triple<Long?, String?, String?>>, Map<String, String>> {
+        val resultByProfileId = results.associateBy { it.profileId }
+        val resultByKey = HashMap<String, TesterResult>(results.size)
+        for (p in profiles) {
+            val direct = resultByProfileId[p.id] ?: continue
+            val effectiveDpi = SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, p)
+                .takeIf { it.isActive }
+            resultByKey[buildDedupeKey(p.rawUriOrJson, effectiveDpi)] = direct
+        }
+        val batch = HashMap<String, Triple<Long?, String?, String?>>(profiles.size)
+        val errors = HashMap<String, String>()
+        for (p in profiles) {
+            val effectiveDpi = SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, p)
+                .takeIf { it.isActive }
+            val r = resultByProfileId[p.id]
+                ?: resultByKey[buildDedupeKey(p.rawUriOrJson, effectiveDpi)]
+                ?: continue
+            if (r.alive && SingBoxProfileRepository.isHealthyLatency(r.latencyMs)) {
+                batch[p.id] = Triple(r.latencyMs, p.lastExitIp, p.lastCountry)
+            } else {
+                batch[p.id] = Triple(SingBoxProfileRepository.FAILED_PING_MS, null, null)
+                errors[p.id] = r.livenessError ?: "Test failed"
+            }
+        }
+        return batch to errors
+    }
+
     fun median(samples: List<Long>): Long? {
         if (samples.isEmpty()) return null
         val sorted = samples.sorted()

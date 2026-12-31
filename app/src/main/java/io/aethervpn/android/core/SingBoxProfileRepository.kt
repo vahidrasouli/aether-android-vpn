@@ -66,7 +66,6 @@ object SingBoxProfileRepository {
     const val MIN_TEST_ALL_WORKERS = 1
     const val MAX_TEST_ALL_WORKERS = 32
     const val DEFAULT_TEST_ALL_WORKERS = 8
-    val TEST_ALL_WORKER_PRESETS = listOf(4, 8, 16, 32)
     /** Sentinel stored in `lastPingMs` when a test failed, timed out, or returned no valid numeric ping. */
     const val FAILED_PING_MS = -1L
 
