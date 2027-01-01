@@ -30,8 +30,8 @@
         android:title="@string/action_export_profiles"
         app:showAsAction="never" />
     <item
-        android:id="@+id/action_singbox_tuning"
-        android:title="@string/title_singbox_tuning"
+        android:id="@+id/action_xray_tuning"
+        android:title="@string/title_xray_tuning"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_card_dial_desync"

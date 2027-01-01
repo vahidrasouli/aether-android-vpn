@@ -73,13 +73,13 @@ data class EphemeralTestWithSpeedResult(
  *
  * - Supports standard `vless`, `vmess`, `trojan`, `ss` URIs and raw Xray JSON.
  * - Unsupported legacy protocols (`hysteria2`, `hysteria`, `wireguard`, `tuic`, `ssh`)
- *   and raw sing-box JSON fail gracefully with a clear user-facing error.
+ *   and raw xray JSON fail gracefully with a clear user-facing error.
  * Strict resource isolation:
- * - When `VpnConfig.singBoxEnabled` is false, guarantees zero subprocesses,
+ * - When `VpnConfig.xrayEnabled` is false, guarantees zero subprocesses,
  *   zero config file generation, and zero RAM/CPU overhead.
  * - Forwards stdout/stderr to `DiagnosticsLog` under the `[Xray]` tag.
  */
-class SingBoxEngineManager(private val privateDataDir: File) {
+class XrayEngineManager(private val privateDataDir: File) {
 
     private val logScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -94,7 +94,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         private set
 
     @Volatile
-    var activeListenPort: Int = VpnConfig.SING_BOX_SOCKS_PORT
+    var activeListenPort: Int = VpnConfig.XRAY_SOCKS_PORT
         private set
 
     @Volatile
@@ -125,21 +125,21 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         context: Context,
         config: VpnConfig,
         rawUriOrJson: String,
-        listenPort: Int = VpnConfig.SING_BOX_SOCKS_PORT,
+        listenPort: Int = VpnConfig.XRAY_SOCKS_PORT,
         upstreamSocksPort: Int? = null,
         readinessTimeoutMs: Long? = null,
         dialDesync: DialDesyncConfig? = null,
         enableApi: Boolean = false
     ): Result<Unit> {
-        if (!config.singBoxEnabled) {
+        if (!config.xrayEnabled) {
             return Result.failure(IllegalStateException("Xray core is disabled (master switch OFF)"))
         }
 
-        val storeState = SingBoxProfileRepository.load(context.filesDir)
+        val storeState = XrayProfileRepository.load(context.filesDir)
         val matchedProfile = storeState.profiles.firstOrNull { it.rawUriOrJson.trim() == rawUriOrJson.trim() }
             ?: storeState.activeProfile
         val effectiveDialDesync = dialDesync
-            ?: SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, matchedProfile)
+            ?: XrayProfileRepository.resolveEffectiveDialDesync(storeState, matchedProfile)
 
         if (!XrayConfigBuilder.isXrayCompatible(rawUriOrJson)) {
             return Result.failure(
@@ -157,7 +157,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         val runtimeJsonResult = XrayConfigBuilder.buildRuntimeConfig(
             rawUriOrJson = rawUriOrJson,
             listenPort = listenPort,
-            logLevel = config.sbLogLevel,
+            logLevel = config.xrayLogLevel,
             dpiEvasion = effectiveDialDesync,
             upstreamSocksPort = upstreamSocksPort,
             dpiTuning = config.dpiEvasionTuningParams(),
@@ -192,7 +192,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         val engineName = "xray-core"
         val envMap = resolveXrayEnvironment(
             dpiEvasion = effectiveDialDesync,
-            logLevel = config.sbLogLevel,
+            logLevel = config.xrayLogLevel,
             goMemLimit = config.goMemLimit,
             goMaxProcs = config.goMaxProcs,
             goGc = config.goGc
@@ -204,7 +204,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             "Xray",
             "Starting xray-core on 127.0.0.1:$listenPort [dpiEvasion=$dpiLabel] [iface=$ifaceLabel netType=$netTypeLabel epoch=$activeNetEpoch]"
         )
-        if (normalizeDpiLogLevel(config.sbLogLevel) == "debug") {
+        if (normalizeDpiLogLevel(config.xrayLogLevel) == "debug") {
             DiagnosticsLog.record(
                 logTag,
                 "lvl=DEBUG comp=env GOMEMLIMIT=${envMap["GOMEMLIMIT"] ?: "-"} GOMAXPROCS=${envMap["GOMAXPROCS"] ?: "auto"} GOGC=${envMap["GOGC"] ?: "-"}"
@@ -235,7 +235,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         activeProcess = proc
         isSocksReady = false
         val readySignal = CompletableDeferred<Unit>()
-        startLogPump(proc, logTag, quietLogLevel = isQuietLogLevel(config.sbLogLevel), readySignal = readySignal)
+        startLogPump(proc, logTag, quietLogLevel = isQuietLogLevel(config.xrayLogLevel), readySignal = readySignal)
 
         val deadline = System.currentTimeMillis() + effectiveReadinessTimeoutMs
         val readiness = awaitSocksReadiness(
@@ -330,7 +330,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
     suspend fun liveSwitchOutbound(
         context: Context,
         config: VpnConfig,
-        targetProfile: SingBoxProfile,
+        targetProfile: XrayProfile,
         dialDesync: DialDesyncConfig? = null,
         apiClientOverride: XrayApiClient? = null,
         verifyFn: suspend (listenPort: Int) -> Result<ExitIpProof> = { port ->
@@ -348,7 +348,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         val newRuntimeRes = XrayConfigBuilder.buildRuntimeConfig(
             rawUriOrJson = targetProfile.rawUriOrJson,
             listenPort = activeListenPort,
-            logLevel = config.sbLogLevel,
+            logLevel = config.xrayLogLevel,
             dpiEvasion = dialDesync,
             upstreamSocksPort = null,
             dpiTuning = config.dpiEvasionTuningParams(),
@@ -578,20 +578,20 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         }
 
         private val ANSI_ESCAPE_REGEX = Regex("\\u001B\\[[0-9;]*m")
-        private val SINGBOX_PREFIX_REGEX = Regex(
+        private val XRAY_PREFIX_REGEX = Regex(
             "^\\s*(TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\\[\\d+\\]\\s*(?:\\[\\d+\\s+[^\\]]+\\]\\s*)?(.*)$",
             RegexOption.IGNORE_CASE
         )
-        private val SINGBOX_CONN_PREFIX_REGEX = Regex("^\\[\\d+\\s+[^\\]]+\\]\\s*")
+        private val XRAY_CONN_PREFIX_REGEX = Regex("^\\[\\d+\\s+[^\\]]+\\]\\s*")
 
         internal fun stripAnsiCodes(line: String): String {
             return ANSI_ESCAPE_REGEX.replace(line, "")
         }
 
-        internal fun cleanSingBoxLogLine(rawLine: String): String {
+        internal fun cleanXrayLogLine(rawLine: String): String {
             val noAnsi = stripAnsiCodes(rawLine).trim()
             if (noAnsi.isEmpty()) return ""
-            val match = SINGBOX_PREFIX_REGEX.matchEntire(noAnsi)
+            val match = XRAY_PREFIX_REGEX.matchEntire(noAnsi)
             if (match != null) {
                 val rawLevel = match.groupValues[1].uppercase(Locale.US)
                 val label = when (rawLevel) {
@@ -606,7 +606,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 val rest = match.groupValues[2].trim()
                 return if (rest.isNotEmpty()) "$label $rest" else label
             }
-            return SINGBOX_CONN_PREFIX_REGEX.replace(noAnsi, "").trim()
+            return XRAY_CONN_PREFIX_REGEX.replace(noAnsi, "").trim()
         }
 
         internal fun queryBinaryVersion(binary: File): String? {
@@ -819,7 +819,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         }
 
         /**
-         * Runs an isolated, short-lived sing-box instance on an ephemeral localhost port,
+         * Runs an isolated, short-lived xray instance on an ephemeral localhost port,
          * performs a real HTTPS GET to https://www.cloudflare.com/cdn-cgi/trace,
          * and immediately tears down the test process and temp config.
          */
@@ -830,7 +830,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             timeoutMs: Long = EPHEMERAL_TEST_TIMEOUT_MS,
             dialDesync: DialDesyncConfig? = null
         ): Result<ValidationResult> {
-            return withEphemeralSingBox(
+            return withEphemeralXray(
                 context = context,
                 config = config,
                 rawUriOrJson = rawUriOrJson,
@@ -860,7 +860,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             dialDesync: DialDesyncConfig? = null,
             onSpeedProgress: ((SpeedProbeProgress) -> Unit)? = null
         ): Result<EphemeralTestWithSpeedResult> {
-            return withEphemeralSingBox(
+            return withEphemeralXray(
                 context = context,
                 config = config,
                 rawUriOrJson = rawUriOrJson,
@@ -876,19 +876,19 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                     requireWarpOverride = false
                 )
                 if (validationResult.isFailure) {
-                    return@withEphemeralSingBox Result.failure(
+                    return@withEphemeralXray Result.failure(
                         validationResult.exceptionOrNull() ?: IllegalStateException("Trace test failed")
                     )
                 }
                 val validation = validationResult.getOrThrow()
-                if (!SingBoxProfileRepository.isHealthyLatency(validation.latencyMs)) {
-                    return@withEphemeralSingBox Result.failure(
+                if (!XrayProfileRepository.isHealthyLatency(validation.latencyMs)) {
+                    return@withEphemeralXray Result.failure(
                         IllegalStateException("Timeout (no valid numeric ping)")
                     )
                 }
                 val speedResult = runDirectSocks5SpeedProbeUrl(
                     socksPort = ephemeralPort,
-                    speedTestUrl = config.effectiveSbSpeedTestUrl(),
+                    speedTestUrl = config.effectiveXraySpeedTestUrl(),
                     timeoutMs = speedProbeTimeoutMs,
                     onProgress = onSpeedProgress
                 )
@@ -901,7 +901,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             }
         }
 
-        private suspend fun <T> withEphemeralSingBox(
+        private suspend fun <T> withEphemeralXray(
             context: Context,
             config: VpnConfig,
             rawUriOrJson: String,
@@ -915,13 +915,13 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             }
             val xrayBinary = findXrayBinary(context)
                 ?: return Result.failure(IllegalStateException("Xray-core binary (libxray.so) not found in nativeLibraryDir"))
-            return withEphemeralSingBoxJson(
+            return withEphemeralXrayJson(
                 context = context,
                 configJsonProvider = { ephemeralPort ->
                     XrayConfigBuilder.buildRuntimeConfig(
                         rawUriOrJson = rawUriOrJson,
                         listenPort = ephemeralPort,
-                        logLevel = config.sbLogLevel,
+                        logLevel = config.xrayLogLevel,
                         dpiEvasion = dialDesync,
                         upstreamSocksPort = upstreamSocksPort,
                         dpiTuning = config.dpiEvasionTuningParams(),
@@ -935,13 +935,13 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 timeoutMs = timeoutMs,
                 dialDesync = dialDesync,
                 xrayBinary = xrayBinary,
-                logLevel = config.sbLogLevel
+                logLevel = config.xrayLogLevel
             ) { ephemeralPort, totalDeadline, _ ->
                 block(ephemeralPort, totalDeadline)
             }
         }
 
-        private suspend fun <T> withEphemeralSingBoxJson(
+        private suspend fun <T> withEphemeralXrayJson(
             context: Context,
             configJsonProvider: (ephemeralPort: Int) -> String,
             timeoutMs: Long,
@@ -1158,12 +1158,12 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         }
 
         /**
-         * Manual A/B throughput check when connected in Sing-box Only mode:
+         * Manual A/B throughput check when connected in Xray Only mode:
          * 1. Downloads 512KB directly via 127.0.0.1:[socksPort] (bypassing HEV TUN).
-         * 2. Downloads 512KB via normal tun0 (through HEV TUN -> sing-box).
+         * 2. Downloads 512KB via normal tun0 (through HEV TUN -> xray).
          */
         fun runSocksVsTunSpeedCompare(
-            socksPort: Int = VpnConfig.SING_BOX_SOCKS_PORT,
+            socksPort: Int = VpnConfig.XRAY_SOCKS_PORT,
             bytesToDownload: Int = SPEED_COMPARE_BYTES,
             timeoutMs: Int = 25_000
         ): SpeedCompareResult {
@@ -1184,7 +1184,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
 
         /**
          * Downloads [bytesToDownload] bytes from `https://speed.cloudflare.com/__down?bytes=...`
-         * over the active system/TUN interface (through HEV TUN -> sing-box).
+         * over the active system/TUN interface (through HEV TUN -> xray).
          */
         fun runTunSpeedProbe(
             bytesToDownload: Int = SPEED_COMPARE_BYTES,
@@ -1256,7 +1256,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         )
 
         internal fun parseSpeedProbeUrl(rawUrl: String): ParsedSpeedProbeTarget {
-            val normalized = rawUrl.trim().ifBlank { VpnConfig.DEFAULT_SB_SPEED_TEST_URL }
+            val normalized = rawUrl.trim().ifBlank { VpnConfig.DEFAULT_XRAY_SPEED_TEST_URL }
             val parsed = runCatching { URL(normalized) }.getOrNull()
             if (parsed == null || parsed.host.isNullOrBlank()) {
                 return ParsedSpeedProbeTarget(
@@ -1295,7 +1295,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
 
         fun runDirectSocks5SpeedProbeUrl(
             socksPort: Int,
-            speedTestUrl: String = VpnConfig.DEFAULT_SB_SPEED_TEST_URL,
+            speedTestUrl: String = VpnConfig.DEFAULT_XRAY_SPEED_TEST_URL,
             timeoutMs: Int = 25_000,
             onProgress: ((SpeedProbeProgress) -> Unit)? = null
         ): Result<SpeedProbeResult> {
@@ -1319,7 +1319,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
          */
         fun runDirectSocks5UrlLatencyProbe(
             socksPort: Int,
-            testUrl: String = VpnConfig.DEFAULT_SB_SPEED_TEST_URL,
+            testUrl: String = VpnConfig.DEFAULT_XRAY_SPEED_TEST_URL,
             timeoutMs: Int = 15_000
         ): Result<Long> {
             val target = parseSpeedProbeUrl(testUrl)
@@ -1412,7 +1412,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
 
         /**
          * Downloads [bytesToDownload] bytes from [host]:[port][path] directly through
-         * the local SOCKS5 listener on 127.0.0.1:[socksPort] to isolate sing-box vs HEV TUN stalls.
+         * the local SOCKS5 listener on 127.0.0.1:[socksPort] to isolate xray vs HEV TUN stalls.
          */
         /**
          * Computes throughput in KB/s while discarding initial TCP/TLS slow-start warmup bytes.
@@ -1662,7 +1662,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
          */
         fun runDirectSocks5SpeedProbeCapped(
             socksPort: Int,
-            speedTestUrl: String = VpnConfig.DEFAULT_SB_SPEED_TEST_URL,
+            speedTestUrl: String = VpnConfig.DEFAULT_XRAY_SPEED_TEST_URL,
             timeoutMs: Int = 5_000,
             maxBytes: Int = 3 * 1024 * 1024
         ): Result<SpeedProbeResult> {

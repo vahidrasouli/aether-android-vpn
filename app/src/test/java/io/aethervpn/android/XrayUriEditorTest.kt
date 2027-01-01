@@ -1,13 +1,13 @@
 package io.aethervpn.android
 
-import io.aethervpn.android.core.SingBoxConfigParser
-import io.aethervpn.android.core.SingBoxUriEditor
+import io.aethervpn.android.core.XrayConfigParser
+import io.aethervpn.android.core.XrayUriEditor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class SingBoxUriEditorTest {
+class XrayUriEditorTest {
 
     @Test
     fun vless_roundTrip_preservesUntouchedParamsAndEditsFields() {
@@ -15,7 +15,7 @@ class SingBoxUriEditorTest {
             "?encryption=none&security=reality&sni=cdn.example.com&fp=chrome" +
             "&pbk=PUBKEY123&sid=abcd&type=ws&path=%2Fws&flow=xtls-rprx-vision&spx=%2F#Edge%20Node"
 
-        val parsed = SingBoxUriEditor.parse(raw)
+        val parsed = XrayUriEditor.parse(raw)
         assertTrue(parsed.supported)
         assertEquals("VLESS", parsed.protocolLabel)
         assertEquals("198.51.100.10", parsed.server)
@@ -33,8 +33,8 @@ class SingBoxUriEditorTest {
             sni = "new-sni.example.org",
             pathOrServiceName = "/v2"
         )
-        val serialized = SingBoxUriEditor.serialize(edited)
-        val reparsed = SingBoxUriEditor.parse(serialized)
+        val serialized = XrayUriEditor.serialize(edited)
+        val reparsed = XrayUriEditor.parse(serialized)
         assertEquals("HK 07", reparsed.remark)
         assertEquals("203.0.113.7", reparsed.server)
         assertEquals(8443, reparsed.port)
@@ -44,58 +44,58 @@ class SingBoxUriEditorTest {
         assertEquals("PUBKEY123", reparsed.realityPublicKey)
         assertEquals("none", reparsed.extraQueryParams["encryption"])
         assertEquals("/", reparsed.extraQueryParams["spx"])
-        assertTrue(SingBoxConfigParser.parse(serialized).isSuccess)
+        assertTrue(XrayConfigParser.parse(serialized).isSuccess)
     }
 
     @Test
     fun trojan_roundTrip_preservesPasswordAndTransport() {
         val raw = "trojan://secretPass@example.com:443?type=grpc&serviceName=myGrpc&security=tls&sni=example.com&alpn=h2#Trojan%201"
-        val parsed = SingBoxUriEditor.parse(raw)
+        val parsed = XrayUriEditor.parse(raw)
         assertTrue(parsed.supported)
         assertEquals("Trojan", parsed.protocolLabel)
         assertEquals("secretPass", parsed.uuidOrPassword)
         assertEquals("grpc", parsed.network)
         assertEquals("myGrpc", parsed.pathOrServiceName)
 
-        val serialized = SingBoxUriEditor.serialize(
+        val serialized = XrayUriEditor.serialize(
             parsed.copy(server = "1.2.3.4", port = 2053, sni = "alt.example.com", pathOrServiceName = "grpc2")
         )
-        val reparsed = SingBoxUriEditor.parse(serialized)
+        val reparsed = XrayUriEditor.parse(serialized)
         assertEquals("1.2.3.4", reparsed.server)
         assertEquals(2053, reparsed.port)
         assertEquals("alt.example.com", reparsed.sni)
         assertEquals("grpc2", reparsed.pathOrServiceName)
         assertEquals("secretPass", reparsed.uuidOrPassword)
         assertEquals("h2", reparsed.alpn)
-        assertTrue(SingBoxConfigParser.parse(serialized).isSuccess)
+        assertTrue(XrayConfigParser.parse(serialized).isSuccess)
     }
 
     @Test
     fun hysteria2_roundTrip_editsQuicAndPreservesObfs() {
         val raw = "hy2://hy2pass@hy.example.com:443?sni=hy.example.com&obfs=salamander&obfs-password=obfspw&upmbps=50&downmbps=200#HY2"
-        val parsed = SingBoxUriEditor.parse(raw)
+        val parsed = XrayUriEditor.parse(raw)
         assertTrue(parsed.supported)
         assertTrue(parsed.isQuicProtocol)
         assertEquals("50", parsed.upMbps)
         assertEquals("200", parsed.downMbps)
         assertEquals("salamander", parsed.obfs)
 
-        val serialized = SingBoxUriEditor.serialize(
+        val serialized = XrayUriEditor.serialize(
             parsed.copy(server = "9.9.9.9", port = 4443, upMbps = "100", downMbps = "500")
         )
-        val reparsed = SingBoxUriEditor.parse(serialized)
+        val reparsed = XrayUriEditor.parse(serialized)
         assertEquals("9.9.9.9", reparsed.server)
         assertEquals(4443, reparsed.port)
         assertEquals("100", reparsed.upMbps)
         assertEquals("500", reparsed.downMbps)
         assertEquals("salamander", reparsed.obfs)
         assertEquals("obfspw", reparsed.obfsPassword)
-        assertTrue(SingBoxConfigParser.parse(serialized).isSuccess)
+        assertTrue(XrayConfigParser.parse(serialized).isSuccess)
     }
 
     @Test
     fun rawJson_returnsUnsupportedForStructuredMode() {
-        val parsed = SingBoxUriEditor.parse("{\"type\":\"vless\",\"server\":\"1.1.1.1\"}")
+        val parsed = XrayUriEditor.parse("{\"type\":\"vless\",\"server\":\"1.1.1.1\"}")
         assertFalse(parsed.supported)
         assertEquals("JSON", parsed.protocolLabel)
     }

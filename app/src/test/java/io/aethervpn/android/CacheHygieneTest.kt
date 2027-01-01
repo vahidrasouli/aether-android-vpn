@@ -25,18 +25,18 @@ class CacheHygieneTest {
         File(updatesDir, "aether-old.apk").writeText("old-apk")
         File(updatesDir, "aether-old.apk.part").writeText("partial")
 
-        val singboxTestDir = File(cacheDir, "singbox-test").apply { mkdirs() }
-        File(singboxTestDir, "test-12345.json").writeText("{}")
+        val xrayTestDir = File(cacheDir, "xray-test").apply { mkdirs() }
+        File(xrayTestDir, "test-12345.json").writeText("{}")
 
         val strayTempJson = File(cacheDir, "temp-config.json").apply { writeText("{}") }
         val strayTmp = File(cacheDir, "scratch.tmp").apply { writeText("tmp") }
 
-        // Populate saved Sing-box profiles & settings in filesDir
-        SingBoxProfileRepository.addProfile(
+        // Populate saved Xray profiles & settings in filesDir
+        XrayProfileRepository.addProfile(
             filesDir,
             "vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443?security=tls#KeepMe"
         ).getOrThrow()
-        val settingsFile = File(filesDir, "vpn_config.json").apply { writeText("{\"singBoxEnabled\":true}") }
+        val settingsFile = File(filesDir, "vpn_config.json").apply { writeText("{\"xrayEnabled\":true}") }
 
         val prefs = InMemorySharedPreferences()
         prefs.edit().putInt(CacheHygiene.KEY_LAST_VERSION_CODE, 10).apply()
@@ -51,13 +51,13 @@ class CacheHygieneTest {
         assertTrue(purged)
         assertEquals(11, prefs.getInt(CacheHygiene.KEY_LAST_VERSION_CODE, -1))
         assertFalse(updatesDir.exists())
-        assertFalse(singboxTestDir.exists())
+        assertFalse(xrayTestDir.exists())
         assertFalse(strayTempJson.exists())
         assertFalse(strayTmp.exists())
 
         // Saved profiles and settings must remain untouched
         assertTrue(settingsFile.exists())
-        val savedProfiles = SingBoxProfileRepository.load(filesDir).profiles
+        val savedProfiles = XrayProfileRepository.load(filesDir).profiles
         assertEquals(1, savedProfiles.size)
         assertEquals("KeepMe", savedProfiles.first().name)
 

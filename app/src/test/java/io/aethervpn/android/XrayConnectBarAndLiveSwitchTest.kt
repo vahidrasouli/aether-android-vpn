@@ -3,10 +3,10 @@ package io.aethervpn.android
 import io.aethervpn.android.core.ConnectBarStatus
 import io.aethervpn.android.core.ExitIpProof
 import io.aethervpn.android.core.LiveSwitchResult
-import io.aethervpn.android.core.SingBoxEngineManager
-import io.aethervpn.android.core.SingBoxProfile
-import io.aethervpn.android.core.SingBoxProfileRepository
-import io.aethervpn.android.core.SingBoxProfileStoreState
+import io.aethervpn.android.core.XrayEngineManager
+import io.aethervpn.android.core.XrayProfile
+import io.aethervpn.android.core.XrayProfileRepository
+import io.aethervpn.android.core.XrayProfileStoreState
 import io.aethervpn.android.core.TunnelPhase
 import io.aethervpn.android.core.TunnelSnapshot
 import io.aethervpn.android.core.XrayApiClient
@@ -95,7 +95,7 @@ class XrayConnectBarAndLiveSwitchTest {
         val newOb = JSONObject().put("tag", "proxy").put("protocol", "trojan").toString()
         val api = FakeApiClient()
 
-        val result = SingBoxEngineManager.performLiveSwitch(
+        val result = XrayEngineManager.performLiveSwitch(
             apiPort = 19124,
             listenPort = 1825,
             oldOutboundJson = oldOb,
@@ -125,7 +125,7 @@ class XrayConnectBarAndLiveSwitchTest {
             }
         )
 
-        val result = SingBoxEngineManager.performLiveSwitch(
+        val result = XrayEngineManager.performLiveSwitch(
             apiPort = 19124,
             listenPort = 1825,
             oldOutboundJson = oldOb,
@@ -148,7 +148,7 @@ class XrayConnectBarAndLiveSwitchTest {
         val newOb = JSONObject().put("tag", "proxy").put("protocol", "trojan").toString()
         val api = FakeApiClient()
 
-        val result = SingBoxEngineManager.performLiveSwitch(
+        val result = XrayEngineManager.performLiveSwitch(
             apiPort = 19124,
             listenPort = 1825,
             oldOutboundJson = oldOb,
@@ -175,7 +175,7 @@ class XrayConnectBarAndLiveSwitchTest {
             onAdd = { Result.failure(IllegalStateException("HandlerService unreachable: connection refused")) }
         )
 
-        val result = SingBoxEngineManager.performLiveSwitch(
+        val result = XrayEngineManager.performLiveSwitch(
             apiPort = 19124,
             listenPort = 1825,
             oldOutboundJson = oldOb,
@@ -207,24 +207,24 @@ class XrayConnectBarAndLiveSwitchTest {
 
         val tempDir = Files.createTempDirectory("xray-exit-persist").toFile()
         try {
-            SingBoxProfileRepository.clearCache()
-            val profile = SingBoxProfile(
+            XrayProfileRepository.clearCache()
+            val profile = XrayProfile(
                 id = "p1",
                 name = "DE Node",
                 protocol = "VLESS",
                 rawUriOrJson = sampleVless
             )
-            SingBoxProfileRepository.save(tempDir, SingBoxProfileStoreState(activeProfileId = "p1", profiles = listOf(profile)))
-            SingBoxProfileRepository.updateTestResult(tempDir, "p1", parsed.latencyMs, parsed.ip, parsed.countryCode)
-            SingBoxProfileRepository.flushPendingPingSave()
-            SingBoxProfileRepository.clearCache()
+            XrayProfileRepository.save(tempDir, XrayProfileStoreState(activeProfileId = "p1", profiles = listOf(profile)))
+            XrayProfileRepository.updateTestResult(tempDir, "p1", parsed.latencyMs, parsed.ip, parsed.countryCode)
+            XrayProfileRepository.flushPendingPingSave()
+            XrayProfileRepository.clearCache()
 
-            val reloaded = SingBoxProfileRepository.load(tempDir).profiles.first()
+            val reloaded = XrayProfileRepository.load(tempDir).profiles.first()
             assertEquals("198.51.100.77", reloaded.lastExitIp)
             assertEquals("DE", reloaded.lastCountry)
             assertEquals(155L, reloaded.lastPingMs)
         } finally {
-            SingBoxProfileRepository.clearCache()
+            XrayProfileRepository.clearCache()
             tempDir.deleteRecursively()
         }
     }

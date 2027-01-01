@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:id="@+id/singBoxRoot"
+    android:id="@+id/xrayRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/surface_bg">
 
     <com.google.android.material.appbar.MaterialToolbar
-        android:id="@+id/toolbarSingBox"
+        android:id="@+id/toolbarXray"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:background="@color/card_bg"
@@ -16,7 +16,7 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-        app:menu="@menu/menu_singbox_profiles"
+        app:menu="@menu/menu_xray_profiles"
         app:navigationIcon="@drawable/ic_arrow_back_24"
         app:navigationIconTint="@color/text_primary"
         app:title="Xray"
@@ -46,7 +46,7 @@
         android:background="@color/divider_line"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/toolbarSingBox" />
+        app:layout_constraintTop_toBottomOf="@id/toolbarXray" />
 
     <!-- Contextual Multi-Select Action Bar -->
     <LinearLayout
@@ -111,7 +111,7 @@
 
     <!-- Engine Master & Connection Mode Collapsible Accordion Card -->
     <com.google.android.material.card.MaterialCardView
-        android:id="@+id/cardSingBoxControls"
+        android:id="@+id/cardXrayControls"
         style="@style/Widget.Aether.Card"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
@@ -134,7 +134,7 @@
 
             <!-- Compact Always-Visible Summary Bar -->
             <LinearLayout
-                android:id="@+id/layoutSingBoxHeader"
+                android:id="@+id/layoutXrayHeader"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:background="?attr/selectableItemBackground"
@@ -145,7 +145,7 @@
                 android:paddingVertical="2dp">
 
                 <ImageView
-                    android:id="@+id/ivSingBoxChevron"
+                    android:id="@+id/ivXrayChevron"
                     android:layout_width="16dp"
                     android:layout_height="16dp"
                     android:contentDescription="@null"
@@ -161,17 +161,17 @@
                     android:orientation="vertical">
 
                     <TextView
-                        android:id="@+id/tvSingBoxCoreTitle"
+                        android:id="@+id/tvXrayCoreTitle"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:labelFor="@id/switchSingBoxMaster"
+                        android:labelFor="@id/switchXrayMaster"
                         android:text="Xray Core"
                         android:textColor="@color/text_primary"
                         android:textSize="13.5sp"
                         android:textStyle="bold" />
 
                     <TextView
-                        android:id="@+id/tvSingBoxControlsSummary"
+                        android:id="@+id/tvXrayControlsSummary"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
@@ -182,7 +182,7 @@
                 </LinearLayout>
 
                 <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchSingBoxMaster"
+                    android:id="@+id/switchXrayMaster"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:contentDescription="Xray Core master switch"
@@ -191,7 +191,7 @@
 
             <!-- Collapsible Body (Collapsed by Default) -->
             <LinearLayout
-                android:id="@+id/layoutSingBoxControlsBody"
+                android:id="@+id/layoutXrayControlsBody"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
@@ -249,7 +249,7 @@
                     android:background="@color/divider_line" />
 
                 <LinearLayout
-                    android:id="@+id/layoutOpenSingBoxLab"
+                    android:id="@+id/layoutOpenXrayLab"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="?attr/selectableItemBackground"
@@ -278,7 +278,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="@string/singbox_tuning_entry_title"
+                            android:text="@string/xray_tuning_entry_title"
                             android:textColor="@color/text_primary"
                             android:textSize="13sp"
                             android:textStyle="bold" />
@@ -286,7 +286,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="@string/singbox_tuning_entry_subtitle"
+                            android:text="@string/xray_tuning_entry_subtitle"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
                     </LinearLayout>
@@ -316,7 +316,7 @@
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/cardSingBoxControls">
+        app:layout_constraintTop_toBottomOf="@id/cardXrayControls">
 
         <com.google.android.material.progressindicator.CircularProgressIndicator
             android:id="@+id/progressTestAll"
@@ -498,7 +498,7 @@
     </LinearLayout>
 
     <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rvSingBoxProfiles"
+        android:id="@+id/rvXrayProfiles"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:layout_marginTop="4dp"

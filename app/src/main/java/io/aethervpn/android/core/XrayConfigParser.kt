@@ -11,7 +11,7 @@ import java.io.File
 import java.net.URI
 import java.util.Base64
 
-data class ParsedSingBoxProfile(
+data class ParsedXrayProfile(
     val name: String,
     val protocol: String,
     val isFullConfig: Boolean,
@@ -24,14 +24,14 @@ data class ParsedSingBoxProfile(
     val echConfig: String = ""
 )
 
-data class BulkSingBoxParseResult(
-    val parsedItems: List<Pair<String, ParsedSingBoxProfile>>,
+data class BulkXrayParseResult(
+    val parsedItems: List<Pair<String, ParsedXrayProfile>>,
     val skippedCount: Int,
     val firstError: String? = null
 )
 
 /**
- * Universal URI & JSON parser for SagerNet/sing-box.
+ * Universal URI & JSON parser for SagerNet/xray.
  *
  * Supports:
  * - `vless://` (Reality, Vision, WS, gRPC, HTTPUpgrade, TLS)
@@ -41,11 +41,11 @@ data class BulkSingBoxParseResult(
  * - `hy2://`, `hysteria2://`, `hysteria://`
  * - `wireguard://`, `wg://`
  * - `socks://`, `socks5://`, `http://`, `https://`
- * - Raw `sing-box` JSON (either full config or single outbound object)
+ * - Raw `xray` JSON (either full config or single outbound object)
  */
-object SingBoxConfigParser {
+object XrayConfigParser {
 
-    fun parse(rawInput: String, customName: String? = null): Result<ParsedSingBoxProfile> = runCatching {
+    fun parse(rawInput: String, customName: String? = null): Result<ParsedXrayProfile> = runCatching {
         val trimmed = rawInput.trim()
         require(trimmed.isNotEmpty()) { "Profile input cannot be empty" }
 
@@ -90,21 +90,21 @@ object SingBoxConfigParser {
         }
     }
 
-    fun parseBulk(rawInput: String, customName: String? = null): BulkSingBoxParseResult {
+    fun parseBulk(rawInput: String, customName: String? = null): BulkXrayParseResult {
         val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return BulkSingBoxParseResult(emptyList(), 0)
+        if (trimmed.isEmpty()) return BulkXrayParseResult(emptyList(), 0)
         if (trimmed.startsWith("{")) {
             val single = parse(trimmed, customName)
             return if (single.isSuccess) {
-                BulkSingBoxParseResult(listOf(trimmed to single.getOrThrow()), 0)
+                BulkXrayParseResult(listOf(trimmed to single.getOrThrow()), 0)
             } else {
-                BulkSingBoxParseResult(emptyList(), 1, firstError = single.exceptionOrNull()?.message)
+                BulkXrayParseResult(emptyList(), 1, firstError = single.exceptionOrNull()?.message)
             }
         }
         val lines = extractUniqueLines(trimmed)
-        if (lines.isEmpty()) return BulkSingBoxParseResult(emptyList(), 0)
+        if (lines.isEmpty()) return BulkXrayParseResult(emptyList(), 0)
 
-        val valid = ArrayList<Pair<String, ParsedSingBoxProfile>>(lines.size)
+        val valid = ArrayList<Pair<String, ParsedXrayProfile>>(lines.size)
         var skipped = 0
         var firstError: String? = null
         val useCustomName = if (lines.size == 1) customName else null
@@ -118,7 +118,7 @@ object SingBoxConfigParser {
                 skipped++
             }
         }
-        return BulkSingBoxParseResult(valid, skipped, firstError = firstError)
+        return BulkXrayParseResult(valid, skipped, firstError = firstError)
     }
 
     /**
@@ -128,22 +128,22 @@ object SingBoxConfigParser {
     suspend fun parseBulkParallel(
         rawInput: String,
         customName: String? = null
-    ): BulkSingBoxParseResult = withContext(Dispatchers.Default) {
+    ): BulkXrayParseResult = withContext(Dispatchers.Default) {
         val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return@withContext BulkSingBoxParseResult(emptyList(), 0)
+        if (trimmed.isEmpty()) return@withContext BulkXrayParseResult(emptyList(), 0)
         if (trimmed.startsWith("{")) {
             val single = parse(trimmed, customName)
             return@withContext if (single.isSuccess) {
-                BulkSingBoxParseResult(listOf(trimmed to single.getOrThrow()), 0)
+                BulkXrayParseResult(listOf(trimmed to single.getOrThrow()), 0)
             } else {
-                BulkSingBoxParseResult(emptyList(), 1, firstError = single.exceptionOrNull()?.message)
+                BulkXrayParseResult(emptyList(), 1, firstError = single.exceptionOrNull()?.message)
             }
         }
 
         val lines = extractUniqueLines(trimmed)
-        if (lines.isEmpty()) return@withContext BulkSingBoxParseResult(emptyList(), 0)
+        if (lines.isEmpty()) return@withContext BulkXrayParseResult(emptyList(), 0)
         if (lines.size < 64) {
-            val valid = ArrayList<Pair<String, ParsedSingBoxProfile>>(lines.size)
+            val valid = ArrayList<Pair<String, ParsedXrayProfile>>(lines.size)
             var skipped = 0
             var firstError: String? = null
             val useCustomName = if (lines.size == 1) customName else null
@@ -156,7 +156,7 @@ object SingBoxConfigParser {
                     skipped++
                 }
             }
-            return@withContext BulkSingBoxParseResult(valid, skipped, firstError = firstError)
+            return@withContext BulkXrayParseResult(valid, skipped, firstError = firstError)
         }
 
         val parallelism = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
@@ -164,7 +164,7 @@ object SingBoxConfigParser {
         val chunkResults = coroutineScope {
             lines.chunked(chunkSize).map { chunk ->
                 async(Dispatchers.Default) {
-                    val localValid = ArrayList<Pair<String, ParsedSingBoxProfile>>(chunk.size)
+                    val localValid = ArrayList<Pair<String, ParsedXrayProfile>>(chunk.size)
                     var localSkipped = 0
                     var localFirstError: String? = null
                     for (line in chunk) {
@@ -181,7 +181,7 @@ object SingBoxConfigParser {
             }.awaitAll()
         }
 
-        val merged = ArrayList<Pair<String, ParsedSingBoxProfile>>(lines.size)
+        val merged = ArrayList<Pair<String, ParsedXrayProfile>>(lines.size)
         var totalSkipped = 0
         var firstError: String? = null
         for ((chunkValid, chunkSkipped, chunkErr) in chunkResults) {
@@ -189,7 +189,7 @@ object SingBoxConfigParser {
             totalSkipped += chunkSkipped
             if (firstError == null && chunkErr != null) firstError = chunkErr
         }
-        BulkSingBoxParseResult(merged, totalSkipped, firstError = firstError)
+        BulkXrayParseResult(merged, totalSkipped, firstError = firstError)
     }
 
     private fun extractUniqueLines(trimmedInput: String): ArrayList<String> {
@@ -215,9 +215,9 @@ object SingBoxConfigParser {
      * Parses a remote subscription payload that may be either plain multi-line URIs/JSON
      * or a Base64-encoded (standard or URL-safe) multi-line URI list.
      */
-    fun parseSubscriptionPayload(rawPayload: String): BulkSingBoxParseResult {
+    fun parseSubscriptionPayload(rawPayload: String): BulkXrayParseResult {
         val trimmed = rawPayload.trim()
-        if (trimmed.isEmpty()) return BulkSingBoxParseResult(emptyList(), 0)
+        if (trimmed.isEmpty()) return BulkXrayParseResult(emptyList(), 0)
 
         val direct = parseBulk(trimmed)
         if (direct.parsedItems.isNotEmpty() || trimmed.startsWith("{") || trimmed.contains("://")) {
@@ -231,9 +231,9 @@ object SingBoxConfigParser {
         return parseBulk(decoded)
     }
 
-    suspend fun parseSubscriptionPayloadParallel(rawPayload: String): BulkSingBoxParseResult {
+    suspend fun parseSubscriptionPayloadParallel(rawPayload: String): BulkXrayParseResult {
         val trimmed = rawPayload.trim()
-        if (trimmed.isEmpty()) return BulkSingBoxParseResult(emptyList(), 0)
+        if (trimmed.isEmpty()) return BulkXrayParseResult(emptyList(), 0)
 
         val direct = parseBulkParallel(trimmed)
         if (direct.parsedItems.isNotEmpty() || trimmed.startsWith("{") || trimmed.contains("://")) {
@@ -392,7 +392,7 @@ object SingBoxConfigParser {
     }
 
     /**
-     * Generates the exact pretty-printed (2-space indented) Sing-box runtime JSON
+     * Generates the exact pretty-printed (2-space indented) Xray runtime JSON
      * reflecting the current [VpnConfig] (DNS, TLS Fragment, multiplex, etc.).
      */
     fun exportPrettyRuntimeConfig(
@@ -561,17 +561,17 @@ object SingBoxConfigParser {
         return fallbackProtocol.trim().lowercase() in QUIC_OUTBOUND_TYPES
     }
 
-    private fun parseRawJson(trimmed: String, customName: String?): ParsedSingBoxProfile {
+    private fun parseRawJson(trimmed: String, customName: String?): ParsedXrayProfile {
         val obj = JSONObject(trimmed)
         val hasOutbounds = obj.has("outbounds") && obj.optJSONArray("outbounds") != null
         val hasType = obj.optString("type").isNotBlank()
         require(hasOutbounds || hasType) {
-            "JSON must be a valid sing-box config (with 'outbounds') or an outbound object (with 'type')"
+            "JSON must be a valid xray config (with 'outbounds') or an outbound object (with 'type')"
         }
         val detectedName = customName?.takeIf { it.isNotBlank() }
             ?: obj.optString("tag").takeIf { it.isNotBlank() }
             ?: "Xray JSON"
-        return ParsedSingBoxProfile(
+        return ParsedXrayProfile(
             name = detectedName,
             protocol = "JSON",
             isFullConfig = hasOutbounds,
@@ -579,7 +579,7 @@ object SingBoxConfigParser {
         )
     }
 
-    private fun parseVless(uriStr: String, customName: String?): ParsedSingBoxProfile {
+    private fun parseVless(uriStr: String, customName: String?): ParsedXrayProfile {
         val uri = parseUri(uriStr)
         val uuid = urlDecode(uri.rawUserInfo.orEmpty()).trim()
         XrayConfigBuilder.requireValidUuid(uuid, "VLESS")
@@ -603,7 +603,7 @@ object SingBoxConfigParser {
         }
 
         val tlsParams = extractTlsAntiCensorshipParams(params)
-        return ParsedSingBoxProfile(
+        return ParsedXrayProfile(
             name = name,
             protocol = "VLESS",
             isFullConfig = false,
@@ -617,7 +617,7 @@ object SingBoxConfigParser {
         )
     }
 
-    private fun parseVmess(uriStr: String, customName: String?): ParsedSingBoxProfile {
+    private fun parseVmess(uriStr: String, customName: String?): ParsedXrayProfile {
         val encoded = uriStr.removePrefix("vmess://").substringBefore("#").trim()
         require(encoded.isNotBlank()) { "VMess URI missing payload" }
         val jsonStr = decodeBase64String(encoded)
@@ -660,7 +660,7 @@ object SingBoxConfigParser {
         }
 
         val tlsParams = extractTlsAntiCensorshipParams(params)
-        return ParsedSingBoxProfile(
+        return ParsedXrayProfile(
             name = name,
             protocol = "VMess",
             isFullConfig = false,
@@ -674,7 +674,7 @@ object SingBoxConfigParser {
         )
     }
 
-    private fun parseTrojan(uriStr: String, customName: String?): ParsedSingBoxProfile {
+    private fun parseTrojan(uriStr: String, customName: String?): ParsedXrayProfile {
         val uri = parseUri(uriStr)
         val password = urlDecode(uri.rawUserInfo.orEmpty())
         require(password.isNotEmpty()) { "Trojan URI missing password" }
@@ -699,7 +699,7 @@ object SingBoxConfigParser {
         }
 
         val tlsParams = extractTlsAntiCensorshipParams(params)
-        return ParsedSingBoxProfile(
+        return ParsedXrayProfile(
             name = name,
             protocol = "Trojan",
             isFullConfig = false,
@@ -713,7 +713,7 @@ object SingBoxConfigParser {
         )
     }
 
-    private fun parseShadowsocks(uriStr: String, customName: String?): ParsedSingBoxProfile {
+    private fun parseShadowsocks(uriStr: String, customName: String?): ParsedXrayProfile {
         val withoutScheme = uriStr.removePrefix("ss://")
         val fragment = withoutScheme.substringAfter("#", "").takeIf { withoutScheme.contains("#") }
         val mainPart = withoutScheme.substringBefore("#")
@@ -775,10 +775,10 @@ object SingBoxConfigParser {
                 }
         }
 
-        return ParsedSingBoxProfile(name = name, protocol = "SS", isFullConfig = false, outboundOrFullJson = outbound)
+        return ParsedXrayProfile(name = name, protocol = "SS", isFullConfig = false, outboundOrFullJson = outbound)
     }
 
-    private fun parseHysteria2(uriStr: String, customName: String?): ParsedSingBoxProfile {
+    private fun parseHysteria2(uriStr: String, customName: String?): ParsedXrayProfile {
         val uri = parseUri(uriStr)
         val password = urlDecode(uri.rawUserInfo.orEmpty())
         require(password.isNotEmpty()) { "Hysteria2 URI missing password/auth" }
@@ -817,7 +817,7 @@ object SingBoxConfigParser {
         }
 
         val tlsParams = extractTlsAntiCensorshipParams(params)
-        return ParsedSingBoxProfile(
+        return ParsedXrayProfile(
             name = name,
             protocol = "HY2",
             isFullConfig = false,
@@ -831,7 +831,7 @@ object SingBoxConfigParser {
         )
     }
 
-    private fun parseHysteria1(uriStr: String, customName: String?): ParsedSingBoxProfile {
+    private fun parseHysteria1(uriStr: String, customName: String?): ParsedXrayProfile {
         val uri = parseUri(uriStr)
         val host = uri.host?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("Hysteria URI missing host")
         val port = if (uri.port > 0) uri.port else 443
@@ -857,10 +857,10 @@ object SingBoxConfigParser {
             })
         }
 
-        return ParsedSingBoxProfile(name = name, protocol = "HY", isFullConfig = false, outboundOrFullJson = outbound)
+        return ParsedXrayProfile(name = name, protocol = "HY", isFullConfig = false, outboundOrFullJson = outbound)
     }
 
-    private fun parseWireGuard(uriStr: String, customName: String?): ParsedSingBoxProfile {
+    private fun parseWireGuard(uriStr: String, customName: String?): ParsedXrayProfile {
         val uri = parseUri(uriStr)
         val privateKey = urlDecode(uri.userInfo.orEmpty())
         require(privateKey.isNotBlank()) { "WireGuard URI missing private key" }
@@ -895,10 +895,10 @@ object SingBoxConfigParser {
             }
         }
 
-        return ParsedSingBoxProfile(name = name, protocol = "WG", isFullConfig = false, outboundOrFullJson = outbound)
+        return ParsedXrayProfile(name = name, protocol = "WG", isFullConfig = false, outboundOrFullJson = outbound)
     }
 
-    private fun parseSocks(uriStr: String, customName: String?): ParsedSingBoxProfile {
+    private fun parseSocks(uriStr: String, customName: String?): ParsedXrayProfile {
         val uri = parseUri(uriStr)
         val host = uri.host?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("SOCKS URI missing host")
         val port = if (uri.port > 0) uri.port else 1080
@@ -922,10 +922,10 @@ object SingBoxConfigParser {
             }
         }
 
-        return ParsedSingBoxProfile(name = name, protocol = "SOCKS5", isFullConfig = false, outboundOrFullJson = outbound)
+        return ParsedXrayProfile(name = name, protocol = "SOCKS5", isFullConfig = false, outboundOrFullJson = outbound)
     }
 
-    private fun parseHttp(uriStr: String, useTls: Boolean, customName: String?): ParsedSingBoxProfile {
+    private fun parseHttp(uriStr: String, useTls: Boolean, customName: String?): ParsedXrayProfile {
         val uri = parseUri(uriStr)
         val host = uri.host?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("HTTP URI missing host")
         val port = if (uri.port > 0) uri.port else if (useTls) 443 else 8080
@@ -954,7 +954,7 @@ object SingBoxConfigParser {
             }
         }
 
-        return ParsedSingBoxProfile(name = name, protocol = "HTTP", isFullConfig = false, outboundOrFullJson = outbound)
+        return ParsedXrayProfile(name = name, protocol = "HTTP", isFullConfig = false, outboundOrFullJson = outbound)
     }
 
     private fun buildTlsObject(

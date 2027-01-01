@@ -7,7 +7,7 @@ import java.net.URLEncoder
 import java.util.Base64
 import java.util.Locale
 
-data class SingBoxEditableConfig(
+data class XrayEditableConfig(
     val supported: Boolean,
     val scheme: String,
     val protocolLabel: String,
@@ -50,7 +50,7 @@ data class SingBoxEditableConfig(
  * Lossless parser & serializer for V2RayNG-style structured editing of
  * VLESS, VMess, Trojan, Hysteria2, and Shadowsocks URIs.
  */
-object SingBoxUriEditor {
+object XrayUriEditor {
 
     private val KNOWN_QUERY_KEYS = setOf(
         "type", "host", "path", "serviceName", "security", "sni", "peer",
@@ -58,10 +58,10 @@ object SingBoxUriEditor {
         "upmbps", "downmbps", "obfs", "obfs-password", "congestion_control"
     )
 
-    fun parse(rawUriOrJson: String, customName: String? = null): SingBoxEditableConfig {
+    fun parse(rawUriOrJson: String, customName: String? = null): XrayEditableConfig {
         val trimmed = rawUriOrJson.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("{")) {
-            return SingBoxEditableConfig(
+            return XrayEditableConfig(
                 supported = false,
                 scheme = "json",
                 protocolLabel = "JSON",
@@ -77,17 +77,17 @@ object SingBoxUriEditor {
             "hy2", "hysteria2" -> parseUriBased(trimmed, scheme, "Hysteria2", customName)
             "vmess" -> parseVmess(trimmed, customName)
             "ss" -> parseShadowsocks(trimmed, customName)
-            else -> SingBoxEditableConfig(
+            else -> XrayEditableConfig(
                 supported = false,
                 scheme = scheme.ifEmpty { "raw" },
-                protocolLabel = SingBoxConfigParser.detectProtocolBadge(trimmed),
+                protocolLabel = XrayConfigParser.detectProtocolBadge(trimmed),
                 remark = customName.orEmpty(),
                 rawSource = trimmed
             )
         }
     }
 
-    fun serialize(cfg: SingBoxEditableConfig): String {
+    fun serialize(cfg: XrayEditableConfig): String {
         if (!cfg.supported) return cfg.rawSource
         return when (cfg.scheme) {
             "vmess" -> serializeVmess(cfg)
@@ -101,12 +101,12 @@ object SingBoxUriEditor {
         scheme: String,
         protocolLabel: String,
         customName: String?
-    ): SingBoxEditableConfig {
+    ): XrayEditableConfig {
         val uri = runCatching { URI(raw) }.getOrNull()
-            ?: return SingBoxEditableConfig(false, scheme, protocolLabel, rawSource = raw)
+            ?: return XrayEditableConfig(false, scheme, protocolLabel, rawSource = raw)
         val server = uri.host?.trim('[', ']') ?: ""
         if (server.isBlank()) {
-            return SingBoxEditableConfig(false, scheme, protocolLabel, rawSource = raw)
+            return XrayEditableConfig(false, scheme, protocolLabel, rawSource = raw)
         }
         val port = if (uri.port > 0) uri.port else 443
         val auth = uri.rawUserInfo?.let { urlDecode(it) }.orEmpty()
@@ -132,7 +132,7 @@ object SingBoxUriEditor {
             params["insecure"] == "1" ||
             params["insecure"].equals("true", ignoreCase = true)
 
-        return SingBoxEditableConfig(
+        return XrayEditableConfig(
             supported = true,
             scheme = scheme,
             protocolLabel = protocolLabel,
@@ -161,7 +161,7 @@ object SingBoxUriEditor {
         )
     }
 
-    private fun serializeUriBased(cfg: SingBoxEditableConfig): String {
+    private fun serializeUriBased(cfg: XrayEditableConfig): String {
         val params = LinkedHashMap<String, String>()
         params.putAll(cfg.extraQueryParams)
 
@@ -211,16 +211,16 @@ object SingBoxUriEditor {
         return "${cfg.scheme}://$authPart$hostLiteral:${cfg.port}$queryPart$fragPart"
     }
 
-    private fun parseVmess(raw: String, customName: String?): SingBoxEditableConfig {
+    private fun parseVmess(raw: String, customName: String?): XrayEditableConfig {
         val body = raw.substringAfter("vmess://").substringBefore("#").trim()
         val jsonStr = runCatching {
             val padded = body.replace('-', '+').replace('_', '/')
             val padLen = (4 - padded.length % 4) % 4
             String(Base64.getDecoder().decode(padded + "=".repeat(padLen)), Charsets.UTF_8)
-        }.getOrNull() ?: return SingBoxEditableConfig(false, "vmess", "VMess", rawSource = raw)
+        }.getOrNull() ?: return XrayEditableConfig(false, "vmess", "VMess", rawSource = raw)
 
         val obj = runCatching { JSONObject(jsonStr) }.getOrNull()
-            ?: return SingBoxEditableConfig(false, "vmess", "VMess", rawSource = raw)
+            ?: return XrayEditableConfig(false, "vmess", "VMess", rawSource = raw)
 
         val knownKeys = setOf("add", "port", "id", "ps", "net", "host", "path", "tls", "sni", "alpn", "fp", "scy")
         val extra = LinkedHashMap<String, Any?>()
@@ -232,7 +232,7 @@ object SingBoxUriEditor {
 
         val remark = customName?.takeIf { it.isNotBlank() } ?: obj.optString("ps", "")
         val tlsVal = obj.optString("tls", "").lowercase(Locale.US)
-        return SingBoxEditableConfig(
+        return XrayEditableConfig(
             supported = true,
             scheme = "vmess",
             protocolLabel = "VMess",
@@ -253,7 +253,7 @@ object SingBoxUriEditor {
         )
     }
 
-    private fun serializeVmess(cfg: SingBoxEditableConfig): String {
+    private fun serializeVmess(cfg: XrayEditableConfig): String {
         val obj = JSONObject()
         for ((k, v) in cfg.extraVmessFields) {
             obj.put(k, v)
@@ -276,7 +276,7 @@ object SingBoxUriEditor {
         return "vmess://$encoded"
     }
 
-    private fun parseShadowsocks(raw: String, customName: String?): SingBoxEditableConfig {
+    private fun parseShadowsocks(raw: String, customName: String?): XrayEditableConfig {
         val withoutScheme = raw.substringAfter("ss://")
         val fragment = withoutScheme.substringAfter("#", "").let { if (it.isNotEmpty()) urlDecode(it) else "" }
         val mainPart = withoutScheme.substringBefore("#")
@@ -311,9 +311,9 @@ object SingBoxUriEditor {
         }
 
         if (server.isBlank()) {
-            return SingBoxEditableConfig(false, "ss", "Shadowsocks", rawSource = raw)
+            return XrayEditableConfig(false, "ss", "Shadowsocks", rawSource = raw)
         }
-        return SingBoxEditableConfig(
+        return XrayEditableConfig(
             supported = true,
             scheme = "ss",
             protocolLabel = "Shadowsocks",
@@ -328,7 +328,7 @@ object SingBoxUriEditor {
         )
     }
 
-    private fun serializeShadowsocks(cfg: SingBoxEditableConfig): String {
+    private fun serializeShadowsocks(cfg: XrayEditableConfig): String {
         val userInfo = "${cfg.method.trim().ifBlank { "aes-256-gcm" }}:${cfg.uuidOrPassword}"
         val encodedUser = Base64.getUrlEncoder().withoutPadding().encodeToString(userInfo.toByteArray(Charsets.UTF_8))
         val hostLiteral = if (cfg.server.contains(":") && !cfg.server.startsWith("[")) {

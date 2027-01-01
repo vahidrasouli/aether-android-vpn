@@ -5,14 +5,18 @@ import java.io.File
 
 /**
  * Cleans stale temporary files inside `cacheDir` whenever a new app versionCode
- * is launched, preventing leftover update APKs, sing-box test configs, or temp JSONs
+ * is launched, preventing leftover update APKs, xray test configs, or temp JSONs
  * from persisting across Debug/Release upgrades while preserving user profiles and settings.
  */
 object CacheHygiene {
     const val PREFS_NAME = "aether_cache_hygiene"
     const val KEY_LAST_VERSION_CODE = "last_launched_version_code"
 
-    private val STALE_CACHE_SUBDIRS = listOf("updates", "singbox-test")
+    private val STALE_CACHE_SUBDIRS = listOf(
+        "updates",
+        "xray-test",
+        LegacyXrayMigration.LEGACY_CACHE_SUBDIR
+    )
 
     /**
      * Compares [currentVersionCode] against [KEY_LAST_VERSION_CODE] in [prefs].
@@ -34,7 +38,7 @@ object CacheHygiene {
     }
 
     /**
-     * Deletes stale temporary directories (`updates/`, `singbox-test/`) and stray
+     * Deletes stale temporary directories (`updates/`, `xray-test/`) and stray
      * temp `.json` / `.tmp` / `.apk` files inside [cacheDir].
      */
     fun purgeStaleCache(cacheDir: File) {

@@ -12,15 +12,15 @@ import javax.net.ssl.SSLSocket
 
 enum class QuickSwitchMode(val label: String) {
     WARP("WARP"),
-    WARP_TO_SINGBOX("WARP → Xray"),
+    WARP_TO_XRAY("WARP → Xray"),
     SOAR("Soar"),
     PSIPHON("Psiphon");
 
     companion object {
         fun fromConfig(config: VpnConfig, isSoarSelected: Boolean): QuickSwitchMode? {
             if (isSoarSelected) return SOAR
-            if (config.singBoxEnabled) {
-                return if (config.chainMode == ChainMode.WARP_TO_SINGBOX) WARP_TO_SINGBOX else null
+            if (config.xrayEnabled) {
+                return if (config.chainMode == ChainMode.WARP_TO_XRAY) WARP_TO_XRAY else null
             }
             return when (config.psiphonMode) {
                 PsiphonMode.OFF -> WARP
@@ -32,18 +32,18 @@ enum class QuickSwitchMode(val label: String) {
         fun applyToConfig(base: VpnConfig, mode: QuickSwitchMode): VpnConfig {
             return when (mode) {
                 WARP -> base.copy(
-                    singBoxEnabled = false,
-                    singBoxOnly = false,
+                    xrayEnabled = false,
+                    xrayOnly = false,
                     psiphonMode = PsiphonMode.OFF
                 )
-                WARP_TO_SINGBOX -> base.copy(
-                    singBoxEnabled = true,
-                    singBoxOnly = false,
-                    chainMode = ChainMode.WARP_TO_SINGBOX
+                WARP_TO_XRAY -> base.copy(
+                    xrayEnabled = true,
+                    xrayOnly = false,
+                    chainMode = ChainMode.WARP_TO_XRAY
                 )
                 PSIPHON -> base.copy(
-                    singBoxEnabled = false,
-                    singBoxOnly = false,
+                    xrayEnabled = false,
+                    xrayOnly = false,
                     psiphonMode = PsiphonMode.PSIPHON_ONLY
                 )
                 SOAR -> base
@@ -73,7 +73,7 @@ object RoutePipelineFormatter {
 
     fun format(
         config: VpnConfig,
-        activeProfile: SingBoxProfile?,
+        activeProfile: XrayProfile?,
         soarState: SoarRuntimeState,
         isSoarSelected: Boolean
     ): String {
@@ -88,19 +88,19 @@ object RoutePipelineFormatter {
             return "Device$ARROW$soarSegment"
         }
 
-        if (config.singBoxEnabled) {
+        if (config.xrayEnabled) {
             val profileSegment = activeProfile?.let {
                 "${it.name} (${shortProtocolTag(it.protocol)})"
             } ?: "Xray"
             return when (config.chainMode) {
-                ChainMode.SINGBOX_ONLY -> "Device$ARROW$profileSegment"
-                ChainMode.WARP_TO_SINGBOX -> "Device${ARROW}WARP$ARROW$profileSegment"
-                ChainMode.SINGBOX_TO_WARP -> "Device$ARROW$profileSegment${ARROW}WARP"
-                ChainMode.SINGBOX_TO_PSIPHON -> "Device$ARROW$profileSegment${ARROW}Psiphon"
-                ChainMode.PSIPHON_TO_SINGBOX -> "Device${ARROW}Psiphon$ARROW$profileSegment"
-                ChainMode.SINGBOX_TO_WARP_TO_PSIPHON ->
+                ChainMode.XRAY_ONLY -> "Device$ARROW$profileSegment"
+                ChainMode.WARP_TO_XRAY -> "Device${ARROW}WARP$ARROW$profileSegment"
+                ChainMode.XRAY_TO_WARP -> "Device$ARROW$profileSegment${ARROW}WARP"
+                ChainMode.XRAY_TO_PSIPHON -> "Device$ARROW$profileSegment${ARROW}Psiphon"
+                ChainMode.PSIPHON_TO_XRAY -> "Device${ARROW}Psiphon$ARROW$profileSegment"
+                ChainMode.XRAY_TO_WARP_TO_PSIPHON ->
                     "Device$ARROW$profileSegment${ARROW}WARP${ARROW}Psiphon"
-                ChainMode.SINGBOX_TO_PSIPHON_TO_WARP ->
+                ChainMode.XRAY_TO_PSIPHON_TO_WARP ->
                     "Device$ARROW$profileSegment${ARROW}Psiphon${ARROW}WARP"
             }
         }

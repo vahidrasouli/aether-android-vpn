@@ -14,118 +14,118 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-class SingBoxProfileRepositoryTest {
+class XrayProfileRepositoryTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
 
     @Test
     fun addSelectUpdateTestAndDeleteProfiles() {
-        val dir = tempFolder.newFolder("singbox_repo")
-        val initial = SingBoxProfileRepository.load(dir)
+        val dir = tempFolder.newFolder("xray_repo")
+        val initial = XrayProfileRepository.load(dir)
         assertTrue(initial.profiles.isEmpty())
         assertNull(initial.activeProfile)
 
-        val p1 = SingBoxProfileRepository.addProfile(
+        val p1 = XrayProfileRepository.addProfile(
             dir,
             "vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443?security=tls#First"
         ).getOrThrow()
-        val p2 = SingBoxProfileRepository.addProfile(
+        val p2 = XrayProfileRepository.addProfile(
             dir,
             "trojan://pass@198.51.100.2:443#Second"
         ).getOrThrow()
 
-        var state = SingBoxProfileRepository.load(dir)
+        var state = XrayProfileRepository.load(dir)
         assertEquals(2, state.profiles.size)
         assertEquals(p1.id, state.activeProfile?.id)
 
-        state = SingBoxProfileRepository.setActiveProfile(dir, p2.id)
+        state = XrayProfileRepository.setActiveProfile(dir, p2.id)
         assertEquals(p2.id, state.activeProfile?.id)
 
-        state = SingBoxProfileRepository.updateTestResult(dir, p2.id, pingMs = 135L, exitIp = "198.51.100.2", country = "DE")
+        state = XrayProfileRepository.updateTestResult(dir, p2.id, pingMs = 135L, exitIp = "198.51.100.2", country = "DE")
         val updatedP2 = state.profiles.first { it.id == p2.id }
         assertEquals(135L, updatedP2.lastPingMs)
         assertEquals("198.51.100.2", updatedP2.lastExitIp)
         assertEquals("DE", updatedP2.lastCountry)
 
-        state = SingBoxProfileRepository.deleteProfile(dir, p2.id)
+        state = XrayProfileRepository.deleteProfile(dir, p2.id)
         assertEquals(1, state.profiles.size)
         assertNotNull(state.activeProfile)
         assertEquals(p1.id, state.activeProfile?.id)
     }
 
     @Test
-    fun vpnConfigMasterSwitchAndSingBoxOnlyPortIsolation() {
-        val offConfig = VpnConfig(singBoxEnabled = false, singBoxOnly = true)
-        assertFalse(offConfig.isSingBoxOnlyActive)
+    fun vpnConfigMasterSwitchAndXrayOnlyPortIsolation() {
+        val offConfig = VpnConfig(xrayEnabled = false, xrayOnly = true)
+        assertFalse(offConfig.isXrayOnlyActive)
         assertEquals(VpnConfig.DEFAULT_SOCKS_PORT, offConfig.effectiveSocksPort)
 
-        val onConfig = VpnConfig(singBoxEnabled = true, singBoxOnly = true)
-        assertTrue(onConfig.isSingBoxOnlyActive)
-        assertEquals(VpnConfig.SING_BOX_SOCKS_PORT, onConfig.effectiveSocksPort)
+        val onConfig = VpnConfig(xrayEnabled = true, xrayOnly = true)
+        assertTrue(onConfig.isXrayOnlyActive)
+        assertEquals(VpnConfig.XRAY_SOCKS_PORT, onConfig.effectiveSocksPort)
         assertEquals(1825, onConfig.effectiveSocksPort)
     }
 
     @Test
-    fun vpnConfigBackupRoundTripPreservesSingBoxFlags() {
-        val original = VpnConfig(singBoxEnabled = true, singBoxOnly = true)
+    fun vpnConfigBackupRoundTripPreservesXrayFlags() {
+        val original = VpnConfig(xrayEnabled = true, xrayOnly = true)
         val restored = VpnConfig.fromBackupJson(original.toSafeBackupJson()).getOrThrow()
-        assertTrue(restored.singBoxEnabled)
-        assertTrue(restored.singBoxOnly)
-        assertTrue(restored.isSingBoxOnlyActive)
+        assertTrue(restored.xrayEnabled)
+        assertTrue(restored.xrayOnly)
+        assertTrue(restored.isXrayOnlyActive)
     }
 
     @Test
     fun corruptPrimaryFileQuarantinedAndRecoversFromBackup() {
-        val dir = tempFolder.newFolder("singbox_corrupt_with_bak")
-        SingBoxProfileRepository.clearCache()
-        val p1 = SingBoxProfileRepository.addProfile(
+        val dir = tempFolder.newFolder("xray_corrupt_with_bak")
+        XrayProfileRepository.clearCache()
+        val p1 = XrayProfileRepository.addProfile(
             dir,
             "vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443?security=tls#First"
         ).getOrThrow()
-        SingBoxProfileRepository.addProfile(
+        XrayProfileRepository.addProfile(
             dir,
             "trojan://pass@198.51.100.2:443#Second"
         ).getOrThrow()
 
-        val bakFile = File(dir, SingBoxProfileRepository.STORE_BACKUP_FILENAME)
+        val bakFile = File(dir, XrayProfileRepository.STORE_BACKUP_FILENAME)
         assertTrue("Expected .bak to be created after second save", bakFile.exists())
 
-        val primary = File(dir, "singbox_profiles.json")
+        val primary = File(dir, "xray_profiles.json")
         primary.writeText("{corrupt json", Charsets.UTF_8)
-        SingBoxProfileRepository.clearCache()
+        XrayProfileRepository.clearCache()
 
-        val loaded = SingBoxProfileRepository.load(dir)
+        val loaded = XrayProfileRepository.load(dir)
         assertNotNull("Expected loadError to be surfaced", loaded.loadError)
-        assertNotNull("Expected global lastLoadError to be surfaced", SingBoxProfileRepository.lastLoadError)
+        assertNotNull("Expected global lastLoadError to be surfaced", XrayProfileRepository.lastLoadError)
         assertTrue("Expected backup file to stay intact", bakFile.exists())
         assertEquals(1, loaded.profiles.size)
         assertEquals(p1.id, loaded.profiles.first().id)
 
         val quarantined = dir.listFiles().orEmpty()
-            .filter { it.name.startsWith(SingBoxProfileRepository.CORRUPT_STORE_PREFIX) }
+            .filter { it.name.startsWith(XrayProfileRepository.CORRUPT_STORE_PREFIX) }
         assertEquals("Expected corrupt file to be quarantined", 1, quarantined.size)
     }
 
     @Test
     fun corruptPrimaryFileWithoutBackupDoesNotCacheEmptyState() {
-        val dir = tempFolder.newFolder("singbox_corrupt_no_bak")
-        SingBoxProfileRepository.clearCache()
-        val primary = File(dir, "singbox_profiles.json")
+        val dir = tempFolder.newFolder("xray_corrupt_no_bak")
+        XrayProfileRepository.clearCache()
+        val primary = File(dir, "xray_profiles.json")
         primary.writeText("{not valid", Charsets.UTF_8)
 
-        val loaded = SingBoxProfileRepository.load(dir)
+        val loaded = XrayProfileRepository.load(dir)
         assertNotNull("Expected loadError to be surfaced", loaded.loadError)
         assertTrue(loaded.profiles.isEmpty())
 
         val quarantined = dir.listFiles().orEmpty()
-            .filter { it.name.startsWith(SingBoxProfileRepository.CORRUPT_STORE_PREFIX) }
+            .filter { it.name.startsWith(XrayProfileRepository.CORRUPT_STORE_PREFIX) }
         assertEquals(1, quarantined.size)
 
         // Because empty state was NOT cached, writing a valid file directly is immediately seen on next load.
         val valid = """{"activeProfileId":"id1","profiles":[{"id":"id1","name":"Saved","protocol":"VLESS","rawUriOrJson":"vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443"}]}"""
         primary.writeText(valid, Charsets.UTF_8)
-        val reloaded = SingBoxProfileRepository.load(dir)
+        val reloaded = XrayProfileRepository.load(dir)
         assertNull(reloaded.loadError)
         assertEquals(1, reloaded.profiles.size)
         assertEquals("Saved", reloaded.profiles.first().name)
@@ -133,8 +133,8 @@ class SingBoxProfileRepositoryTest {
 
     @Test
     fun concurrentSavesDoNotCorruptStore() {
-        val dir = tempFolder.newFolder("singbox_concurrent_saves")
-        SingBoxProfileRepository.clearCache()
+        val dir = tempFolder.newFolder("xray_concurrent_saves")
+        XrayProfileRepository.clearCache()
         val threadCount = 8
         val iterationsPerThread = 6
         val pool = Executors.newFixedThreadPool(threadCount)
@@ -148,10 +148,10 @@ class SingBoxProfileRepositoryTest {
                     try {
                         startGate.await()
                         repeat(iterationsPerThread) { i ->
-                            val state = SingBoxProfileStoreState(
+                            val state = XrayProfileStoreState(
                                 activeProfileId = "p-$t-$i",
                                 profiles = listOf(
-                                    SingBoxProfile(
+                                    XrayProfile(
                                         id = "p-$t-$i",
                                         name = "Profile-$t-$i",
                                         protocol = "VLESS",
@@ -159,7 +159,7 @@ class SingBoxProfileRepositoryTest {
                                     )
                                 )
                             )
-                            SingBoxProfileRepository.save(dir, state)
+                            XrayProfileRepository.save(dir, state)
                         }
                     } catch (e: Throwable) {
                         failure.compareAndSet(null, e)
@@ -175,8 +175,8 @@ class SingBoxProfileRepositoryTest {
         }
 
         assertNull("Unexpected failure during concurrent saves: ${failure.get()}", failure.get())
-        SingBoxProfileRepository.clearCache()
-        val finalState = SingBoxProfileRepository.load(dir)
+        XrayProfileRepository.clearCache()
+        val finalState = XrayProfileRepository.load(dir)
         assertNull("Final store should load cleanly without error", finalState.loadError)
         assertEquals(1, finalState.profiles.size)
         val leftoverTmps = dir.listFiles().orEmpty().filter { it.name.endsWith(".tmp") }
@@ -185,7 +185,7 @@ class SingBoxProfileRepositoryTest {
 
     @Test
     fun filterProfilesByNameHostProtocolAndAliveOnly() {
-        val p1 = SingBoxProfile(
+        val p1 = XrayProfile(
             id = "p1",
             name = "Germany Fast",
             protocol = "VLESS",
@@ -193,15 +193,15 @@ class SingBoxProfileRepositoryTest {
             lastPingMs = 85L,
             subscriptionId = "sub1"
         )
-        val p2 = SingBoxProfile(
+        val p2 = XrayProfile(
             id = "p2",
             name = "Netherlands Backup",
             protocol = "TROJAN",
             rawUriOrJson = "trojan://pass@nl.example.org:8443",
-            lastPingMs = SingBoxProfileRepository.FAILED_PING_MS,
+            lastPingMs = XrayProfileRepository.FAILED_PING_MS,
             subscriptionId = "sub1"
         )
-        val p3 = SingBoxProfile(
+        val p3 = XrayProfile(
             id = "p3",
             name = "Finland Relay",
             protocol = "VMESS",
@@ -209,7 +209,7 @@ class SingBoxProfileRepositoryTest {
             lastPingMs = null,
             subscriptionId = null
         )
-        val p4 = SingBoxProfile(
+        val p4 = XrayProfile(
             id = "p4",
             name = "France Edge",
             protocol = "SHADOWSOCKS",
@@ -228,54 +228,54 @@ class SingBoxProfileRepositoryTest {
         // By name (case-insensitive)
         assertEquals(
             listOf("p1"),
-            SingBoxProfileRepository.filterProfiles(all, SingBoxProfileRepository.TAB_ALL_ID, query = "germany") { hostMap[it.id].orEmpty() }.map { it.id }
+            XrayProfileRepository.filterProfiles(all, XrayProfileRepository.TAB_ALL_ID, query = "germany") { hostMap[it.id].orEmpty() }.map { it.id }
         )
         // By host
         assertEquals(
             listOf("p4"),
-            SingBoxProfileRepository.filterProfiles(all, SingBoxProfileRepository.TAB_ALL_ID, query = "198.51.100.42") { hostMap[it.id].orEmpty() }.map { it.id }
+            XrayProfileRepository.filterProfiles(all, XrayProfileRepository.TAB_ALL_ID, query = "198.51.100.42") { hostMap[it.id].orEmpty() }.map { it.id }
         )
         // By protocol
         assertEquals(
             listOf("p2"),
-            SingBoxProfileRepository.filterProfiles(all, SingBoxProfileRepository.TAB_ALL_ID, query = "trojan") { hostMap[it.id].orEmpty() }.map { it.id }
+            XrayProfileRepository.filterProfiles(all, XrayProfileRepository.TAB_ALL_ID, query = "trojan") { hostMap[it.id].orEmpty() }.map { it.id }
         )
         // Alive only (excludes null and FAILED_PING_MS)
         assertEquals(
             listOf("p1", "p4"),
-            SingBoxProfileRepository.filterProfiles(all, SingBoxProfileRepository.TAB_ALL_ID, aliveOnly = true) { hostMap[it.id].orEmpty() }.map { it.id }
+            XrayProfileRepository.filterProfiles(all, XrayProfileRepository.TAB_ALL_ID, aliveOnly = true) { hostMap[it.id].orEmpty() }.map { it.id }
         )
         // Scoped to active card + aliveOnly
         assertEquals(
             listOf("p1"),
-            SingBoxProfileRepository.filterProfiles(all, "sub1", aliveOnly = true) { hostMap[it.id].orEmpty() }.map { it.id }
+            XrayProfileRepository.filterProfiles(all, "sub1", aliveOnly = true) { hostMap[it.id].orEmpty() }.map { it.id }
         )
         // Scoped to active card + query mismatch
         assertTrue(
-            SingBoxProfileRepository.filterProfiles(all, "sub1", query = "france") { hostMap[it.id].orEmpty() }.isEmpty()
+            XrayProfileRepository.filterProfiles(all, "sub1", query = "france") { hostMap[it.id].orEmpty() }.isEmpty()
         )
     }
 
     @Test
     fun restoreProfileRestoresSnapshotIndexPingAndActiveState() {
-        val dir = tempFolder.newFolder("singbox_undo_restore")
-        SingBoxProfileRepository.clearCache()
+        val dir = tempFolder.newFolder("xray_undo_restore")
+        XrayProfileRepository.clearCache()
 
-        val p1 = SingBoxProfileRepository.addProfile(
+        val p1 = XrayProfileRepository.addProfile(
             dir,
             "vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443?security=tls#One"
         ).getOrThrow()
-        val p2 = SingBoxProfileRepository.addProfile(
+        val p2 = XrayProfileRepository.addProfile(
             dir,
             "trojan://pass@198.51.100.2:443#Two"
         ).getOrThrow()
-        val p3 = SingBoxProfileRepository.addProfile(
+        val p3 = XrayProfileRepository.addProfile(
             dir,
             "vless://11111111-2222-3333-4444-555555555555@198.51.100.3:443?security=tls#Three"
         ).getOrThrow()
 
-        SingBoxProfileRepository.setActiveProfile(dir, p2.id)
-        var state = SingBoxProfileRepository.updateTestResult(
+        XrayProfileRepository.setActiveProfile(dir, p2.id)
+        var state = XrayProfileRepository.updateTestResult(
             dir,
             p2.id,
             pingMs = 112L,
@@ -288,12 +288,12 @@ class SingBoxProfileRepositoryTest {
         assertEquals(p2.id, state.activeProfileId)
 
         // Delete active middle profile
-        state = SingBoxProfileRepository.deleteProfile(dir, p2.id)
+        state = XrayProfileRepository.deleteProfile(dir, p2.id)
         assertEquals(listOf(p1.id, p3.id), state.profiles.map { it.id })
         assertEquals(p1.id, state.activeProfileId)
 
         // Undo restore with active flag
-        state = SingBoxProfileRepository.restoreProfile(
+        state = XrayProfileRepository.restoreProfile(
             filesDir = dir,
             profile = snapshot,
             index = originalIndex,
@@ -308,8 +308,8 @@ class SingBoxProfileRepositoryTest {
 
         // Deleting and restoring a non-active profile keeps active profile unchanged
         val p3Snapshot = state.profiles.first { it.id == p3.id }
-        state = SingBoxProfileRepository.deleteProfile(dir, p3.id)
-        state = SingBoxProfileRepository.restoreProfile(
+        state = XrayProfileRepository.deleteProfile(dir, p3.id)
+        state = XrayProfileRepository.restoreProfile(
             filesDir = dir,
             profile = p3Snapshot,
             index = 2,
@@ -321,46 +321,46 @@ class SingBoxProfileRepositoryTest {
 
     @Test
     fun pingOnlySavesCoalesceWithoutRewritingBackupAndStructuralCancelsPending() {
-        val dir = tempFolder.newFolder("singbox_ping_coalesce")
-        SingBoxProfileRepository.clearCache()
-        val p1 = SingBoxProfileRepository.addProfile(
+        val dir = tempFolder.newFolder("xray_ping_coalesce")
+        XrayProfileRepository.clearCache()
+        val p1 = XrayProfileRepository.addProfile(
             dir,
             "vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443?security=tls#PingNode"
         ).getOrThrow()
 
-        val bakFile = File(dir, SingBoxProfileRepository.STORE_BACKUP_FILENAME)
+        val bakFile = File(dir, XrayProfileRepository.STORE_BACKUP_FILENAME)
         assertFalse("No .bak should exist after initial single profile save", bakFile.exists())
 
-        val beforePingWrites = SingBoxProfileRepository.pingSaveDiskWriteCount.get()
+        val beforePingWrites = XrayProfileRepository.pingSaveDiskWriteCount.get()
         // Rapid burst of ping-only updates should stay in RAM cache until debounce/flush.
-        SingBoxProfileRepository.updateTestResult(dir, p1.id, 120L, null, null)
-        SingBoxProfileRepository.updateTestResult(dir, p1.id, 95L, "198.51.100.9", "DE")
-        SingBoxProfileRepository.updateTestResult(dir, p1.id, 88L, "198.51.100.9", "DE")
+        XrayProfileRepository.updateTestResult(dir, p1.id, 120L, null, null)
+        XrayProfileRepository.updateTestResult(dir, p1.id, 95L, "198.51.100.9", "DE")
+        XrayProfileRepository.updateTestResult(dir, p1.id, 88L, "198.51.100.9", "DE")
 
-        assertEquals(beforePingWrites, SingBoxProfileRepository.pingSaveDiskWriteCount.get())
-        assertEquals(88L, SingBoxProfileRepository.load(dir).profiles.first().lastPingMs)
+        assertEquals(beforePingWrites, XrayProfileRepository.pingSaveDiskWriteCount.get())
+        assertEquals(88L, XrayProfileRepository.load(dir).profiles.first().lastPingMs)
 
         // Explicit flush performs exactly 1 coalesced disk write without creating .bak.
-        SingBoxProfileRepository.flushPendingPingSave()
-        assertEquals(beforePingWrites + 1, SingBoxProfileRepository.pingSaveDiskWriteCount.get())
+        XrayProfileRepository.flushPendingPingSave()
+        assertEquals(beforePingWrites + 1, XrayProfileRepository.pingSaveDiskWriteCount.get())
         assertFalse("Ping-only save must not rewrite .bak", bakFile.exists())
 
         // Reloading from disk confirms coalesced final ping value persisted.
-        SingBoxProfileRepository.clearCache()
-        val reloaded = SingBoxProfileRepository.load(dir).profiles.first()
+        XrayProfileRepository.clearCache()
+        val reloaded = XrayProfileRepository.load(dir).profiles.first()
         assertEquals(88L, reloaded.lastPingMs)
         assertEquals("DE", reloaded.lastCountry)
 
         // Structural save cancels any pending ping-only save and creates .bak.
-        SingBoxProfileRepository.updateTestResult(dir, p1.id, 77L, "198.51.100.9", "DE")
-        val beforeStructuralPingWrites = SingBoxProfileRepository.pingSaveDiskWriteCount.get()
-        SingBoxProfileRepository.addProfile(
+        XrayProfileRepository.updateTestResult(dir, p1.id, 77L, "198.51.100.9", "DE")
+        val beforeStructuralPingWrites = XrayProfileRepository.pingSaveDiskWriteCount.get()
+        XrayProfileRepository.addProfile(
             dir,
             "trojan://pass@198.51.100.2:443#SecondNode"
         ).getOrThrow()
         assertTrue("Structural save must create .bak", bakFile.exists())
-        SingBoxProfileRepository.flushPendingPingSave()
-        assertEquals(beforeStructuralPingWrites, SingBoxProfileRepository.pingSaveDiskWriteCount.get())
-        assertEquals(77L, SingBoxProfileRepository.load(dir).profiles.first { it.id == p1.id }.lastPingMs)
+        XrayProfileRepository.flushPendingPingSave()
+        assertEquals(beforeStructuralPingWrites, XrayProfileRepository.pingSaveDiskWriteCount.get())
+        assertEquals(77L, XrayProfileRepository.load(dir).profiles.first { it.id == p1.id }.lastPingMs)
     }
 }

@@ -3,8 +3,8 @@ package io.aethervpn.android
 import io.aethervpn.android.core.AetherProtocol
 import io.aethervpn.android.core.ChainMode
 import io.aethervpn.android.core.PsiphonMode
-import io.aethervpn.android.core.SingBoxEngineManager
-import io.aethervpn.android.core.SingBoxProfileRepository
+import io.aethervpn.android.core.XrayEngineManager
+import io.aethervpn.android.core.XrayProfileRepository
 import io.aethervpn.android.core.SoarPhase
 import io.aethervpn.android.core.SoarProfile
 import io.aethervpn.android.core.SoarProfileStoreState
@@ -27,7 +27,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.util.concurrent.ConcurrentHashMap
 
-class VpnControlAndSingBoxOpsTest {
+class VpnControlAndXrayOpsTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -41,10 +41,10 @@ class VpnControlAndSingBoxOpsTest {
         state = state.togglePanel()
         assertTrue(state.isExpanded)
 
-        state = state.toggleSection(VpnControlSection.SINGBOX)
-        assertEquals(VpnControlSection.SINGBOX, state.openSection)
+        state = state.toggleSection(VpnControlSection.XRAY)
+        assertEquals(VpnControlSection.XRAY, state.openSection)
 
-        // Opening WARP automatically closes SINGBOX
+        // Opening WARP automatically closes XRAY
         state = state.toggleSection(VpnControlSection.WARP)
         assertEquals(VpnControlSection.WARP, state.openSection)
 
@@ -65,7 +65,7 @@ class VpnControlAndSingBoxOpsTest {
                 "WARP \u2192 Xray",
                 "Psiphon \u2192 Xray"
             ),
-            VpnControlCatalog.singBoxOptions.map { it.label }
+            VpnControlCatalog.xrayOptions.map { it.label }
         )
 
         assertEquals(
@@ -102,7 +102,7 @@ class VpnControlAndSingBoxOpsTest {
         val soarStore = SoarProfileStoreState(profiles = listOf(soarProfile), activeProfileId = "s1")
 
         val warpRoute = VpnControlCatalog.formatCollapsedRoute(
-            config = VpnConfig(singBoxEnabled = false, psiphonMode = PsiphonMode.OFF, protocol = AetherProtocol.MASQUE_H3),
+            config = VpnConfig(xrayEnabled = false, psiphonMode = PsiphonMode.OFF, protocol = AetherProtocol.MASQUE_H3),
             soarState = SoarRuntimeState(),
             soarStoreState = soarStore,
             isSoarSelected = false
@@ -111,18 +111,18 @@ class VpnControlAndSingBoxOpsTest {
         assertEquals("WARP > MASQUE (HTTP/3 QUIC)", warpRoute.text)
         assertFalse(warpRoute.text.contains("route", ignoreCase = true))
 
-        val singBoxRoute = VpnControlCatalog.formatCollapsedRoute(
-            config = VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_TO_WARP),
+        val xrayRoute = VpnControlCatalog.formatCollapsedRoute(
+            config = VpnConfig(xrayEnabled = true, chainMode = ChainMode.XRAY_TO_WARP),
             soarState = SoarRuntimeState(),
             soarStoreState = soarStore,
             isSoarSelected = false
         )
-        assertEquals(VpnControlSection.SINGBOX, singBoxRoute.section)
-        assertEquals("Xray > Xray \u2192 WARP", singBoxRoute.text)
-        assertFalse(singBoxRoute.text.contains("route", ignoreCase = true))
+        assertEquals(VpnControlSection.XRAY, xrayRoute.section)
+        assertEquals("Xray > Xray \u2192 WARP", xrayRoute.text)
+        assertFalse(xrayRoute.text.contains("route", ignoreCase = true))
 
         val psiphonRoute = VpnControlCatalog.formatCollapsedRoute(
-            config = VpnConfig(singBoxEnabled = false, psiphonMode = PsiphonMode.WARP_TO_PSIPHON),
+            config = VpnConfig(xrayEnabled = false, psiphonMode = PsiphonMode.WARP_TO_PSIPHON),
             soarState = SoarRuntimeState(),
             soarStoreState = soarStore,
             isSoarSelected = false
@@ -176,27 +176,27 @@ class VpnControlAndSingBoxOpsTest {
     }
 
     @Test
-    fun singBoxRepository_deleteProfiles_performsAtomicBatchDelete() {
-        val dir = tempFolder.newFolder("singbox_batch_delete")
-        val p1 = SingBoxProfileRepository.addProfile(
+    fun xrayRepository_deleteProfiles_performsAtomicBatchDelete() {
+        val dir = tempFolder.newFolder("xray_batch_delete")
+        val p1 = XrayProfileRepository.addProfile(
             dir,
             "vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443?security=tls#One"
         ).getOrThrow()
-        val p2 = SingBoxProfileRepository.addProfile(
+        val p2 = XrayProfileRepository.addProfile(
             dir,
             "vless://11111111-2222-3333-4444-555555555556@198.51.100.2:443?security=tls#Two"
         ).getOrThrow()
-        val p3 = SingBoxProfileRepository.addProfile(
+        val p3 = XrayProfileRepository.addProfile(
             dir,
             "trojan://pass@198.51.100.3:443#Three"
         ).getOrThrow()
 
-        val updated = SingBoxProfileRepository.deleteProfiles(dir, setOf(p1.id, p2.id))
+        val updated = XrayProfileRepository.deleteProfiles(dir, setOf(p1.id, p2.id))
         assertEquals(1, updated.profiles.size)
         assertEquals(p3.id, updated.profiles.first().id)
         assertEquals(p3.id, updated.activeProfileId)
 
-        val reloaded = SingBoxProfileRepository.load(dir)
+        val reloaded = XrayProfileRepository.load(dir)
         assertEquals(1, reloaded.profiles.size)
         assertEquals(p3.id, reloaded.profiles.first().id)
     }
@@ -221,32 +221,32 @@ class VpnControlAndSingBoxOpsTest {
     @Test
     fun cleanXrayLogLine_ignoresPreHandshakeSocksEOFOnly() {
         val eofLine = "proxy/socks: failed to read request > EOF"
-        assertEquals("", SingBoxEngineManager.cleanXrayLogLine(eofLine, socksReady = false))
-        assertEquals(eofLine, SingBoxEngineManager.cleanXrayLogLine(eofLine, socksReady = true))
+        assertEquals("", XrayEngineManager.cleanXrayLogLine(eofLine, socksReady = false))
+        assertEquals(eofLine, XrayEngineManager.cleanXrayLogLine(eofLine, socksReady = true))
         val realErr = "proxy/socks: failed to read request > connection reset by peer"
-        assertEquals(realErr, SingBoxEngineManager.cleanXrayLogLine(realErr, socksReady = false))
+        assertEquals(realErr, XrayEngineManager.cleanXrayLogLine(realErr, socksReady = false))
     }
 
     @Test
     fun cleanXrayLogLine_quietFastPathAndAnsiHandling() {
-        assertTrue(SingBoxEngineManager.isQuietLogLevel("warn"))
-        assertTrue(SingBoxEngineManager.isQuietLogLevel("warning"))
-        assertTrue(SingBoxEngineManager.isQuietLogLevel("error"))
-        assertFalse(SingBoxEngineManager.isQuietLogLevel("info"))
-        assertFalse(SingBoxEngineManager.isQuietLogLevel("debug"))
+        assertTrue(XrayEngineManager.isQuietLogLevel("warn"))
+        assertTrue(XrayEngineManager.isQuietLogLevel("warning"))
+        assertTrue(XrayEngineManager.isQuietLogLevel("error"))
+        assertFalse(XrayEngineManager.isQuietLogLevel("info"))
+        assertFalse(XrayEngineManager.isQuietLogLevel("debug"))
 
         val plain = "2026/01/01 12:00:00 [Warning] normal warning message"
-        assertEquals(plain, SingBoxEngineManager.cleanXrayLogLine(plain, socksReady = true, quietLogLevel = true))
+        assertEquals(plain, XrayEngineManager.cleanXrayLogLine(plain, socksReady = true, quietLogLevel = true))
 
         val ansi = "\u001B[33m[Warning]\u001B[0m stripped line"
-        assertEquals("[Warning] stripped line", SingBoxEngineManager.cleanXrayLogLine(ansi, socksReady = true, quietLogLevel = true))
+        assertEquals("[Warning] stripped line", XrayEngineManager.cleanXrayLogLine(ansi, socksReady = true, quietLogLevel = true))
 
         val spam = "protocol error: received DATA after END_STREAM"
-        assertEquals("", SingBoxEngineManager.cleanXrayLogLine(spam, socksReady = true, quietLogLevel = true))
+        assertEquals("", XrayEngineManager.cleanXrayLogLine(spam, socksReady = true, quietLogLevel = true))
 
         val eofLine = "proxy/socks: failed to read request > EOF"
-        assertEquals("", SingBoxEngineManager.cleanXrayLogLine(eofLine, socksReady = false, quietLogLevel = true))
-        assertEquals(eofLine, SingBoxEngineManager.cleanXrayLogLine(eofLine, socksReady = true, quietLogLevel = true))
+        assertEquals("", XrayEngineManager.cleanXrayLogLine(eofLine, socksReady = false, quietLogLevel = true))
+        assertEquals(eofLine, XrayEngineManager.cleanXrayLogLine(eofLine, socksReady = true, quietLogLevel = true))
     }
 
     @Test

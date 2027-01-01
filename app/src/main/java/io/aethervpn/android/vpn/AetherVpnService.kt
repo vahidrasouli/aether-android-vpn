@@ -22,8 +22,8 @@ import io.aethervpn.android.core.IdentityRepository
 import io.aethervpn.android.core.LanBypassPlanner
 import io.aethervpn.android.core.LiveSwitchResult
 import io.aethervpn.android.core.PsiphonMode
-import io.aethervpn.android.core.SingBoxEngineManager
-import io.aethervpn.android.core.SingBoxProfileRepository
+import io.aethervpn.android.core.XrayEngineManager
+import io.aethervpn.android.core.XrayProfileRepository
 import io.aethervpn.android.core.SoarConnectionMode
 import io.aethervpn.android.core.SoarEngineManager
 import io.aethervpn.android.core.SoarPhase
@@ -148,7 +148,7 @@ class AetherVpnService : VpnService() {
             userRequestedStop: Boolean
         ): Boolean {
             if (userRequestedStop) return false
-            if (config.singBoxEnabled) {
+            if (config.xrayEnabled) {
                 if (!config.chainMode.requiresWarp) return false
             } else if (config.psiphonMode == PsiphonMode.PSIPHON_ONLY) {
                 return false
@@ -177,7 +177,7 @@ class AetherVpnService : VpnService() {
             if (isCustomV4 || (isCustomV6 && config.ipv6Enabled)) {
                 return listOf(parsedDns)
             }
-            return if (config.isSingBoxOnlyActive) {
+            return if (config.isXrayOnlyActive) {
                 listOf(VpnConfig.DNS_IPV4_PRIMARY, "8.8.8.8")
             } else {
                 listOf(VpnConfig.DNS_IPV4_PRIMARY, VpnConfig.DNS_IPV4_SECONDARY)
@@ -304,7 +304,7 @@ class AetherVpnService : VpnService() {
     private val reconnectMutex = Mutex()
 
     private lateinit var engineManager: AetherEngineManager
-    private lateinit var singBoxManager: SingBoxEngineManager
+    private lateinit var xrayManager: XrayEngineManager
     private lateinit var soarManager: SoarEngineManager
     private lateinit var hevManager: HevTunnelManager
 
@@ -338,14 +338,14 @@ class AetherVpnService : VpnService() {
     private var userRequestedStop: Boolean = false
 
     @Volatile
-    private var lastSingBoxStartedFirst: Boolean = true
+    private var lastXrayStartedFirst: Boolean = true
 
     override fun onCreate() {
         super.onCreate()
         instanceRef = WeakReference(this)
         NotificationHelper.ensureChannel(this)
         engineManager = AetherEngineManager(filesDir)
-        singBoxManager = SingBoxEngineManager(filesDir).apply {
+        xrayManager = XrayEngineManager(filesDir).apply {
             onUnexpectedExit = { exitCode ->
                 handleUnexpectedProcessExit("xray-core", exitCode)
             }
@@ -550,20 +550,20 @@ class AetherVpnService : VpnService() {
     private suspend fun connectPipeline(isReconnect: Boolean) {
         val config = VpnConfig.load(this)
         val primaryProtocol = config.protocol
-        val activeProfile = if (config.singBoxEnabled) {
-            SingBoxProfileRepository.load(filesDir).activeProfile
+        val activeProfile = if (config.xrayEnabled) {
+            XrayProfileRepository.load(filesDir).activeProfile
         } else {
             null
         }
         DiagnosticsLog.record("Chain", ChainOrchestrator.formatTopology(config, activeProfile))
 
-        if (config.singBoxEnabled) {
-            val sbAttempt = attemptSingBoxChain(config, primaryProtocol, isReconnect)
-            if (sbAttempt.isSuccess) return
+        if (config.xrayEnabled) {
+            val xrayAttempt = attemptXrayChain(config, primaryProtocol, isReconnect)
+            if (xrayAttempt.isSuccess) return
             if (shouldFallbackToMasqueH2(config, primaryProtocol, userRequestedStop)) {
-                val firstErr = formatException(sbAttempt.exceptionOrNull())
+                val firstErr = formatException(xrayAttempt.exceptionOrNull())
                 DiagnosticsLog.record("Aether", "Chain ${config.chainMode.label} failed with ${primaryProtocol.label} ($firstErr); trying 1-shot MASQUE HTTP/2 fallback")
-                val fallbackAttempt = attemptSingBoxChain(config, AetherProtocol.MASQUE_H2, isReconnect)
+                val fallbackAttempt = attemptXrayChain(config, AetherProtocol.MASQUE_H2, isReconnect)
                 if (fallbackAttempt.isSuccess) return
                 failClosed(
                     formatException(fallbackAttempt.exceptionOrNull()),
@@ -572,7 +572,7 @@ class AetherVpnService : VpnService() {
                 return
             }
             failClosed(
-                formatException(sbAttempt.exceptionOrNull()),
+                formatException(xrayAttempt.exceptionOrNull()),
                 config.chainMode.label
             )
             return
@@ -610,24 +610,24 @@ class AetherVpnService : VpnService() {
 
     private suspend fun switchXrayProfileLive(targetProfileId: String) {
         val config = VpnConfig.load(this)
-        val storeState = SingBoxProfileRepository.load(filesDir)
+        val storeState = XrayProfileRepository.load(filesDir)
         val targetProfile = storeState.profiles.firstOrNull { it.id == targetProfileId } ?: return
         val previousProfileId = storeState.activeProfileId
         val plan = ChainOrchestrator.plan(config, targetProfile.protocol, targetProfile.rawUriOrJson)
 
         val canLiveSwitch = isCoreRunning &&
             isTunRunning &&
-            config.singBoxEnabled &&
+            config.xrayEnabled &&
             !plan.startAetherEngine &&
-            plan.singBoxUpstreamSocksPort == null &&
-            singBoxManager.activeApiPort != null &&
+            plan.xrayUpstreamSocksPort == null &&
+            xrayManager.activeApiPort != null &&
             VpnStateStore.state.value.phase == TunnelPhase.VPN_CONNECTED
 
         if (!canLiveSwitch) {
-            SingBoxProfileRepository.setActiveProfile(filesDir, targetProfileId)
+            XrayProfileRepository.setActiveProfile(filesDir, targetProfileId)
             DiagnosticsLog.record(
                 "Xray",
-                "Live switch unavailable (coreRunning=$isCoreRunning, tunRunning=$isTunRunning, apiPort=${singBoxManager.activeApiPort}, chain=${plan.chainMode.label}); falling back to full restart"
+                "Live switch unavailable (coreRunning=$isCoreRunning, tunRunning=$isTunRunning, apiPort=${xrayManager.activeApiPort}, chain=${plan.chainMode.label}); falling back to full restart"
             )
             connectPipeline(isReconnect = isCoreRunning && isTunRunning)
             return
@@ -636,9 +636,9 @@ class AetherVpnService : VpnService() {
         val prevSnapshot = VpnStateStore.state.value
         VpnStateStore.update(prevSnapshot.copy(isSwitchingProfile = true, errorMessage = null))
 
-        val effectiveDialDesync = SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, targetProfile)
+        val effectiveDialDesync = XrayProfileRepository.resolveEffectiveDialDesync(storeState, targetProfile)
         val switchRes = lifecycleMutex.withLock {
-            singBoxManager.liveSwitchOutbound(
+            xrayManager.liveSwitchOutbound(
                 context = this@AetherVpnService,
                 config = config,
                 targetProfile = targetProfile,
@@ -649,8 +649,8 @@ class AetherVpnService : VpnService() {
         when (switchRes) {
             is LiveSwitchResult.Success -> {
                 val proof = switchRes.exitProof
-                SingBoxProfileRepository.setActiveProfile(filesDir, targetProfile.id)
-                SingBoxProfileRepository.updateTestResult(
+                XrayProfileRepository.setActiveProfile(filesDir, targetProfile.id)
+                XrayProfileRepository.updateTestResult(
                     filesDir = filesDir,
                     profileId = targetProfile.id,
                     pingMs = proof.latencyMs.takeIf { it > 0L },
@@ -687,11 +687,11 @@ class AetherVpnService : VpnService() {
                         "Xray",
                         "Live switch API path failed (${switchRes.reason}); falling back to full restart"
                     )
-                    SingBoxProfileRepository.setActiveProfile(filesDir, targetProfile.id)
+                    XrayProfileRepository.setActiveProfile(filesDir, targetProfile.id)
                     connectPipeline(isReconnect = true)
                 } else {
                     if (previousProfileId != null && switchRes.keptOld) {
-                        SingBoxProfileRepository.setActiveProfile(filesDir, previousProfileId)
+                        XrayProfileRepository.setActiveProfile(filesDir, previousProfileId)
                     }
                     DiagnosticsLog.record(
                         "Xray",
@@ -709,7 +709,7 @@ class AetherVpnService : VpnService() {
         }
     }
 
-    private suspend fun attemptSingBoxChain(
+    private suspend fun attemptXrayChain(
         config: VpnConfig,
         protocol: AetherProtocol,
         isReconnect: Boolean
@@ -730,7 +730,7 @@ class AetherVpnService : VpnService() {
                 return@withLock Result.failure(IllegalStateException("No internet connection available"))
             }
 
-            val activeProfile = SingBoxProfileRepository.load(filesDir).activeProfile
+            val activeProfile = XrayProfileRepository.load(filesDir).activeProfile
                 ?: return@withLock Result.failure(
                     IllegalStateException("No Xray profile selected. Add or select a profile in Xray Profiles.")
                 )
@@ -775,23 +775,23 @@ class AetherVpnService : VpnService() {
             isCoreRunning = false
             isTunRunning = false
 
-            lastSingBoxStartedFirst = plan.startSingBoxFirst
+            lastXrayStartedFirst = plan.startXrayFirst
             val protector = SocketProtectorCallback { fd -> protect(fd) }
 
-            if (plan.startSingBoxFirst) {
+            if (plan.startXrayFirst) {
                 syncUnderlyingNetworkContextForStartup()
                 // Upstream Xray starts first on 127.0.0.1:1825
-                val sbResult = singBoxManager.start(
+                val xrayResult = xrayManager.start(
                     context = this@AetherVpnService,
                     config = config,
                     rawUriOrJson = activeProfile.rawUriOrJson,
-                    listenPort = VpnConfig.SING_BOX_SOCKS_PORT,
+                    listenPort = VpnConfig.XRAY_SOCKS_PORT,
                     upstreamSocksPort = null,
                     enableApi = !plan.startAetherEngine
                 )
-                if (sbResult.isFailure) {
+                if (xrayResult.isFailure) {
                     return@withLock Result.failure(
-                        sbResult.exceptionOrNull() ?: IllegalStateException("Xray core failed")
+                        xrayResult.exceptionOrNull() ?: IllegalStateException("Xray core failed")
                     )
                 }
 
@@ -804,7 +804,7 @@ class AetherVpnService : VpnService() {
                         psiphonBinaryPath = psiphonBin
                     )
                     if (engineResult.isFailure) {
-                        singBoxManager.stop()
+                        xrayManager.stop()
                         return@withLock Result.failure(
                             engineResult.exceptionOrNull() ?: IllegalStateException("Aether engine failed")
                         )
@@ -828,18 +828,18 @@ class AetherVpnService : VpnService() {
 
                 syncUnderlyingNetworkContextForStartup()
                 // Downstream Xray starts after upstream SOCKS5 is ready, with detour -> upstream-socks
-                val sbResult = singBoxManager.start(
+                val xrayResult = xrayManager.start(
                     context = this@AetherVpnService,
                     config = config,
                     rawUriOrJson = activeProfile.rawUriOrJson,
-                    listenPort = VpnConfig.SING_BOX_SOCKS_PORT,
-                    upstreamSocksPort = plan.singBoxUpstreamSocksPort,
+                    listenPort = VpnConfig.XRAY_SOCKS_PORT,
+                    upstreamSocksPort = plan.xrayUpstreamSocksPort,
                     enableApi = false
                 )
-                if (sbResult.isFailure) {
+                if (xrayResult.isFailure) {
                     engineManager.stop()
                     return@withLock Result.failure(
-                        sbResult.exceptionOrNull() ?: IllegalStateException("Xray core failed")
+                        xrayResult.exceptionOrNull() ?: IllegalStateException("Xray core failed")
                     )
                 }
             }
@@ -934,7 +934,7 @@ class AetherVpnService : VpnService() {
             // Persist exit-IP proof onto the active profile card.
             if (verified.publicIp.isNotBlank()) {
                 runCatching {
-                    SingBoxProfileRepository.updateTestResult(
+                    XrayProfileRepository.updateTestResult(
                         filesDir = filesDir,
                         profileId = activeProfile.id,
                         pingMs = verified.latencyMs.takeIf { it > 0L },
@@ -1016,7 +1016,7 @@ class AetherVpnService : VpnService() {
             closeTun()
             stopUpstreamWatchdog()
             engineManager.stop()
-            singBoxManager.stop()
+            xrayManager.stop()
             isCoreRunning = false
             isTunRunning = false
 
@@ -1177,8 +1177,8 @@ class AetherVpnService : VpnService() {
                 )
             )
             stopEnginesInReverseOrder()
-            if (config.singBoxEnabled) {
-                val activeProfile = SingBoxProfileRepository.load(filesDir).activeProfile
+            if (config.xrayEnabled) {
+                val activeProfile = XrayProfileRepository.load(filesDir).activeProfile
                 if (activeProfile == null) {
                     val msg = "No Xray profile selected"
                     DiagnosticsLog.record("Xray", msg)
@@ -1212,19 +1212,19 @@ class AetherVpnService : VpnService() {
                     }
                     bin.absolutePath
                 } else null
-                lastSingBoxStartedFirst = plan.startSingBoxFirst
+                lastXrayStartedFirst = plan.startXrayFirst
                 val protector = SocketProtectorCallback { fd -> protect(fd) }
-                val chainError: Throwable? = if (plan.startSingBoxFirst) {
+                val chainError: Throwable? = if (plan.startXrayFirst) {
                     syncUnderlyingNetworkContextForStartup()
-                    val sbRes = singBoxManager.start(
+                    val xrayRes = xrayManager.start(
                         context = this@AetherVpnService,
                         config = config,
                         rawUriOrJson = activeProfile.rawUriOrJson,
-                        listenPort = VpnConfig.SING_BOX_SOCKS_PORT,
+                        listenPort = VpnConfig.XRAY_SOCKS_PORT,
                         upstreamSocksPort = null
                     )
-                    if (sbRes.isFailure) {
-                        sbRes.exceptionOrNull()
+                    if (xrayRes.isFailure) {
+                        xrayRes.exceptionOrNull()
                     } else if (plan.startAetherEngine && plan.aetherEffectiveConfig != null) {
                         engineManager.start(
                             config = plan.aetherEffectiveConfig,
@@ -1244,12 +1244,12 @@ class AetherVpnService : VpnService() {
                         engRes.exceptionOrNull()
                     } else {
                         syncUnderlyingNetworkContextForStartup()
-                        singBoxManager.start(
+                        xrayManager.start(
                             context = this@AetherVpnService,
                             config = config,
                             rawUriOrJson = activeProfile.rawUriOrJson,
-                            listenPort = VpnConfig.SING_BOX_SOCKS_PORT,
-                            upstreamSocksPort = plan.singBoxUpstreamSocksPort
+                            listenPort = VpnConfig.XRAY_SOCKS_PORT,
+                            upstreamSocksPort = plan.xrayUpstreamSocksPort
                         ).exceptionOrNull()
                     }
                 }
@@ -1511,7 +1511,7 @@ class AetherVpnService : VpnService() {
             if (!dnsAdded) {
                 builder.addDnsServer(VpnConfig.DNS_IPV4_PRIMARY)
                 builder.addDnsServer(
-                    if (config.isSingBoxOnlyActive) "8.8.8.8" else VpnConfig.DNS_IPV4_SECONDARY
+                    if (config.isXrayOnlyActive) "8.8.8.8" else VpnConfig.DNS_IPV4_SECONDARY
                 )
             }
         }
@@ -1762,12 +1762,12 @@ class AetherVpnService : VpnService() {
             activeNetworkIface = iface
             activeNetworkType = netType
             val epoch = if (changed) netEpoch.incrementAndGet() else netEpoch.get()
-            SingBoxEngineManager.updateNetworkContext(iface, netType, epoch)
+            XrayEngineManager.updateNetworkContext(iface, netType, epoch)
         } else {
             activeNetworkId = -1L
             activeNetworkIface = ""
             activeNetworkType = ""
-            SingBoxEngineManager.updateNetworkContext("", "", netEpoch.get())
+            XrayEngineManager.updateNetworkContext("", "", netEpoch.get())
         }
     }
 
@@ -1823,9 +1823,9 @@ class AetherVpnService : VpnService() {
             activeNetworkIface = initIface
             activeNetworkType = initType
             val epoch = netEpoch.incrementAndGet()
-            SingBoxEngineManager.updateNetworkContext(initIface, initType, epoch)
+            XrayEngineManager.updateNetworkContext(initIface, initType, epoch)
         } else {
-            SingBoxEngineManager.updateNetworkContext("", "", netEpoch.get())
+            XrayEngineManager.updateNetworkContext("", "", netEpoch.get())
         }
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -1844,7 +1844,7 @@ class AetherVpnService : VpnService() {
                     activeNetworkIface = iface
                     activeNetworkType = netType
                     val epoch = netEpoch.incrementAndGet()
-                    SingBoxEngineManager.updateNetworkContext(iface, netType, epoch)
+                    XrayEngineManager.updateNetworkContext(iface, netType, epoch)
                     return
                 }
                 val recoveringFromLoss = networkLostDuringSession
@@ -1859,7 +1859,7 @@ class AetherVpnService : VpnService() {
                     activeNetworkIface = iface
                     activeNetworkType = netType
                     val epoch = netEpoch.incrementAndGet()
-                    SingBoxEngineManager.updateNetworkContext(iface, netType, epoch)
+                    XrayEngineManager.updateNetworkContext(iface, netType, epoch)
 
                     // Cancel any pending debounce/in-flight reconnect before starting a new stability window.
                     val gen = reconnectGen.incrementAndGet()
@@ -1921,7 +1921,7 @@ class AetherVpnService : VpnService() {
                 ) {
                     activeNetworkIface = iface.ifEmpty { activeNetworkIface }
                     activeNetworkType = netType.ifEmpty { activeNetworkType }
-                    SingBoxEngineManager.updateNetworkContext(activeNetworkIface, activeNetworkType, netEpoch.get())
+                    XrayEngineManager.updateNetworkContext(activeNetworkIface, activeNetworkType, netEpoch.get())
                 }
             }
 
@@ -1936,7 +1936,7 @@ class AetherVpnService : VpnService() {
                         activeNetworkType = fbType
                         runCatching { setUnderlyingNetworks(arrayOf(fallbackNet)) }
                         val epoch = netEpoch.incrementAndGet()
-                        SingBoxEngineManager.updateNetworkContext(fbIface, fbType, epoch)
+                        XrayEngineManager.updateNetworkContext(fbIface, fbType, epoch)
                         return
                     }
                     activeNetworkId = -1L
@@ -1947,7 +1947,7 @@ class AetherVpnService : VpnService() {
                     reconnectJob?.cancel()
                     reconnectGen.incrementAndGet()
                     val epoch = netEpoch.incrementAndGet()
-                    SingBoxEngineManager.updateNetworkContext("", "", epoch)
+                    XrayEngineManager.updateNetworkContext("", "", epoch)
                     runCatching { setUnderlyingNetworks(null) }
                     DiagnosticsLog.onNetworkLost()
                     VpnStateStore.update(
@@ -2013,7 +2013,7 @@ class AetherVpnService : VpnService() {
         activeNetworkId = -1L
         activeNetworkIface = ""
         activeNetworkType = ""
-        SingBoxEngineManager.updateNetworkContext("", "", netEpoch.get())
+        XrayEngineManager.updateNetworkContext("", "", netEpoch.get())
         networkLostDuringSession = false
         reconnectDebounceJob?.cancel()
         reconnectDebounceJob = null
@@ -2083,7 +2083,7 @@ class AetherVpnService : VpnService() {
             engineStoppers = listOf(
                 { hevManager.stop() },
                 { engineManager.stop() },
-                { singBoxManager.stop() },
+                { xrayManager.stop() },
                 { soarManager.stop() }
             )
         )
@@ -2093,13 +2093,13 @@ class AetherVpnService : VpnService() {
 
     private fun stopEnginesInReverseOrder() {
         soarManager.stop()
-        if (lastSingBoxStartedFirst) {
+        if (lastXrayStartedFirst) {
             // Xray was upstream, Aether was downstream -> stop downstream Aether first
             engineManager.stop()
-            singBoxManager.stop()
+            xrayManager.stop()
         } else {
             // Aether was upstream, Xray was downstream -> stop downstream Xray first
-            singBoxManager.stop()
+            xrayManager.stop()
             engineManager.stop()
         }
     }

@@ -1,7 +1,7 @@
 package io.aethervpn.android.core
 
 enum class VpnControlSection {
-    SINGBOX,
+    XRAY,
     PSIPHON,
     WARP,
     SOAR
@@ -35,14 +35,14 @@ data class VpnControlAccordionState(
 
 object VpnControlCatalog {
 
-    val singBoxOptions: List<VpnControlOption<ChainMode>> = listOf(
-        VpnControlOption(ChainMode.SINGBOX_ONLY, "Xray Only"),
-        VpnControlOption(ChainMode.SINGBOX_TO_WARP, "Xray \u2192 WARP"),
-        VpnControlOption(ChainMode.SINGBOX_TO_PSIPHON, "Xray \u2192 Psiphon"),
-        VpnControlOption(ChainMode.SINGBOX_TO_WARP_TO_PSIPHON, "Xray \u2192 WARP \u2192 Psiphon"),
-        VpnControlOption(ChainMode.SINGBOX_TO_PSIPHON_TO_WARP, "Xray \u2192 Psiphon \u2192 WARP"),
-        VpnControlOption(ChainMode.WARP_TO_SINGBOX, "WARP \u2192 Xray"),
-        VpnControlOption(ChainMode.PSIPHON_TO_SINGBOX, "Psiphon \u2192 Xray")
+    val xrayOptions: List<VpnControlOption<ChainMode>> = listOf(
+        VpnControlOption(ChainMode.XRAY_ONLY, "Xray Only"),
+        VpnControlOption(ChainMode.XRAY_TO_WARP, "Xray \u2192 WARP"),
+        VpnControlOption(ChainMode.XRAY_TO_PSIPHON, "Xray \u2192 Psiphon"),
+        VpnControlOption(ChainMode.XRAY_TO_WARP_TO_PSIPHON, "Xray \u2192 WARP \u2192 Psiphon"),
+        VpnControlOption(ChainMode.XRAY_TO_PSIPHON_TO_WARP, "Xray \u2192 Psiphon \u2192 WARP"),
+        VpnControlOption(ChainMode.WARP_TO_XRAY, "WARP \u2192 Xray"),
+        VpnControlOption(ChainMode.PSIPHON_TO_XRAY, "Psiphon \u2192 Xray")
     )
 
     val psiphonOptions: List<VpnControlOption<PsiphonMode>> = listOf(
@@ -90,11 +90,11 @@ object VpnControlCatalog {
                     text = "SOAR > $soarName"
                 )
             }
-            config.singBoxEnabled -> {
-                val label = singBoxOptions.firstOrNull { it.value == config.chainMode }?.label
+            config.xrayEnabled -> {
+                val label = xrayOptions.firstOrNull { it.value == config.chainMode }?.label
                     ?: config.chainMode.label
                 VpnControlCollapsedRoute(
-                    section = VpnControlSection.SINGBOX,
+                    section = VpnControlSection.XRAY,
                     text = "Xray > $label"
                 )
             }
@@ -117,24 +117,24 @@ object VpnControlCatalog {
         }
     }
 
-    fun applySingBoxChain(base: VpnConfig, chainMode: ChainMode): VpnConfig =
+    fun applyXrayChain(base: VpnConfig, chainMode: ChainMode): VpnConfig =
         base.copy(
-            singBoxEnabled = true,
-            singBoxOnly = (chainMode == ChainMode.SINGBOX_ONLY),
+            xrayEnabled = true,
+            xrayOnly = (chainMode == ChainMode.XRAY_ONLY),
             chainMode = chainMode
         )
 
     fun applyPsiphonMode(base: VpnConfig, psiphonMode: PsiphonMode): VpnConfig =
         base.copy(
-            singBoxEnabled = false,
-            singBoxOnly = false,
+            xrayEnabled = false,
+            xrayOnly = false,
             psiphonMode = psiphonMode
         )
 
     fun applyWarpProtocol(base: VpnConfig, protocol: AetherProtocol): VpnConfig =
         base.copy(
-            singBoxEnabled = false,
-            singBoxOnly = false,
+            xrayEnabled = false,
+            xrayOnly = false,
             psiphonMode = PsiphonMode.OFF,
             protocol = protocol
         )

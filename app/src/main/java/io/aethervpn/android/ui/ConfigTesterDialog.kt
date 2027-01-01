@@ -18,10 +18,10 @@ import io.aethervpn.android.core.ConfigTesterRunner
 import io.aethervpn.android.core.DefaultTesterProbeDriver
 import io.aethervpn.android.core.PersistentXrayApiClient
 import io.aethervpn.android.core.ProcessTesterHostLifecycle
-import io.aethervpn.android.core.SingBoxEngineManager
-import io.aethervpn.android.core.SingBoxProfile
-import io.aethervpn.android.core.SingBoxProfileRepository
-import io.aethervpn.android.core.SingBoxProfileStoreState
+import io.aethervpn.android.core.XrayEngineManager
+import io.aethervpn.android.core.XrayProfile
+import io.aethervpn.android.core.XrayProfileRepository
+import io.aethervpn.android.core.XrayProfileStoreState
 import io.aethervpn.android.core.TesterEstimate
 import io.aethervpn.android.core.TesterOptions
 import io.aethervpn.android.core.TesterProgress
@@ -53,8 +53,8 @@ object ConfigTesterDialog {
         context: Context,
         scope: LifecycleCoroutineScope,
         cardLabel: String,
-        profiles: List<SingBoxProfile>,
-        storeState: SingBoxProfileStoreState,
+        profiles: List<XrayProfile>,
+        storeState: XrayProfileStoreState,
         config: VpnConfig,
         onSelectProfile: (TesterResult) -> Unit,
         onCompleted: (List<TesterResult>) -> Unit = {}
@@ -74,9 +74,9 @@ object ConfigTesterDialog {
             speedMaxBytes = TesterOptions.DEFAULT_SPEED_MAX_BYTES,
             stage2TotalMaxBytes = TesterOptions.DEFAULT_STAGE2_TOTAL_MAX_BYTES,
             speedSamples = TesterOptions.DEFAULT_SPEED_SAMPLES,
-            testUrl = config.effectiveSbSpeedTestUrl(),
-            speedTestUrl = config.effectiveSbSpeedTestUrl(),
-            logLevel = config.sbLogLevel,
+            testUrl = config.effectiveXraySpeedTestUrl(),
+            speedTestUrl = config.effectiveXraySpeedTestUrl(),
+            logLevel = config.xrayLogLevel,
             dpiTuning = config.dpiEvasionTuningParams()
         )
 
@@ -162,7 +162,7 @@ object ConfigTesterDialog {
             refreshSummaryAndEstimate()
             if (fromUser) {
                 scope.launch(Dispatchers.IO) {
-                    SingBoxProfileRepository.setTesterWorkers(context.filesDir, clamped)
+                    XrayProfileRepository.setTesterWorkers(context.filesDir, clamped)
                 }
             }
         }
@@ -184,7 +184,7 @@ object ConfigTesterDialog {
             selectedGcPercent = nextGc
             refreshSummaryAndEstimate()
             scope.launch(Dispatchers.IO) {
-                SingBoxProfileRepository.setTesterGcPercent(context.filesDir, nextGc)
+                XrayProfileRepository.setTesterGcPercent(context.filesDir, nextGc)
             }
         }
         refreshSummaryAndEstimate()
@@ -230,7 +230,7 @@ object ConfigTesterDialog {
                 binding.tvTesterBestName.text = bestAlive.name
                 val metricParts = buildList {
                     bestAlive.latencyMs?.let { add("${it}ms") }
-                    bestAlive.medianSpeedKbps?.let { add(SingBoxEngineManager.formatSpeedRate(it)) }
+                    bestAlive.medianSpeedKbps?.let { add(XrayEngineManager.formatSpeedRate(it)) }
                 }
                 binding.tvTesterBestMetric.text = metricParts.joinToString(" • ").ifEmpty { "alive" }
                 binding.layoutTesterBestPinned.setOnClickListener {
@@ -308,7 +308,7 @@ object ConfigTesterDialog {
 
         binding.btnTesterStart.setOnClickListener {
             if (testerJob?.isActive == true) return@setOnClickListener
-            val xrayBin = SingBoxEngineManager.findXrayBinary(context)
+            val xrayBin = XrayEngineManager.findXrayBinary(context)
             if (xrayBin == null) {
                 binding.tvTesterStageBadge.text = "ERROR"
                 binding.tvTesterProgressDetail.visibility = View.VISIBLE
@@ -528,7 +528,7 @@ object ConfigTesterDialog {
                             tvScore.text = String.format(Locale.US, "%.0f", item.compositeScore)
                             tvScore.setTextColor(ContextCompat.getColor(ctx, R.color.accent_primary))
                             tvSpeed.text = item.medianSpeedKbps?.let {
-                                SingBoxEngineManager.formatSpeedRate(it)
+                                XrayEngineManager.formatSpeedRate(it)
                             } ?: if (item.rowState == TesterRowState.ALIVE) "alive" else "liveness"
                             itemView.alpha = 1f
                             itemView.isEnabled = true

@@ -67,7 +67,7 @@ object LogFormatter {
         val colorTimestamp = ContextCompat.getColor(context, R.color.log_timestamp)
         val colorTagAether = ContextCompat.getColor(context, R.color.log_tag_aether)
         val colorTagPsiphon = ContextCompat.getColor(context, R.color.log_tag_psiphon)
-        val colorTagXray = ContextCompat.getColor(context, R.color.log_tag_singbox)
+        val colorTagXray = ContextCompat.getColor(context, R.color.log_tag_xray)
         val colorTagTunnel = ContextCompat.getColor(context, R.color.log_tag_tunnel)
         val colorTagSystem = ContextCompat.getColor(context, R.color.log_tag_system)
         val colorTagOther = ContextCompat.getColor(context, R.color.log_tag_other)

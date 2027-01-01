@@ -8,7 +8,7 @@ import io.aethervpn.android.core.HomeTelemetry
 import io.aethervpn.android.core.PsiphonMode
 import io.aethervpn.android.core.QuickSwitchMode
 import io.aethervpn.android.core.RoutePipelineFormatter
-import io.aethervpn.android.core.SingBoxProfile
+import io.aethervpn.android.core.XrayProfile
 import io.aethervpn.android.core.SoarPhase
 import io.aethervpn.android.core.SoarRuntimeState
 import io.aethervpn.android.core.TunnelPhase
@@ -28,7 +28,7 @@ class HomeTelemetryTest {
 
     @Test
     fun routePipeline_formatsWarpMode() {
-        val cfg = VpnConfig(singBoxEnabled = false, psiphonMode = PsiphonMode.OFF)
+        val cfg = VpnConfig(xrayEnabled = false, psiphonMode = PsiphonMode.OFF)
         val line = RoutePipelineFormatter.format(
             config = cfg,
             activeProfile = null,
@@ -39,9 +39,9 @@ class HomeTelemetryTest {
     }
 
     @Test
-    fun routePipeline_formatsWarpToSingBoxWithProfile() {
-        val cfg = VpnConfig(singBoxEnabled = true, chainMode = ChainMode.WARP_TO_SINGBOX)
-        val profile = SingBoxProfile(
+    fun routePipeline_formatsWarpToXrayWithProfile() {
+        val cfg = VpnConfig(xrayEnabled = true, chainMode = ChainMode.WARP_TO_XRAY)
+        val profile = XrayProfile(
             id = "p1",
             name = "HK 07",
             protocol = "hysteria2",
@@ -75,7 +75,7 @@ class HomeTelemetryTest {
 
     @Test
     fun routePipeline_formatsPsiphonMode() {
-        val cfg = VpnConfig(singBoxEnabled = false, psiphonMode = PsiphonMode.PSIPHON_ONLY)
+        val cfg = VpnConfig(xrayEnabled = false, psiphonMode = PsiphonMode.PSIPHON_ONLY)
         val line = RoutePipelineFormatter.format(
             config = cfg,
             activeProfile = null,
@@ -175,9 +175,9 @@ class HomeTelemetryTest {
         val warp = QuickSwitchMode.applyToConfig(base, QuickSwitchMode.WARP)
         assertEquals(QuickSwitchMode.WARP, QuickSwitchMode.fromConfig(warp, isSoarSelected = false))
 
-        val warpSb = QuickSwitchMode.applyToConfig(base, QuickSwitchMode.WARP_TO_SINGBOX)
-        assertEquals(QuickSwitchMode.WARP_TO_SINGBOX, QuickSwitchMode.fromConfig(warpSb, isSoarSelected = false))
-        assertEquals(ChainMode.WARP_TO_SINGBOX, warpSb.chainMode)
+        val warpSb = QuickSwitchMode.applyToConfig(base, QuickSwitchMode.WARP_TO_XRAY)
+        assertEquals(QuickSwitchMode.WARP_TO_XRAY, QuickSwitchMode.fromConfig(warpSb, isSoarSelected = false))
+        assertEquals(ChainMode.WARP_TO_XRAY, warpSb.chainMode)
 
         val psiphon = QuickSwitchMode.applyToConfig(base, QuickSwitchMode.PSIPHON)
         assertEquals(QuickSwitchMode.PSIPHON, QuickSwitchMode.fromConfig(psiphon, isSoarSelected = false))
@@ -188,7 +188,7 @@ class HomeTelemetryTest {
 
     @Test
     fun tileStateMapper_mapsActiveInactiveUnavailable() {
-        val cfg = VpnConfig(singBoxEnabled = false, psiphonMode = PsiphonMode.OFF)
+        val cfg = VpnConfig(xrayEnabled = false, psiphonMode = PsiphonMode.OFF)
         val active = TileStateMapper.map(
             TunnelSnapshot(phase = TunnelPhase.VPN_CONNECTED, tunActive = true),
             SoarRuntimeState(),

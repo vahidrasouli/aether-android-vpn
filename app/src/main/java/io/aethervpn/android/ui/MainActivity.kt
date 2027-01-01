@@ -92,9 +92,9 @@ import io.aethervpn.android.core.ProxyTestResult
 import io.aethervpn.android.core.PsiphonMode
 import io.aethervpn.android.core.ReleaseInfo
 import io.aethervpn.android.core.RoutePipelineFormatter
-import io.aethervpn.android.core.SingBoxEngineManager
-import io.aethervpn.android.core.SingBoxProfile
-import io.aethervpn.android.core.SingBoxProfileRepository
+import io.aethervpn.android.core.XrayEngineManager
+import io.aethervpn.android.core.XrayProfile
+import io.aethervpn.android.core.XrayProfileRepository
 import io.aethervpn.android.core.PsiphonProtocol
 import io.aethervpn.android.core.ScanMode
 import io.aethervpn.android.core.SoarEngineManager
@@ -194,7 +194,7 @@ class MainActivity : AppCompatActivity() {
     private var cachedConfig: VpnConfig? = null
 
     @Volatile
-    private var cachedActiveSingBoxProfile: SingBoxProfile? = null
+    private var cachedActiveXrayProfile: XrayProfile? = null
 
     @Volatile
     private var cachedSoarStoreState: SoarProfileStoreState = SoarProfileStoreState()
@@ -323,12 +323,12 @@ class MainActivity : AppCompatActivity() {
                     }
                     Triple(
                         VpnConfig.load(this@MainActivity),
-                        SingBoxProfileRepository.load(filesDir).activeProfile,
+                        XrayProfileRepository.load(filesDir).activeProfile,
                         SoarProfileStore.load(filesDir)
                     )
                 }
                 cachedConfig = cfg
-                cachedActiveSingBoxProfile = activeProfile
+                cachedActiveXrayProfile = activeProfile
                 cachedSoarStoreState = soarStore
                 initialLoadCompleted = true
                 loadConfigIntoUi(cfg)
@@ -358,17 +358,17 @@ class MainActivity : AppCompatActivity() {
             val (cfg, activeProfile, soarStore) = withContext(Dispatchers.IO) {
                 Triple(
                     VpnConfig.load(this@MainActivity),
-                    SingBoxProfileRepository.load(filesDir).activeProfile,
+                    XrayProfileRepository.load(filesDir).activeProfile,
                     SoarProfileStore.load(filesDir)
                 )
             }
-            cachedActiveSingBoxProfile = activeProfile
+            cachedActiveXrayProfile = activeProfile
             cachedSoarStoreState = soarStore
             if (cfg != cachedConfig) {
                 cachedConfig = cfg
                 loadConfigIntoUi(cfg)
             } else {
-                refreshSingBoxSummary(cfg, activeProfile)
+                refreshXraySummary(cfg, activeProfile)
                 updateHomeBadges(cfg, activeProfile)
                 renderRoutePipeline(cfg, activeProfile)
             }
@@ -569,7 +569,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupVpnControlAccordion() {
         binding.rowRouteSelector.setOnClickListener { toggleVpnControlPanel() }
-        binding.headerVpnSingBox.setOnClickListener { toggleVpnControlSection(VpnControlSection.SINGBOX) }
+        binding.headerVpnXray.setOnClickListener { toggleVpnControlSection(VpnControlSection.XRAY) }
         binding.headerVpnPsiphon.setOnClickListener { toggleVpnControlSection(VpnControlSection.PSIPHON) }
         binding.headerVpnWarp.setOnClickListener { toggleVpnControlSection(VpnControlSection.WARP) }
         binding.headerVpnSoar.setOnClickListener { toggleVpnControlSection(VpnControlSection.SOAR) }
@@ -776,17 +776,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildSessionMetadata(): DiagnosticSessionMetadata {
         val cfg = VpnConfig.load(this)
-        val store = io.aethervpn.android.core.SingBoxProfileRepository.load(filesDir)
+        val store = io.aethervpn.android.core.XrayProfileRepository.load(filesDir)
         val activeProfile = store.activeProfile
-        val desync = io.aethervpn.android.core.SingBoxProfileRepository.resolveEffectiveDialDesync(store, activeProfile)
+        val desync = io.aethervpn.android.core.XrayProfileRepository.resolveEffectiveDialDesync(store, activeProfile)
 
         val coreName = when {
-            cfg.singBoxEnabled && cfg.singBoxOnly -> "xray"
-            cfg.singBoxEnabled -> "hybrid"
+            cfg.xrayEnabled && cfg.xrayOnly -> "xray"
+            cfg.xrayEnabled -> "hybrid"
             else -> "aether"
         }
         val outboundProto = activeProfile?.let {
-            io.aethervpn.android.core.SingBoxConfigParser.formatOutboundDescriptor(it.rawUriOrJson, it.protocol)
+            io.aethervpn.android.core.XrayConfigParser.formatOutboundDescriptor(it.rawUriOrJson, it.protocol)
         } ?: cfg.protocol.label
         val chain = io.aethervpn.android.core.ChainOrchestrator.formatTopology(cfg, activeProfile)
 
@@ -938,7 +938,7 @@ class MainActivity : AppCompatActivity() {
             if (isBindingUi) return@setOnCheckedStateChangeListener
             val preset = when (checkedIds.firstOrNull()) {
                 R.id.chipPresetV2rayNg -> UpstreamProxyPreset.V2RAYNG
-                R.id.chipPresetSingbox -> UpstreamProxyPreset.SINGBOX_CLASH
+                R.id.chipPresetXray -> UpstreamProxyPreset.XRAY_CLASH
                 else -> UpstreamProxyPreset.CUSTOM
             }
             if (preset != UpstreamProxyPreset.CUSTOM) {
@@ -1042,7 +1042,7 @@ class MainActivity : AppCompatActivity() {
 
         val presetId = when (structured.detectedPreset()) {
             UpstreamProxyPreset.V2RAYNG -> R.id.chipPresetV2rayNg
-            UpstreamProxyPreset.SINGBOX_CLASH -> R.id.chipPresetSingbox
+            UpstreamProxyPreset.XRAY_CLASH -> R.id.chipPresetXray
             UpstreamProxyPreset.CUSTOM -> R.id.chipPresetCustom
         }
         if (sb.chipGroupUpstreamPreset.checkedChipId != presetId) {
@@ -1131,14 +1131,14 @@ class MainActivity : AppCompatActivity() {
             masqueSni = sb.etMasqueSni.text.toString().trim(),
             echEnabled = sb.switchEch.isChecked,
             tlsVerify = sb.switchTlsVerify.isChecked,
-            singBoxEnabled = sb.switchSingBoxEnabled.isChecked,
+            xrayEnabled = sb.switchXrayEnabled.isChecked,
             chainMode = ChainMode.entries[
                 sb.spinnerChainMode.selectedItemPosition.coerceIn(0, ChainMode.entries.lastIndex)
             ],
-            singBoxOnly = if (sb.switchSingBoxEnabled.isChecked) {
+            xrayOnly = if (sb.switchXrayEnabled.isChecked) {
                 ChainMode.entries[
                     sb.spinnerChainMode.selectedItemPosition.coerceIn(0, ChainMode.entries.lastIndex)
-                ] == ChainMode.SINGBOX_ONLY
+                ] == ChainMode.XRAY_ONLY
             } else {
                 false
             },
@@ -1201,9 +1201,9 @@ class MainActivity : AppCompatActivity() {
         val sb = settingsBinding ?: return
         isBindingUi = true
         try {
-            sb.switchSingBoxEnabled.isChecked = cfg.singBoxEnabled
+            sb.switchXrayEnabled.isChecked = cfg.xrayEnabled
             sb.spinnerChainMode.setSelection(cfg.chainMode.ordinal, false)
-            refreshSingBoxSummary(cfg)
+            refreshXraySummary(cfg)
             sb.tvEngineLabSummary.text =
                 "${cfg.detectEngineLabPreset().label} • ${cfg.aetherMaxClients} clients • ${cfg.tunMtu} MTU"
 
@@ -1326,34 +1326,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun refreshSingBoxSummary(
+    private fun refreshXraySummary(
         cfg: VpnConfig,
-        activeProfile: SingBoxProfile? = cachedActiveSingBoxProfile
+        activeProfile: XrayProfile? = cachedActiveXrayProfile
     ) {
         val sb = settingsBinding ?: return
-        sb.layoutSingBoxChain.visibility = if (cfg.singBoxEnabled) View.VISIBLE else View.GONE
+        sb.layoutXrayChain.visibility = if (cfg.xrayEnabled) View.VISIBLE else View.GONE
         sb.tvChainModeDetail.text = cfg.chainMode.description
         updateSpeedCompareButtonVisibility(cfg)
         val summary = when {
-            !cfg.singBoxEnabled -> "OFF • Zero overhead (tap to manage profiles)"
+            !cfg.xrayEnabled -> "OFF • Zero overhead (tap to manage profiles)"
             activeProfile != null ->
                 "ON • ${cfg.chainMode.label} • ${activeProfile.protocol}: ${activeProfile.name}"
             else ->
                 "ON • ${cfg.chainMode.label} • No profile selected"
         }
-        sb.tvSingBoxSummary.text = summary
+        sb.tvXraySummary.text = summary
     }
 
     private fun updateHomeBadges(
         cfg: VpnConfig,
-        activeProfile: SingBoxProfile? = cachedActiveSingBoxProfile
+        activeProfile: XrayProfile? = cachedActiveXrayProfile
     ) {
         renderRoutePipeline(cfg, activeProfile)
     }
 
     private fun renderRoutePipeline(
         cfg: VpnConfig? = cachedConfig,
-        activeProfile: SingBoxProfile? = cachedActiveSingBoxProfile
+        activeProfile: XrayProfile? = cachedActiveXrayProfile
     ) {
         val soarState = SoarStateStore.state.value
         val badge = VpnControlCatalog.resolveStatusBadge(VpnStateStore.state.value, soarState)
@@ -1382,7 +1382,7 @@ class MainActivity : AppCompatActivity() {
         )
         binding.tvVpnControlRoute.text = collapsed.text
         val (iconRes, iconTint) = when (collapsed.section) {
-            VpnControlSection.SINGBOX -> R.drawable.ic_singbox_boxes_24 to "#8DD8FF"
+            VpnControlSection.XRAY -> R.drawable.ic_xray_boxes_24 to "#8DD8FF"
             VpnControlSection.PSIPHON -> R.drawable.ic_vpn_shield_24 to "#C2A6FF"
             VpnControlSection.WARP -> R.drawable.ic_cloud_24 to "#8DD8FF"
             VpnControlSection.SOAR -> R.drawable.ic_soar_orbit_24 to "#C2A6FF"
@@ -1399,10 +1399,10 @@ class MainActivity : AppCompatActivity() {
 
         val open = vpnControlState.openSection
         updateAccordionSectionUi(
-            section = VpnControlSection.SINGBOX,
-            isOpen = open == VpnControlSection.SINGBOX,
-            chevron = binding.ivChevronSingBox,
-            container = binding.listVpnSingBox,
+            section = VpnControlSection.XRAY,
+            isOpen = open == VpnControlSection.XRAY,
+            chevron = binding.ivChevronXray,
+            container = binding.listVpnXray,
             cfg = cfg
         )
         updateAccordionSectionUi(
@@ -1442,14 +1442,14 @@ class MainActivity : AppCompatActivity() {
         val resolvedCfg = cfg ?: return
         container.removeAllViews()
         when (section) {
-            VpnControlSection.SINGBOX -> {
-                VpnControlCatalog.singBoxOptions.forEach { opt ->
+            VpnControlSection.XRAY -> {
+                VpnControlCatalog.xrayOptions.forEach { opt ->
                     val selected = !isSoarQuickSelected &&
-                        resolvedCfg.singBoxEnabled &&
+                        resolvedCfg.xrayEnabled &&
                         resolvedCfg.chainMode == opt.value
                     container.addView(
                         buildVpnControlRow(opt.label, selected) {
-                            val updated = VpnControlCatalog.applySingBoxChain(resolvedCfg, opt.value)
+                            val updated = VpnControlCatalog.applyXrayChain(resolvedCfg, opt.value)
                             applyVpnControlConfigUpdate(updated)
                         }
                     )
@@ -1458,7 +1458,7 @@ class MainActivity : AppCompatActivity() {
             VpnControlSection.PSIPHON -> {
                 VpnControlCatalog.psiphonOptions.forEach { opt ->
                     val selected = !isSoarQuickSelected &&
-                        !resolvedCfg.singBoxEnabled &&
+                        !resolvedCfg.xrayEnabled &&
                         resolvedCfg.psiphonMode == opt.value
                     container.addView(
                         buildVpnControlRow(opt.label, selected) {
@@ -1471,7 +1471,7 @@ class MainActivity : AppCompatActivity() {
             VpnControlSection.WARP -> {
                 VpnControlCatalog.warpOptions.forEach { opt ->
                     val selected = !isSoarQuickSelected &&
-                        !resolvedCfg.singBoxEnabled &&
+                        !resolvedCfg.xrayEnabled &&
                         resolvedCfg.psiphonMode == PsiphonMode.OFF &&
                         resolvedCfg.protocol == opt.value
                     container.addView(
@@ -1600,8 +1600,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSpeedCompareButtonVisibility(cfg: VpnConfig? = cachedConfig) {
         val sb = settingsBinding ?: return
-        val show = vpnUiStateMachine.current == VpnUiState.CONNECTED && cfg?.isSingBoxOnlyActive == true
-        sb.btnSingBoxSpeedCompare.visibility = if (show) View.VISIBLE else View.GONE
+        val show = vpnUiStateMachine.current == VpnUiState.CONNECTED && cfg?.isXrayOnlyActive == true
+        sb.btnXraySpeedCompare.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     private fun setupHomeHeaderAndActions() {
@@ -1708,23 +1708,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupSettingsActions(sb: LayoutTabSettingsBinding) {
-        sb.btnSingBoxSpeedCompare.setOnClickListener {
+        sb.btnXraySpeedCompare.setOnClickListener {
             val cfg = cachedConfig
-            if (vpnUiStateMachine.current != VpnUiState.CONNECTED || cfg?.isSingBoxOnlyActive != true) {
+            if (vpnUiStateMachine.current != VpnUiState.CONNECTED || cfg?.isXrayOnlyActive != true) {
                 toast("Connect in Xray Only mode first")
                 return@setOnClickListener
             }
-            sb.btnSingBoxSpeedCompare.isEnabled = false
-            sb.btnSingBoxSpeedCompare.text = "Running Speed Check..."
+            sb.btnXraySpeedCompare.isEnabled = false
+            sb.btnXraySpeedCompare.text = "Running Speed Check..."
             speedCompareJob?.cancel()
             speedCompareJob = lifecycleScope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    SingBoxEngineManager.runSocksVsTunSpeedCompare(socksPort = cfg.effectiveSocksPort)
+                    XrayEngineManager.runSocksVsTunSpeedCompare(socksPort = cfg.effectiveSocksPort)
                 }
-                val line = SingBoxEngineManager.formatSpeedCompareLog(result)
+                val line = XrayEngineManager.formatSpeedCompareLog(result)
                 DiagnosticsLog.record("Xray", line)
-                sb.btnSingBoxSpeedCompare.isEnabled = true
-                sb.btnSingBoxSpeedCompare.text = "Speed Check (SOCKS5 vs TUN)"
+                sb.btnXraySpeedCompare.isEnabled = true
+                sb.btnXraySpeedCompare.text = "Speed Check (SOCKS5 vs TUN)"
                 toast(line)
             }
         }
@@ -1733,8 +1733,8 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, EngineLabActivity::class.java))
         }
 
-        sb.cardSingBox.setOnClickListener {
-            startActivity(Intent(this, SingBoxProfilesActivity::class.java))
+        sb.cardXray.setOnClickListener {
+            startActivity(Intent(this, XrayProfilesActivity::class.java))
         }
 
         sb.cardSoar.setOnClickListener {
@@ -1745,13 +1745,13 @@ class MainActivity : AppCompatActivity() {
             switchToInlineTab(R.id.nav_logs)
         }
 
-        sb.switchSingBoxEnabled.setOnCheckedChangeListener { _, isChecked ->
+        sb.switchXrayEnabled.setOnCheckedChangeListener { _, isChecked ->
             if (!isBindingUi) {
-                sb.layoutSingBoxChain.visibility = if (isChecked) View.VISIBLE else View.GONE
+                sb.layoutXrayChain.visibility = if (isChecked) View.VISIBLE else View.GONE
                 saveFromUiImmediate()
                 cachedConfig?.let {
-                    refreshSingBoxSummary(it.copy(singBoxEnabled = isChecked))
-                    updateHomeBadges(it.copy(singBoxEnabled = isChecked))
+                    refreshXraySummary(it.copy(xrayEnabled = isChecked))
+                    updateHomeBadges(it.copy(xrayEnabled = isChecked))
                 }
             }
         }
@@ -1859,7 +1859,7 @@ class MainActivity : AppCompatActivity() {
             val cfg = cachedConfig
             val egressPort = cfg?.effectiveSocksPort ?: VpnConfig.DEFAULT_SOCKS_PORT
             val psiphonMode = cfg?.psiphonMode ?: PsiphonMode.OFF
-            val activeChain = if (cfg?.singBoxEnabled == true) cfg.chainMode else null
+            val activeChain = if (cfg?.xrayEnabled == true) cfg.chainMode else null
             lb.tvDiagnosticsSummary.text = "Running on-demand tunnel probe..."
             lifecycleScope.launch {
                 val res = withContext(Dispatchers.IO) {

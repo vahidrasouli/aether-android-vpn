@@ -24,7 +24,7 @@ class ConfigTesterTest {
         "vless://11111111-1111-1111-1111-111111111111@$host:443?encryption=none&security=tls&type=ws&path=%2Fws#$remark"
 
     private fun profile(id: String, name: String, raw: String, dpi: DialDesyncConfig? = null) =
-        SingBoxProfile(
+        XrayProfile(
             id = id,
             name = name,
             protocol = "VLESS",
@@ -75,7 +75,7 @@ class ConfigTesterTest {
             profile("5", "Hysteria2", "hysteria2://pw@h.example.com:443#hy2"),
             profile("6", "Unsupported TUIC", "tuic://uuid:pw@t.example.com:443#tuic")
         )
-        val res = ConfigTesterEngine.dedupeConfigs(profiles, SingBoxProfileStoreState(profiles = profiles))
+        val res = ConfigTesterEngine.dedupeConfigs(profiles, XrayProfileStoreState(profiles = profiles))
         assertEquals(4, res.uniqueItems.size)
         assertEquals(1, res.duplicatesRemoved)
         assertEquals(listOf("1", "3", "4", "5"), res.uniqueItems.map { it.profileId })
@@ -725,7 +725,7 @@ class ConfigTesterTest {
         val pFastDup = profile("p3", "Fast Copy", sampleVless("fast.example.com", "r3"))
         val pDead = profile("p4", "Dead", sampleVless("dead.example.com", "r4"))
         val cardProfiles = listOf(pSlow, pFast, pFastDup, pDead)
-        val storeState = SingBoxProfileStoreState(profiles = cardProfiles)
+        val storeState = XrayProfileStoreState(profiles = cardProfiles)
         val dedupe = ConfigTesterEngine.dedupeConfigs(cardProfiles, storeState)
         assertEquals(3, dedupe.uniqueItems.size)
 
@@ -790,55 +790,55 @@ class ConfigTesterTest {
         assertEquals(320L, batch["p1"]?.first)
         assertEquals(75L, batch["p2"]?.first)
         assertEquals("Duplicate sibling must receive same ping", 75L, batch["p3"]?.first)
-        assertEquals(SingBoxProfileRepository.FAILED_PING_MS, batch["p4"]?.first)
+        assertEquals(XrayProfileRepository.FAILED_PING_MS, batch["p4"]?.first)
         assertTrue(errors.containsKey("p4"))
 
         val updatedProfiles = cardProfiles.map { p -> p.copy(lastPingMs = batch[p.id]?.first) }
-        val sorted = SingBoxProfileRepository.sortProfilesBySpeed(updatedProfiles, errors.keys)
+        val sorted = XrayProfileRepository.sortProfilesBySpeed(updatedProfiles, errors.keys)
         assertEquals(listOf("p2", "p3", "p1", "p4"), sorted.map { it.id })
     }
 
     @Test
     fun readinessEventProbesOnceAndFallbackFiresWhenSilent() = runBlocking {
-        assertTrue(SingBoxEngineManager.isXrayReadyLogLine("[Warning] core: Xray 26.12.22 started"))
-        assertTrue(SingBoxEngineManager.isXrayReadyLogLine("proxy/socks: listening on 127.0.0.1:1819"))
-        assertFalse(SingBoxEngineManager.isXrayReadyLogLine("dial tcp 1.2.3.4:443: i/o timeout"))
+        assertTrue(XrayEngineManager.isXrayReadyLogLine("[Warning] core: Xray 26.12.22 started"))
+        assertTrue(XrayEngineManager.isXrayReadyLogLine("proxy/socks: listening on 127.0.0.1:1819"))
+        assertFalse(XrayEngineManager.isXrayReadyLogLine("dial tcp 1.2.3.4:443: i/o timeout"))
 
         // 1) Log event fires immediately -> exactly 1 SOCKS probe, READY.
         val readySignal = CompletableDeferred<Unit>().apply { complete(Unit) }
         val eventProbes = AtomicInteger(0)
-        val eventRes = SingBoxEngineManager.awaitSocksReadiness(
+        val eventRes = XrayEngineManager.awaitSocksReadiness(
             isAlive = { true },
             readySignal = readySignal,
             probeReady = { eventProbes.incrementAndGet(); true },
             deadlineMs = System.currentTimeMillis() + 5_000L,
             fallbackTimeoutMs = 1_500L
         )
-        assertEquals(SingBoxEngineManager.ReadinessResult.READY, eventRes)
+        assertEquals(XrayEngineManager.ReadinessResult.READY, eventRes)
         assertEquals(1, eventProbes.get())
 
         // 2) No log event -> bounded fallback probe fires and returns READY.
         val silentSignal = CompletableDeferred<Unit>()
         val fallbackProbes = AtomicInteger(0)
-        val fallbackRes = SingBoxEngineManager.awaitSocksReadiness(
+        val fallbackRes = XrayEngineManager.awaitSocksReadiness(
             isAlive = { true },
             readySignal = silentSignal,
             probeReady = { fallbackProbes.incrementAndGet(); true },
             deadlineMs = System.currentTimeMillis() + 2_000L,
             fallbackTimeoutMs = 40L
         )
-        assertEquals(SingBoxEngineManager.ReadinessResult.READY, fallbackRes)
+        assertEquals(XrayEngineManager.ReadinessResult.READY, fallbackRes)
         assertEquals(1, fallbackProbes.get())
 
         // 3) Process exits early -> EXITED with 0 probes.
         val exitProbes = AtomicInteger(0)
-        val exitRes = SingBoxEngineManager.awaitSocksReadiness(
+        val exitRes = XrayEngineManager.awaitSocksReadiness(
             isAlive = { false },
             readySignal = CompletableDeferred(),
             probeReady = { exitProbes.incrementAndGet(); true },
             deadlineMs = System.currentTimeMillis() + 5_000L
         )
-        assertEquals(SingBoxEngineManager.ReadinessResult.EXITED, exitRes)
+        assertEquals(XrayEngineManager.ReadinessResult.EXITED, exitRes)
         assertEquals(0, exitProbes.get())
     }
 
@@ -1116,7 +1116,7 @@ class ConfigTesterTest {
 
     @Test
     fun dedupeConfigsGroupsSameHostPortProtocolSniAndSharesResult() {
-        val state = SingBoxProfileStoreState()
+        val state = XrayProfileStoreState()
         val p1 = profile(
             "p1",
             "Sib 1",
@@ -1324,12 +1324,12 @@ class ConfigTesterTest {
 
     @Test
     fun speedWarmup64KbDiscardAndEtaEstimate() {
-        val warmup = SingBoxEngineManager.SPEED_PROBE_WARMUP_BYTES.toLong()
+        val warmup = XrayEngineManager.SPEED_PROBE_WARMUP_BYTES.toLong()
         assertEquals(64L * 1024L, warmup)
 
         // Total: 1088 KB over 2000ms (with first 64 KB taking 1000ms, remaining 1024 KB taking 1000ms).
         // Excluding warmup must yield 1024 KB/s instead of ~544 KB/s.
-        val rateExclWarmup = SingBoxEngineManager.computeSpeedKbpsExcludingWarmup(
+        val rateExclWarmup = XrayEngineManager.computeSpeedKbpsExcludingWarmup(
             totalBytes = 1088L * 1024L,
             totalElapsedMs = 2000L,
             warmupBytes = warmup,
@@ -1338,7 +1338,7 @@ class ConfigTesterTest {
         assertEquals(1024L, rateExclWarmup)
 
         // Fallback when total download <= warmup bytes.
-        val fallbackRate = SingBoxEngineManager.computeSpeedKbpsExcludingWarmup(
+        val fallbackRate = XrayEngineManager.computeSpeedKbpsExcludingWarmup(
             totalBytes = 32L * 1024L,
             totalElapsedMs = 1000L,
             warmupBytes = warmup,

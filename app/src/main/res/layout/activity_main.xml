@@ -386,7 +386,7 @@
 
                         <!-- 1. Xray Section -->
                         <LinearLayout
-                            android:id="@+id/sectionVpnSingBox"
+                            android:id="@+id/sectionVpnXray"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:background="@drawable/bg_vpn_control_section"
@@ -397,7 +397,7 @@
                             android:paddingVertical="6dp">
 
                             <LinearLayout
-                                android:id="@+id/headerVpnSingBox"
+                                android:id="@+id/headerVpnXray"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:background="?attr/selectableItemBackground"
@@ -412,7 +412,7 @@
                                     android:layout_width="16dp"
                                     android:layout_height="16dp"
                                     android:contentDescription="@null"
-                                    android:src="@drawable/ic_singbox_boxes_24"
+                                    android:src="@drawable/ic_xray_boxes_24"
                                     app:tint="#8DD8FF" />
 
                                 <TextView
@@ -430,7 +430,7 @@
                                     android:textStyle="bold" />
 
                                 <ImageView
-                                    android:id="@+id/ivChevronSingBox"
+                                    android:id="@+id/ivChevronXray"
                                     android:layout_width="16dp"
                                     android:layout_height="16dp"
                                     android:contentDescription="@null"
@@ -440,7 +440,7 @@
                             </LinearLayout>
 
                             <LinearLayout
-                                android:id="@+id/listVpnSingBox"
+                                android:id="@+id/listVpnXray"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="4dp"

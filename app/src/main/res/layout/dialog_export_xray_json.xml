@@ -10,7 +10,7 @@
         android:id="@+id/tvExportJsonTitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="@string/action_export_singbox_json"
+        android:text="@string/action_export_xray_json"
         android:textColor="@color/text_primary"
         android:textSize="16sp"
         android:textStyle="bold" />

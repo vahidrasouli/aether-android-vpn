@@ -206,16 +206,16 @@ class RoutingAndSplitTunnelTest {
     }
 
     @Test
-    fun singBoxOnlyEnablesMapDnsAnd1500Mtu() {
-        val singBoxOnly = VpnConfig(
-            singBoxEnabled = true,
-            chainMode = ChainMode.SINGBOX_ONLY
+    fun xrayOnlyEnablesMapDnsAnd1500Mtu() {
+        val xrayOnly = VpnConfig(
+            xrayEnabled = true,
+            chainMode = ChainMode.XRAY_ONLY
         )
-        assertTrue(singBoxOnly.useMapDns)
-        assertEquals(1500, singBoxOnly.effectiveTunMtu)
-        assertEquals(1500, singBoxOnly.effectiveTunMtuForNetwork(isCellular = false))
-        assertEquals(VpnConfig.CELLULAR_TUN_MTU, singBoxOnly.effectiveTunMtuForNetwork(isCellular = true))
-        assertEquals(listOf(VpnConfig.SING_BOX_MAPDNS_ADDRESS), AetherVpnService.resolveIpv4DnsServers(singBoxOnly))
+        assertTrue(xrayOnly.useMapDns)
+        assertEquals(1500, xrayOnly.effectiveTunMtu)
+        assertEquals(1500, xrayOnly.effectiveTunMtuForNetwork(isCellular = false))
+        assertEquals(VpnConfig.CELLULAR_TUN_MTU, xrayOnly.effectiveTunMtuForNetwork(isCellular = true))
+        assertEquals(listOf(VpnConfig.XRAY_MAPDNS_ADDRESS), AetherVpnService.resolveIpv4DnsServers(xrayOnly))
 
         val defaultWarp = VpnConfig()
         assertTrue(defaultWarp.useMapDns)

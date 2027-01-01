@@ -7,7 +7,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.util.Base64
 
-class SingBoxExportAndQrTest {
+class XrayExportAndQrTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -29,16 +29,16 @@ class SingBoxExportAndQrTest {
         )
 
         uris.forEach { uri ->
-            SingBoxProfileRepository.addProfile(exportSourceDir, uri).getOrThrow()
+            XrayProfileRepository.addProfile(exportSourceDir, uri).getOrThrow()
         }
 
-        val saved = SingBoxProfileRepository.load(exportSourceDir).profiles
+        val saved = XrayProfileRepository.load(exportSourceDir).profiles
         assertEquals(uris.size, saved.size)
 
-        val exportedText = SingBoxProfileRepository.exportAllUris(saved)
+        val exportedText = XrayProfileRepository.exportAllUris(saved)
         assertEquals(uris.size, exportedText.lines().size)
 
-        val (reimported, skipped) = SingBoxProfileRepository.addProfilesBulk(importTargetDir, exportedText).getOrThrow()
+        val (reimported, skipped) = XrayProfileRepository.addProfilesBulk(importTargetDir, exportedText).getOrThrow()
         assertEquals(0, skipped)
         assertEquals(uris.size, reimported.size)
         assertEquals(saved.map { it.name }, reimported.map { it.name })
@@ -47,7 +47,7 @@ class SingBoxExportAndQrTest {
     }
 
     @Test
-    fun qrCodeMatrixGenerationSucceedsForStandardSingBoxUris() {
+    fun qrCodeMatrixGenerationSucceedsForStandardXrayUris() {
         val sampleUris = listOf(
             "vless://11111111-2222-3333-4444-555555555555@198.51.100.1:443?security=tls&sni=example.com#Node1",
             "vmess://eyJ2IjoiMiIsInBzIjoiTm9kZTIiLCJhZGQiOiIxOTguNTEuMTAwLjIiLCJwb3J0IjoiNDQzIn0=",

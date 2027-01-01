@@ -237,8 +237,8 @@ class VpnConfigTest {
             psiphonMode = io.aethervpn.android.core.PsiphonMode.WARP_TO_PSIPHON,
             psiphonRegion = "DE",
             bypassIran = true,
-            singBoxEnabled = true,
-            chainMode = io.aethervpn.android.core.ChainMode.SINGBOX_TO_WARP
+            xrayEnabled = true,
+            chainMode = io.aethervpn.android.core.ChainMode.XRAY_TO_WARP
         )
         val json = original.toSafeBackupJson()
         val restored = VpnConfig.fromBackupJson(json).getOrThrow()
@@ -247,7 +247,7 @@ class VpnConfigTest {
         assertEquals(original.psiphonMode, restored.psiphonMode)
         assertEquals(original.psiphonRegion, restored.psiphonRegion)
         assertEquals(original.bypassIran, restored.bypassIran)
-        assertEquals(original.singBoxEnabled, restored.singBoxEnabled)
+        assertEquals(original.xrayEnabled, restored.xrayEnabled)
         assertEquals(original.chainMode, restored.chainMode)
 
         val vpnConfigFile = listOf(
@@ -262,7 +262,7 @@ class VpnConfigTest {
             "\"psiphon_mode\"",
             "\"psiphon_region\"",
             "\"psiphon_protocol\"",
-            "\"sing_box_enabled\"",
+            "\"xray_enabled\"",
             "\"chain_mode\"",
             "\"bypass_iran\"",
             "\"upstream_proxy\"",

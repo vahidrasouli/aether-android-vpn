@@ -1478,7 +1478,7 @@ func parseDpiEvasionSteps(list string, minVal int) ([]dpiEvasionStep, error) {
 }
 
 // unwrapSyscallConn extracts the underlying syscall.Conn even when net.Conn is wrapped
-// by sing-box / sing helpers (Upstream(), NetConn(), or RawConn()).
+// by xray / sing helpers (Upstream(), NetConn(), or RawConn()).
 func unwrapSyscallConn(conn net.Conn) syscall.Conn {
 	cur := any(conn)
 	for depth := 0; depth < 8 && cur != nil; depth++ {

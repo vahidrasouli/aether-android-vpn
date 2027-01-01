@@ -46,13 +46,13 @@ import io.aethervpn.android.core.DiagnosticsLog
 import io.aethervpn.android.core.DialDesyncConfig
 import io.aethervpn.android.core.DialDesyncMode
 import io.aethervpn.android.core.QrCodeHelper
-import io.aethervpn.android.core.SingBoxConfigParser
-import io.aethervpn.android.core.SingBoxEditableConfig
-import io.aethervpn.android.core.SingBoxEngineManager
-import io.aethervpn.android.core.SingBoxProfile
-import io.aethervpn.android.core.SingBoxProfileRepository
-import io.aethervpn.android.core.SingBoxProfileStoreState
-import io.aethervpn.android.core.SingBoxUriEditor
+import io.aethervpn.android.core.XrayConfigParser
+import io.aethervpn.android.core.XrayEditableConfig
+import io.aethervpn.android.core.XrayEngineManager
+import io.aethervpn.android.core.XrayProfile
+import io.aethervpn.android.core.XrayProfileRepository
+import io.aethervpn.android.core.XrayProfileStoreState
+import io.aethervpn.android.core.XrayUriEditor
 import io.aethervpn.android.core.SpeedProbeStalledException
 import io.aethervpn.android.core.TunnelPhase
 import io.aethervpn.android.core.TunnelSnapshot
@@ -61,12 +61,12 @@ import io.aethervpn.android.core.VpnStateStore
 import io.aethervpn.android.core.XrayConfigBuilder
 import io.aethervpn.android.core.XrayConnectBarStateMachine
 import io.aethervpn.android.vpn.AetherVpnService
-import io.aethervpn.android.databinding.ActivitySingboxProfilesBinding
-import io.aethervpn.android.databinding.DialogAddSingboxProfileBinding
-import io.aethervpn.android.databinding.DialogExportSingboxJsonBinding
+import io.aethervpn.android.databinding.ActivityXrayProfilesBinding
+import io.aethervpn.android.databinding.DialogAddXrayProfileBinding
+import io.aethervpn.android.databinding.DialogExportXrayJsonBinding
 import io.aethervpn.android.databinding.DialogShareQrBinding
-import io.aethervpn.android.databinding.DialogSingboxAddMenuBinding
-import io.aethervpn.android.databinding.ItemSingboxProfileBinding
+import io.aethervpn.android.databinding.DialogXrayAddMenuBinding
+import io.aethervpn.android.databinding.ItemXrayProfileBinding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -88,18 +88,18 @@ import java.text.NumberFormat
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
-class SingBoxProfilesActivity : AppCompatActivity() {
+class XrayProfilesActivity : AppCompatActivity() {
 
-    private lateinit var binding: ActivitySingboxProfilesBinding
+    private lateinit var binding: ActivityXrayProfilesBinding
 
-    private var storeState = SingBoxProfileStoreState()
+    private var storeState = XrayProfileStoreState()
     private val testingIds = ConcurrentHashMap.newKeySet<String>()
     private val testProgressMap = ConcurrentHashMap<String, Int>()
     private val testErrors = ConcurrentHashMap<String, String>()
     private val testSpeeds = ConcurrentHashMap<String, String>()
     private val serverPreviewCache = ConcurrentHashMap<String, String>()
     private val protocolBadgeCache = ConcurrentHashMap<String, String>()
-    private var profileById: Map<String, SingBoxProfile> = emptyMap()
+    private var profileById: Map<String, XrayProfile> = emptyMap()
     private var isSelectionMode = false
     private val multiSelectedIds = LinkedHashSet<String>()
     private var listBuildJob: Job? = null
@@ -108,7 +108,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     private var aliveOnlyFilter: Boolean = false
     private var isClearingSearch: Boolean = false
     private val countFormat: NumberFormat by lazy { NumberFormat.getIntegerInstance() }
-    private var selectedTabId: String = SingBoxProfileRepository.TAB_ALL_ID
+    private var selectedTabId: String = XrayProfileRepository.TAB_ALL_ID
     private var tabIds: List<String> = emptyList()
     private var isBindingTabs = false
     private var testAllJob: Job? = null
@@ -194,7 +194,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val payload = SingBoxProfileRepository.exportAllUris(profilesSnapshot)
+                    val payload = XrayProfileRepository.exportAllUris(profilesSnapshot)
                     contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(payload.toByteArray(Charsets.UTF_8))
                         out.flush()
@@ -212,13 +212,13 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivitySingboxProfilesBinding.inflate(layoutInflater)
+        binding = ActivityXrayProfilesBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
         EdgeToEdgeHelper.apply(
             activity = this,
-            rootView = binding.singBoxRoot,
-            topBarView = binding.toolbarSingBox,
+            rootView = binding.xrayRoot,
+            topBarView = binding.toolbarXray,
             bottomContentView = binding.cardXrayConnectBar
         )
 
@@ -227,8 +227,8 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
         observeVpnStateForConnectBar()
 
-        binding.toolbarSingBox.setNavigationOnClickListener { finish() }
-        binding.toolbarSingBox.setOnMenuItemClickListener { item ->
+        binding.toolbarXray.setNavigationOnClickListener { finish() }
+        binding.toolbarXray.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 R.id.action_add_profile -> {
                     showAddImportMenuSheet()
@@ -254,12 +254,12 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     showExportOptionsDialog()
                     true
                 }
-                R.id.action_singbox_tuning -> {
-                    startActivity(Intent(this, SingBoxTuningActivity::class.java))
+                R.id.action_xray_tuning -> {
+                    startActivity(Intent(this, XrayTuningActivity::class.java))
                     true
                 }
                 R.id.action_card_dial_desync -> {
-                    if (selectedTabId == SingBoxProfileRepository.TAB_ALL_ID) {
+                    if (selectedTabId == XrayProfileRepository.TAB_ALL_ID) {
                         showSnack("Select a specific card tab to configure Dial Desync")
                     } else {
                         showCardDialDesyncDialog(selectedTabId, currentCardDisplayName())
@@ -277,13 +277,13 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 else -> false
             }
         }
-        binding.layoutOpenSingBoxLab.setOnClickListener {
-            startActivity(Intent(this, SingBoxTuningActivity::class.java))
+        binding.layoutOpenXrayLab.setOnClickListener {
+            startActivity(Intent(this, XrayTuningActivity::class.java))
         }
-        binding.layoutSingBoxHeader.setOnClickListener {
+        binding.layoutXrayHeader.setOnClickListener {
             controlsExpanded = !controlsExpanded
-            binding.layoutSingBoxControlsBody.visibility = if (controlsExpanded) View.VISIBLE else View.GONE
-            binding.ivSingBoxChevron.rotation = if (controlsExpanded) 270f else 90f
+            binding.layoutXrayControlsBody.visibility = if (controlsExpanded) View.VISIBLE else View.GONE
+            binding.ivXrayChevron.rotation = if (controlsExpanded) 270f else 90f
         }
         binding.btnCancelTestAll.setOnClickListener {
             cancelTestAll()
@@ -303,22 +303,22 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             }
         })
 
-        binding.rvSingBoxProfiles.layoutManager = LinearLayoutManager(this)
-        binding.rvSingBoxProfiles.setHasFixedSize(true)
-        binding.rvSingBoxProfiles.setItemViewCacheSize(12)
-        (binding.rvSingBoxProfiles.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
-        binding.rvSingBoxProfiles.adapter = adapter
-        fastScroller = FastScrollDecoration(binding.rvSingBoxProfiles).also { it.attach() }
+        binding.rvXrayProfiles.layoutManager = LinearLayoutManager(this)
+        binding.rvXrayProfiles.setHasFixedSize(true)
+        binding.rvXrayProfiles.setItemViewCacheSize(12)
+        (binding.rvXrayProfiles.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
+        binding.rvXrayProfiles.adapter = adapter
+        fastScroller = FastScrollDecoration(binding.rvXrayProfiles).also { it.attach() }
 
         binding.tabLayoutSubscriptions.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab?) {
                 if (isBindingTabs) return
                 val idx = tab?.position ?: return
-                val nextId = tabIds.getOrNull(idx) ?: SingBoxProfileRepository.TAB_ALL_ID
+                val nextId = tabIds.getOrNull(idx) ?: XrayProfileRepository.TAB_ALL_ID
                 if (nextId != selectedTabId) {
                     selectedTabId = nextId
                     lifecycleScope.launch(Dispatchers.IO) {
-                        SingBoxProfileRepository.setSelectedTab(filesDir, nextId)
+                        XrayProfileRepository.setSelectedTab(filesDir, nextId)
                     }
                     updateRefreshSubButtonVisibility()
                     renderList(scrollToActive = true)
@@ -385,15 +385,15 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             ChainMode.entries.map { it.label }
         )
 
-        binding.switchSingBoxMaster.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchXrayMaster.setOnCheckedChangeListener { _, isChecked ->
             if (isBindingSwitches) return@setOnCheckedChangeListener
             lifecycleScope.launch {
-                val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@SingBoxProfilesActivity) }
+                val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@XrayProfilesActivity) }
                 val updated = cfg.copy(
-                    singBoxEnabled = isChecked,
-                    singBoxOnly = if (!isChecked) false else cfg.chainMode == ChainMode.SINGBOX_ONLY
+                    xrayEnabled = isChecked,
+                    xrayOnly = if (!isChecked) false else cfg.chainMode == ChainMode.XRAY_ONLY
                 )
-                withContext(Dispatchers.IO) { VpnConfig.save(this@SingBoxProfilesActivity, updated) }
+                withContext(Dispatchers.IO) { VpnConfig.save(this@XrayProfilesActivity, updated) }
                 syncSwitches(updated)
             }
         }
@@ -403,13 +403,13 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 if (isBindingSwitches) return
                 val selectedChain = ChainMode.entries[pos]
                 lifecycleScope.launch {
-                    val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@SingBoxProfilesActivity) }
+                    val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@XrayProfilesActivity) }
                     val updated = cfg.copy(
-                        singBoxEnabled = true,
+                        xrayEnabled = true,
                         chainMode = selectedChain,
-                        singBoxOnly = selectedChain == ChainMode.SINGBOX_ONLY
+                        xrayOnly = selectedChain == ChainMode.XRAY_ONLY
                     )
-                    withContext(Dispatchers.IO) { VpnConfig.save(this@SingBoxProfilesActivity, updated) }
+                    withContext(Dispatchers.IO) { VpnConfig.save(this@XrayProfilesActivity, updated) }
                     syncSwitches(updated)
                 }
             }
@@ -421,11 +421,11 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     private fun syncSwitches(cfg: VpnConfig) {
         isBindingSwitches = true
         try {
-            binding.switchSingBoxMaster.isChecked = cfg.singBoxEnabled
-            binding.layoutRoutingChain.visibility = if (cfg.singBoxEnabled) View.VISIBLE else View.GONE
+            binding.switchXrayMaster.isChecked = cfg.xrayEnabled
+            binding.layoutRoutingChain.visibility = if (cfg.xrayEnabled) View.VISIBLE else View.GONE
             binding.spinnerRoutingChain.setSelection(cfg.chainMode.ordinal, false)
             binding.tvRoutingChainDetail.text = cfg.chainMode.description
-            binding.tvSingBoxControlsSummary.text = if (cfg.singBoxEnabled) {
+            binding.tvXrayControlsSummary.text = if (cfg.xrayEnabled) {
                 "ON • ${cfg.chainMode.label} • Tap for chain & tuning"
             } else {
                 "OFF • Zero RAM/CPU overhead • Tap to expand"
@@ -438,17 +438,17 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     private fun refreshAll(restoreScrollToActive: Boolean = false) {
         lifecycleScope.launch {
             val (cfg, state) = withContext(Dispatchers.IO) {
-                val loadedCfg = VpnConfig.load(this@SingBoxProfilesActivity)
-                val loadedState = SingBoxProfileRepository.load(filesDir)
+                val loadedCfg = VpnConfig.load(this@XrayProfilesActivity)
+                val loadedState = XrayProfileRepository.load(filesDir)
                 loadedCfg to loadedState
             }
             val (previewMap, badgeMap, idMap) = withContext(Dispatchers.Default) {
                 val previews = HashMap<String, String>(state.profiles.size)
                 val badges = HashMap<String, String>(state.profiles.size)
-                val byId = HashMap<String, SingBoxProfile>(state.profiles.size)
+                val byId = HashMap<String, XrayProfile>(state.profiles.size)
                 for (p in state.profiles) {
                     byId[p.id] = p
-                    previews[p.id] = serverPreviewCache[p.id] ?: SingBoxConfigParser.extractServerPreview(p.rawUriOrJson)
+                    previews[p.id] = serverPreviewCache[p.id] ?: XrayConfigParser.extractServerPreview(p.rawUriOrJson)
                     badges[p.id] = protocolBadgeCache[p.id] ?: p.protocol.uppercase()
                 }
                 Triple(previews, badges, byId)
@@ -471,14 +471,14 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun renderTabs() {
-        val subs = SingBoxProfileRepository.extractSubscriptions(storeState)
+        val subs = XrayProfileRepository.extractSubscriptions(storeState)
         val hasAnyProfiles = storeState.profiles.isNotEmpty()
         binding.layoutSubscriptionTabs.visibility = if (hasAnyProfiles) View.VISIBLE else View.GONE
 
         val descriptors = mutableListOf<Triple<String, String, String>>()
         val allLabel = getString(R.string.tab_all_profiles)
         descriptors += Triple(
-            SingBoxProfileRepository.TAB_ALL_ID,
+            XrayProfileRepository.TAB_ALL_ID,
             "$allLabel (${storeState.profiles.size})",
             allLabel
         )
@@ -489,7 +489,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         if (subs.isNotEmpty() || manualCount > 0) {
             val manualDsTag = if (storeState.manualDialDesync?.isActive == true) " · DS" else ""
             descriptors += Triple(
-                SingBoxProfileRepository.TAB_MANUAL_ID,
+                XrayProfileRepository.TAB_MANUAL_ID,
                 "$manualTitle ($manualCount)$manualDsTag",
                 manualTitle
             )
@@ -501,7 +501,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
 
         if (descriptors.none { it.first == selectedTabId }) {
-            selectedTabId = SingBoxProfileRepository.TAB_ALL_ID
+            selectedTabId = XrayProfileRepository.TAB_ALL_ID
         }
         tabIds = descriptors.map { it.first }
 
@@ -511,7 +511,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             descriptors.forEach { (id, label, rawName) ->
                 val tab = binding.tabLayoutSubscriptions.newTab().setText(label)
                 binding.tabLayoutSubscriptions.addTab(tab, id == selectedTabId)
-                if (id != SingBoxProfileRepository.TAB_ALL_ID) {
+                if (id != XrayProfileRepository.TAB_ALL_ID) {
                     tab.view.setOnLongClickListener {
                         showCardActionsDialog(id, rawName)
                         true
@@ -525,7 +525,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun updateRefreshSubButtonVisibility() {
-        val sub = SingBoxProfileRepository.extractSubscriptions(storeState)
+        val sub = XrayProfileRepository.extractSubscriptions(storeState)
             .firstOrNull { it.id == selectedTabId }
         binding.btnRefreshSubscription.visibility = if (!sub?.url.isNullOrBlank()) View.VISIBLE else View.GONE
     }
@@ -564,7 +564,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         listBuildJob?.cancel()
         listBuildJob = lifecycleScope.launch {
             val (items, tabProfiles) = withContext(Dispatchers.Default) {
-                val inTab = SingBoxProfileRepository.filterProfilesByTab(allProfiles, tabId)
+                val inTab = XrayProfileRepository.filterProfilesByTab(allProfiles, tabId)
                 val uiItems = buildUiItems(inTab, query, aliveOnly, activeId)
                 uiItems to inTab
             }
@@ -575,7 +575,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             }
             val isEmpty = items.isEmpty()
             binding.layoutProfilesEmpty.visibility = if (isEmpty) View.VISIBLE else View.GONE
-            binding.rvSingBoxProfiles.visibility = if (isEmpty) View.GONE else View.VISIBLE
+            binding.rvXrayProfiles.visibility = if (isEmpty) View.GONE else View.VISIBLE
             if (isEmpty) {
                 if (tabProfiles.isNotEmpty() && filterActive) {
                     binding.tvProfilesEmpty.text = "No profiles match your search or filter."
@@ -590,9 +590,9 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 if (scrollToActive && items.isNotEmpty()) {
                     val activeIndex = items.indexOfFirst { it.id == activeId }
                     if (activeIndex >= 0) {
-                        binding.rvSingBoxProfiles.post {
-                            val lm = binding.rvSingBoxProfiles.layoutManager as? LinearLayoutManager ?: return@post
-                            val centerOffset = (binding.rvSingBoxProfiles.height / 3).coerceAtLeast(0)
+                        binding.rvXrayProfiles.post {
+                            val lm = binding.rvXrayProfiles.layoutManager as? LinearLayoutManager ?: return@post
+                            val centerOffset = (binding.rvXrayProfiles.height / 3).coerceAtLeast(0)
                             lm.scrollToPositionWithOffset(activeIndex, centerOffset)
                         }
                     }
@@ -602,18 +602,18 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun buildUiItems(
-        profilesInTab: List<SingBoxProfile>,
+        profilesInTab: List<XrayProfile>,
         query: String,
         aliveOnly: Boolean,
         activeId: String?
-    ): List<SingBoxProfileUiItem> {
+    ): List<XrayProfileUiItem> {
         val trimmedQuery = query.trim()
         val filtered = if (trimmedQuery.isEmpty() && !aliveOnly) {
             profilesInTab
         } else {
             profilesInTab.filter { p ->
                 val host = if (trimmedQuery.isNotEmpty()) serverPreviewCache[p.id].orEmpty() else ""
-                SingBoxProfileRepository.matchesSearchFilter(
+                XrayProfileRepository.matchesSearchFilter(
                     profile = p,
                     query = trimmedQuery,
                     aliveOnly = aliveOnly,
@@ -621,7 +621,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 )
             }
         }
-        val out = ArrayList<SingBoxProfileUiItem>(filtered.size)
+        val out = ArrayList<XrayProfileUiItem>(filtered.size)
         for (p in filtered) {
             val isTesting = testingIds.contains(p.id)
             val progressPct = testProgressMap[p.id]
@@ -641,12 +641,12 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     pingA11y = if (progressPct != null) "Testing $progressPct percent" else "Testing"
                     pingColor = colorAccentSecondary
                 }
-                !err.isNullOrBlank() || SingBoxProfileRepository.isFailedLatency(p.lastPingMs) -> {
+                !err.isNullOrBlank() || XrayProfileRepository.isFailedLatency(p.lastPingMs) -> {
                     pingText = "✕ Timeout"
                     pingA11y = "Timeout"
                     pingColor = colorErrorText
                 }
-                SingBoxProfileRepository.isHealthyLatency(p.lastPingMs) -> {
+                XrayProfileRepository.isHealthyLatency(p.lastPingMs) -> {
                     val ms = p.lastPingMs!!
                     when {
                         ms < 150L -> {
@@ -675,7 +675,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             val exitCountry = p.lastCountry?.trim()?.takeIf { it.isNotBlank() }?.uppercase()
             val exitFlag = if (exitCountry != null && exitCountry.length == 2) {
                 val iso = if (exitCountry == "UK") "GB" else exitCountry
-                val emoji = SingBoxConfigParser.countryCodeToFlagEmoji(iso)
+                val emoji = XrayConfigParser.countryCodeToFlagEmoji(iso)
                 if (emoji.isNotEmpty()) "$emoji $iso" else iso
             } else {
                 exitCountry
@@ -711,7 +711,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             }
 
             out.add(
-                SingBoxProfileUiItem(
+                XrayProfileUiItem(
                     id = p.id,
                     name = p.name,
                     protocolBadge = protocolBadge,
@@ -734,7 +734,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
     private fun showAddImportMenuSheet() {
         val dialog = BottomSheetDialog(this, com.google.android.material.R.style.Theme_Design_BottomSheetDialog)
-        val menuBinding = DialogSingboxAddMenuBinding.inflate(layoutInflater)
+        val menuBinding = DialogXrayAddMenuBinding.inflate(layoutInflater)
         dialog.setContentView(menuBinding.root)
         menuBinding.optionPasteClipboard.setOnClickListener {
             dialog.dismiss()
@@ -776,12 +776,12 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
     private fun removeDeadAndDuplicates() {
         val persistedDeadIds = storeState.profiles
-            .filter { SingBoxProfileRepository.isFailedLatency(it.lastPingMs) }
+            .filter { XrayProfileRepository.isFailedLatency(it.lastPingMs) }
             .mapTo(HashSet()) { it.id }
         val deadSnapshot = testErrors.keys + persistedDeadIds
         lifecycleScope.launch {
             val (updated, removed) = withContext(Dispatchers.IO) {
-                SingBoxProfileRepository.removeDeadAndDuplicateProfiles(
+                XrayProfileRepository.removeDeadAndDuplicateProfiles(
                     filesDir = filesDir,
                     tabId = selectedTabId,
                     deadIds = deadSnapshot
@@ -801,7 +801,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun confirmDeleteCurrentCard() {
-        if (selectedTabId == SingBoxProfileRepository.TAB_ALL_ID) {
+        if (selectedTabId == XrayProfileRepository.TAB_ALL_ID) {
             showSnack("Select a specific card tab to delete it")
             return
         }
@@ -813,7 +813,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             .setPositiveButton(R.string.action_delete) { _, _ ->
                 lifecycleScope.launch {
                     val updated = withContext(Dispatchers.IO) {
-                        SingBoxProfileRepository.deleteCard(filesDir, selectedTabId)
+                        XrayProfileRepository.deleteCard(filesDir, selectedTabId)
                     }
                     selectedTabId = updated.selectedTabId
                     storeState = updated
@@ -826,10 +826,10 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showProfileSheet(editingProfile: SingBoxProfile? = null) {
+    private fun showProfileSheet(editingProfile: XrayProfile? = null) {
         val isEditing = editingProfile != null
         val dialog = BottomSheetDialog(this, com.google.android.material.R.style.Theme_Design_BottomSheetDialog)
-        val sheetBinding = DialogAddSingboxProfileBinding.inflate(layoutInflater)
+        val sheetBinding = DialogAddXrayProfileBinding.inflate(layoutInflater)
         dialog.setContentView(sheetBinding.root)
         dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
         dialog.behavior.skipCollapsed = true
@@ -845,97 +845,97 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
         val networkOptions = listOf("tcp", "ws", "grpc", "http", "httpupgrade")
         val securityOptions = listOf("tls", "reality", "none")
-        sheetBinding.actvSbNetwork.setAdapter(
+        sheetBinding.actvXrayNetwork.setAdapter(
             ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, networkOptions)
         )
-        sheetBinding.actvSbSecurity.setAdapter(
+        sheetBinding.actvXraySecurity.setAdapter(
             ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, securityOptions)
         )
 
-        var structuredCfg: SingBoxEditableConfig? = null
+        var structuredCfg: XrayEditableConfig? = null
 
-        fun bindStructuredFields(cfg: SingBoxEditableConfig) {
+        fun bindStructuredFields(cfg: XrayEditableConfig) {
             structuredCfg = cfg
             sheetBinding.tvDetectedProtocol.text = cfg.protocolLabel
-            sheetBinding.etSbRemark.setText(cfg.remark)
-            sheetBinding.etSbServer.setText(cfg.server)
-            sheetBinding.etSbPort.setText(cfg.port.toString())
-            sheetBinding.etSbAuth.setText(cfg.uuidOrPassword)
-            sheetBinding.tilSbAuth.hint = when {
+            sheetBinding.etXrayRemark.setText(cfg.remark)
+            sheetBinding.etXrayServer.setText(cfg.server)
+            sheetBinding.etXrayPort.setText(cfg.port.toString())
+            sheetBinding.etXrayAuth.setText(cfg.uuidOrPassword)
+            sheetBinding.tilXrayAuth.hint = when {
                 cfg.isShadowsocks -> "Password"
                 cfg.isVless || cfg.scheme == "vmess" -> "UUID"
                 else -> "Password / Token"
             }
-            sheetBinding.tilSbMethod.visibility = if (cfg.isShadowsocks) View.VISIBLE else View.GONE
-            sheetBinding.etSbMethod.setText(cfg.method)
-            sheetBinding.tilSbFlow.visibility = if (cfg.isVless) View.VISIBLE else View.GONE
-            sheetBinding.etSbFlow.setText(cfg.flow)
+            sheetBinding.tilXrayMethod.visibility = if (cfg.isShadowsocks) View.VISIBLE else View.GONE
+            sheetBinding.etXrayMethod.setText(cfg.method)
+            sheetBinding.tilXrayFlow.visibility = if (cfg.isVless) View.VISIBLE else View.GONE
+            sheetBinding.etXrayFlow.setText(cfg.flow)
 
-            sheetBinding.layoutSbTransportGroup.visibility =
+            sheetBinding.layoutXrayTransportGroup.visibility =
                 if (cfg.isQuicProtocol || cfg.isShadowsocks) View.GONE else View.VISIBLE
-            sheetBinding.actvSbNetwork.setText(cfg.network, false)
-            sheetBinding.etSbHost.setText(cfg.host)
-            sheetBinding.etSbPath.setText(cfg.pathOrServiceName)
+            sheetBinding.actvXrayNetwork.setText(cfg.network, false)
+            sheetBinding.etXrayHost.setText(cfg.host)
+            sheetBinding.etXrayPath.setText(cfg.pathOrServiceName)
 
-            sheetBinding.layoutSbTlsGroup.visibility = if (cfg.isShadowsocks) View.GONE else View.VISIBLE
-            sheetBinding.actvSbSecurity.setText(cfg.security, false)
-            sheetBinding.etSbSni.setText(cfg.sni)
-            sheetBinding.etSbAlpn.setText(cfg.alpn)
-            sheetBinding.etSbFingerprint.setText(cfg.fingerprint)
-            sheetBinding.switchSbAllowInsecure.isChecked = cfg.allowInsecure
-            sheetBinding.etSbRealityPbk.setText(cfg.realityPublicKey)
-            sheetBinding.etSbRealitySid.setText(cfg.realityShortId)
-            sheetBinding.layoutSbRealityFields.visibility =
+            sheetBinding.layoutXrayTlsGroup.visibility = if (cfg.isShadowsocks) View.GONE else View.VISIBLE
+            sheetBinding.actvXraySecurity.setText(cfg.security, false)
+            sheetBinding.etXraySni.setText(cfg.sni)
+            sheetBinding.etXrayAlpn.setText(cfg.alpn)
+            sheetBinding.etXrayFingerprint.setText(cfg.fingerprint)
+            sheetBinding.switchXrayAllowInsecure.isChecked = cfg.allowInsecure
+            sheetBinding.etXrayRealityPbk.setText(cfg.realityPublicKey)
+            sheetBinding.etXrayRealitySid.setText(cfg.realityShortId)
+            sheetBinding.layoutXrayRealityFields.visibility =
                 if (cfg.security.equals("reality", ignoreCase = true)) View.VISIBLE else View.GONE
 
-            sheetBinding.layoutSbQuicGroup.visibility = if (cfg.isQuicProtocol) View.VISIBLE else View.GONE
-            sheetBinding.etSbUpMbps.setText(cfg.upMbps)
-            sheetBinding.etSbDownMbps.setText(cfg.downMbps)
-            sheetBinding.etSbObfs.setText(cfg.obfs)
-            sheetBinding.etSbObfsPassword.setText(cfg.obfsPassword)
-            sheetBinding.etSbCongestion.setText(cfg.congestionControl)
+            sheetBinding.layoutXrayQuicGroup.visibility = if (cfg.isQuicProtocol) View.VISIBLE else View.GONE
+            sheetBinding.etXrayUpMbps.setText(cfg.upMbps)
+            sheetBinding.etXrayDownMbps.setText(cfg.downMbps)
+            sheetBinding.etXrayObfs.setText(cfg.obfs)
+            sheetBinding.etXrayObfsPassword.setText(cfg.obfsPassword)
+            sheetBinding.etXrayCongestion.setText(cfg.congestionControl)
         }
 
-        fun readStructuredFields(base: SingBoxEditableConfig): SingBoxEditableConfig {
-            val portVal = sheetBinding.etSbPort.text?.toString()?.trim()?.toIntOrNull()?.coerceIn(1, 65535)
+        fun readStructuredFields(base: XrayEditableConfig): XrayEditableConfig {
+            val portVal = sheetBinding.etXrayPort.text?.toString()?.trim()?.toIntOrNull()?.coerceIn(1, 65535)
                 ?: base.port
             return base.copy(
-                remark = sheetBinding.etSbRemark.text?.toString()?.trim().orEmpty(),
-                server = sheetBinding.etSbServer.text?.toString()?.trim().orEmpty(),
+                remark = sheetBinding.etXrayRemark.text?.toString()?.trim().orEmpty(),
+                server = sheetBinding.etXrayServer.text?.toString()?.trim().orEmpty(),
                 port = portVal,
-                uuidOrPassword = sheetBinding.etSbAuth.text?.toString()?.trim().orEmpty(),
-                method = sheetBinding.etSbMethod.text?.toString()?.trim().orEmpty(),
-                flow = sheetBinding.etSbFlow.text?.toString()?.trim().orEmpty(),
-                network = sheetBinding.actvSbNetwork.text?.toString()?.trim().orEmpty().ifBlank { base.network },
-                host = sheetBinding.etSbHost.text?.toString()?.trim().orEmpty(),
-                pathOrServiceName = sheetBinding.etSbPath.text?.toString()?.trim().orEmpty(),
-                security = sheetBinding.actvSbSecurity.text?.toString()?.trim().orEmpty().ifBlank { base.security },
-                sni = sheetBinding.etSbSni.text?.toString()?.trim().orEmpty(),
-                alpn = sheetBinding.etSbAlpn.text?.toString()?.trim().orEmpty(),
-                fingerprint = sheetBinding.etSbFingerprint.text?.toString()?.trim().orEmpty(),
-                allowInsecure = sheetBinding.switchSbAllowInsecure.isChecked,
-                realityPublicKey = sheetBinding.etSbRealityPbk.text?.toString()?.trim().orEmpty(),
-                realityShortId = sheetBinding.etSbRealitySid.text?.toString()?.trim().orEmpty(),
-                upMbps = sheetBinding.etSbUpMbps.text?.toString()?.trim().orEmpty(),
-                downMbps = sheetBinding.etSbDownMbps.text?.toString()?.trim().orEmpty(),
-                obfs = sheetBinding.etSbObfs.text?.toString()?.trim().orEmpty(),
-                obfsPassword = sheetBinding.etSbObfsPassword.text?.toString()?.trim().orEmpty(),
-                congestionControl = sheetBinding.etSbCongestion.text?.toString()?.trim().orEmpty()
+                uuidOrPassword = sheetBinding.etXrayAuth.text?.toString()?.trim().orEmpty(),
+                method = sheetBinding.etXrayMethod.text?.toString()?.trim().orEmpty(),
+                flow = sheetBinding.etXrayFlow.text?.toString()?.trim().orEmpty(),
+                network = sheetBinding.actvXrayNetwork.text?.toString()?.trim().orEmpty().ifBlank { base.network },
+                host = sheetBinding.etXrayHost.text?.toString()?.trim().orEmpty(),
+                pathOrServiceName = sheetBinding.etXrayPath.text?.toString()?.trim().orEmpty(),
+                security = sheetBinding.actvXraySecurity.text?.toString()?.trim().orEmpty().ifBlank { base.security },
+                sni = sheetBinding.etXraySni.text?.toString()?.trim().orEmpty(),
+                alpn = sheetBinding.etXrayAlpn.text?.toString()?.trim().orEmpty(),
+                fingerprint = sheetBinding.etXrayFingerprint.text?.toString()?.trim().orEmpty(),
+                allowInsecure = sheetBinding.switchXrayAllowInsecure.isChecked,
+                realityPublicKey = sheetBinding.etXrayRealityPbk.text?.toString()?.trim().orEmpty(),
+                realityShortId = sheetBinding.etXrayRealitySid.text?.toString()?.trim().orEmpty(),
+                upMbps = sheetBinding.etXrayUpMbps.text?.toString()?.trim().orEmpty(),
+                downMbps = sheetBinding.etXrayDownMbps.text?.toString()?.trim().orEmpty(),
+                obfs = sheetBinding.etXrayObfs.text?.toString()?.trim().orEmpty(),
+                obfsPassword = sheetBinding.etXrayObfsPassword.text?.toString()?.trim().orEmpty(),
+                congestionControl = sheetBinding.etXrayCongestion.text?.toString()?.trim().orEmpty()
             )
         }
 
-        sheetBinding.actvSbSecurity.setOnItemClickListener { _, _, position, _ ->
+        sheetBinding.actvXraySecurity.setOnItemClickListener { _, _, position, _ ->
             val sec = securityOptions.getOrNull(position) ?: "tls"
-            sheetBinding.layoutSbRealityFields.visibility =
+            sheetBinding.layoutXrayRealityFields.visibility =
                 if (sec == "reality") View.VISIBLE else View.GONE
         }
 
         if (editingProfile != null) {
-            sheetBinding.etSingBoxUriOrJson.setText(editingProfile.rawUriOrJson)
-            sheetBinding.etSingBoxCustomName.setText(editingProfile.name)
-            sheetBinding.tvDetectedProtocol.text = SingBoxConfigParser.detectProtocolBadge(editingProfile.rawUriOrJson)
+            sheetBinding.etXrayUriOrJson.setText(editingProfile.rawUriOrJson)
+            sheetBinding.etXrayCustomName.setText(editingProfile.name)
+            sheetBinding.tvDetectedProtocol.text = XrayConfigParser.detectProtocolBadge(editingProfile.rawUriOrJson)
 
-            val parsedEditable = SingBoxUriEditor.parse(editingProfile.rawUriOrJson, editingProfile.name)
+            val parsedEditable = XrayUriEditor.parse(editingProfile.rawUriOrJson, editingProfile.name)
             if (parsedEditable.supported) {
                 sheetBinding.layoutRawModeToggle.visibility = View.VISIBLE
                 sheetBinding.switchRawMode.isChecked = false
@@ -954,15 +954,15 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 structuredCfg?.let { base ->
                     val updated = readStructuredFields(base)
                     structuredCfg = updated
-                    sheetBinding.etSingBoxUriOrJson.setText(SingBoxUriEditor.serialize(updated))
-                    sheetBinding.etSingBoxCustomName.setText(updated.remark)
+                    sheetBinding.etXrayUriOrJson.setText(XrayUriEditor.serialize(updated))
+                    sheetBinding.etXrayCustomName.setText(updated.remark)
                 }
                 sheetBinding.layoutStructuredEditor.visibility = View.GONE
                 sheetBinding.layoutRawEditor.visibility = View.VISIBLE
             } else {
-                val rawText = sheetBinding.etSingBoxUriOrJson.text?.toString().orEmpty()
-                val custom = sheetBinding.etSingBoxCustomName.text?.toString()
-                val reparsed = SingBoxUriEditor.parse(rawText, custom)
+                val rawText = sheetBinding.etXrayUriOrJson.text?.toString().orEmpty()
+                val custom = sheetBinding.etXrayCustomName.text?.toString()
+                val reparsed = XrayUriEditor.parse(rawText, custom)
                 if (reparsed.supported) {
                     bindStructuredFields(reparsed)
                     sheetBinding.layoutRawEditor.visibility = View.GONE
@@ -974,7 +974,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             }
         }
 
-        sheetBinding.etSingBoxUriOrJson.addTextChangedListener(object : TextWatcher {
+        sheetBinding.etXrayUriOrJson.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
@@ -982,7 +982,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 sheetBinding.tvDetectedProtocol.text = if (text.isBlank()) {
                     "AUTO"
                 } else {
-                    SingBoxConfigParser.detectProtocolBadge(text)
+                    XrayConfigParser.detectProtocolBadge(text)
                 }
                 sheetBinding.tvAddProfileError.visibility = View.GONE
             }
@@ -992,7 +992,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             val cm = getSystemService(ClipboardManager::class.java)
             val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
             if (clipText.isNotEmpty()) {
-                sheetBinding.etSingBoxUriOrJson.setText(clipText)
+                sheetBinding.etXrayUriOrJson.setText(clipText)
             } else {
                 showSnack("Clipboard is empty")
             }
@@ -1003,11 +1003,11 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
 
         sheetBinding.btnScanQrCamera.setOnClickListener {
-            launchQrScanner(targetInput = sheetBinding.etSingBoxUriOrJson)
+            launchQrScanner(targetInput = sheetBinding.etXrayUriOrJson)
         }
 
         sheetBinding.btnPickQrGallery.setOnClickListener {
-            pendingQrTargetInput = sheetBinding.etSingBoxUriOrJson
+            pendingQrTargetInput = sheetBinding.etXrayUriOrJson
             pickQrImageLauncher.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
             )
@@ -1016,9 +1016,9 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         sheetBinding.btnCopyShareUri.setOnClickListener {
             val baseStructured = structuredCfg
             val textToCopy = if (sheetBinding.layoutStructuredEditor.visibility == View.VISIBLE && baseStructured != null) {
-                SingBoxUriEditor.serialize(readStructuredFields(baseStructured))
+                XrayUriEditor.serialize(readStructuredFields(baseStructured))
             } else {
-                sheetBinding.etSingBoxUriOrJson.text?.toString()?.trim().orEmpty()
+                sheetBinding.etXrayUriOrJson.text?.toString()?.trim().orEmpty()
                     .ifEmpty { editingProfile?.rawUriOrJson.orEmpty() }
             }
             if (textToCopy.isNotEmpty()) {
@@ -1028,7 +1028,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             }
         }
 
-        sheetBinding.btnSaveSingBoxProfile.setOnClickListener {
+        sheetBinding.btnSaveXrayProfile.setOnClickListener {
             val baseStructured = structuredCfg
             val (raw, customName) = if (
                 editingProfile != null &&
@@ -1041,16 +1041,16 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     sheetBinding.tvAddProfileError.visibility = View.VISIBLE
                     return@setOnClickListener
                 }
-                val serialized = SingBoxUriEditor.serialize(updated)
+                val serialized = XrayUriEditor.serialize(updated)
                 serialized to updated.remark.takeIf { it.isNotEmpty() }
             } else {
-                sheetBinding.etSingBoxUriOrJson.text?.toString().orEmpty().trim() to
-                    sheetBinding.etSingBoxCustomName.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                sheetBinding.etXrayUriOrJson.text?.toString().orEmpty().trim() to
+                    sheetBinding.etXrayCustomName.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             }
             lifecycleScope.launch {
                 if (editingProfile != null) {
                     val res = withContext(Dispatchers.IO) {
-                        SingBoxProfileRepository.updateProfile(filesDir, editingProfile.id, raw, customName)
+                        XrayProfileRepository.updateProfile(filesDir, editingProfile.id, raw, customName)
                     }
                     if (res.isSuccess) {
                         serverPreviewCache.remove(editingProfile.id)
@@ -1084,7 +1084,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
 
         dialog.setOnDismissListener {
-            if (pendingQrTargetInput === sheetBinding.etSingBoxUriOrJson) {
+            if (pendingQrTargetInput === sheetBinding.etXrayUriOrJson) {
                 pendingQrTargetInput = null
             }
         }
@@ -1097,13 +1097,13 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun currentCardDisplayName(): String {
-        if (selectedTabId == SingBoxProfileRepository.TAB_ALL_ID ||
-            selectedTabId == SingBoxProfileRepository.TAB_MANUAL_ID
+        if (selectedTabId == XrayProfileRepository.TAB_ALL_ID ||
+            selectedTabId == XrayProfileRepository.TAB_MANUAL_ID
         ) {
             return storeState.manualTabName?.takeIf { it.isNotBlank() }
                 ?: getString(R.string.tab_manual_profiles)
         }
-        return SingBoxProfileRepository.extractSubscriptions(storeState)
+        return XrayProfileRepository.extractSubscriptions(storeState)
             .firstOrNull { it.id == selectedTabId }
             ?.name
             ?: getString(R.string.tab_manual_profiles)
@@ -1171,7 +1171,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     return@setPositiveButton
                 }
                 lifecycleScope.launch {
-                    val res = SingBoxProfileRepository.addProfilesToCardAsync(
+                    val res = XrayProfileRepository.addProfilesToCardAsync(
                         filesDir = filesDir,
                         rawInput = rawInput,
                         customName = customName,
@@ -1200,7 +1200,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun showCardActionsDialog(tabId: String, currentName: String) {
-        val currentDesync = SingBoxProfileRepository.getCardDialDesync(storeState, tabId)
+        val currentDesync = XrayProfileRepository.getCardDialDesync(storeState, tabId)
             ?.summaryLabel()
             ?: "Inherit"
         val items = arrayOf(
@@ -1220,7 +1220,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun showCardDialDesyncDialog(tabId: String, cardName: String) {
-        val current = SingBoxProfileRepository.getCardDialDesync(storeState, tabId)
+        val current = XrayProfileRepository.getCardDialDesync(storeState, tabId)
             ?: DialDesyncConfig.INHERIT
         showDialDesyncDialog(
             title = "DPI Evasion • $cardName",
@@ -1229,7 +1229,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         ) { nextConfig ->
             lifecycleScope.launch {
                 val res = withContext(Dispatchers.IO) {
-                    SingBoxProfileRepository.updateCardDialDesync(filesDir, tabId, nextConfig)
+                    XrayProfileRepository.updateCardDialDesync(filesDir, tabId, nextConfig)
                 }
                 if (res.isSuccess) {
                     storeState = res.getOrThrow()
@@ -1243,7 +1243,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
     }
 
-    private fun showProfileDialDesyncDialog(profile: SingBoxProfile) {
+    private fun showProfileDialDesyncDialog(profile: XrayProfile) {
         val cardOverride = if (profile.subscriptionId.isNullOrBlank()) {
             storeState.manualDialDesync
         } else {
@@ -1258,10 +1258,10 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         ) { nextConfig ->
             lifecycleScope.launch {
                 val res = withContext(Dispatchers.IO) {
-                    SingBoxProfileRepository.updateProfileDialDesync(filesDir, profile.id, nextConfig)
+                    XrayProfileRepository.updateProfileDialDesync(filesDir, profile.id, nextConfig)
                 }
                 if (res.isSuccess) {
-                    val updated = withContext(Dispatchers.IO) { SingBoxProfileRepository.load(filesDir) }
+                    val updated = withContext(Dispatchers.IO) { XrayProfileRepository.load(filesDir) }
                     storeState = updated
                     profileById = updated.profiles.associateBy { it.id }
                     submitProfilesList()
@@ -1325,7 +1325,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     tooltipText = tooltip
                 }
                 setOnClickListener {
-                    android.widget.Toast.makeText(this@SingBoxProfilesActivity, tooltip, android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(this@XrayProfilesActivity, tooltip, android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -1674,7 +1674,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 }
                 lifecycleScope.launch {
                     val res = withContext(Dispatchers.IO) {
-                        SingBoxProfileRepository.renameGroup(filesDir, tabId, nextName)
+                        XrayProfileRepository.renameGroup(filesDir, tabId, nextName)
                     }
                     if (res.isSuccess) {
                         storeState = res.getOrThrow()
@@ -1718,7 +1718,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
             if (!isSingleJson && nonEmptyLines.size > 1) {
                 val bulkRes = withContext(Dispatchers.IO) {
-                    SingBoxProfileRepository.addProfilesBulk(filesDir, decodedText)
+                    XrayProfileRepository.addProfilesBulk(filesDir, decodedText)
                 }
                 if (bulkRes.isSuccess) {
                     val (imported, _) = bulkRes.getOrThrow()
@@ -1729,7 +1729,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 }
             } else {
                 val res = withContext(Dispatchers.IO) {
-                    SingBoxProfileRepository.addProfile(filesDir, decodedText)
+                    XrayProfileRepository.addProfile(filesDir, decodedText)
                 }
                 if (res.isSuccess) {
                     refreshAll()
@@ -1741,7 +1741,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
     }
 
-    private fun showShareQrSheet(profile: SingBoxProfile) {
+    private fun showShareQrSheet(profile: XrayProfile) {
         lifecycleScope.launch {
             val qrResult = withContext(Dispatchers.IO) {
                 QrCodeHelper.renderQrBitmap(profile.rawUriOrJson, sizePx = 640)
@@ -1752,7 +1752,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             }
 
             val dialog = BottomSheetDialog(
-                this@SingBoxProfilesActivity,
+                this@XrayProfilesActivity,
                 com.google.android.material.R.style.Theme_Design_BottomSheetDialog
             )
             val qrBinding = DialogShareQrBinding.inflate(layoutInflater)
@@ -1771,7 +1771,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
     }
 
-    private fun copyProfileUri(profile: SingBoxProfile) {
+    private fun copyProfileUri(profile: XrayProfile) {
         val cm = getSystemService(ClipboardManager::class.java)
         cm?.setPrimaryClip(ClipData.newPlainText("Xray Profile", profile.rawUriOrJson))
         showSnack("Copied ${profile.name} URI to clipboard")
@@ -1792,7 +1792,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> {
-                        val payload = SingBoxProfileRepository.exportAllUris(profiles)
+                        val payload = XrayProfileRepository.exportAllUris(profiles)
                         val cm = getSystemService(ClipboardManager::class.java)
                         cm?.setPrimaryClip(ClipData.newPlainText("Xray Profiles", payload))
                         showSnack("Copied ${profiles.size} profile URIs to clipboard")
@@ -1832,7 +1832,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             maxLines = 2
             val clip = getSystemService(ClipboardManager::class.java)
-                ?.primaryClip?.getItemAt(0)?.coerceToText(this@SingBoxProfilesActivity)?.toString()?.trim().orEmpty()
+                ?.primaryClip?.getItemAt(0)?.coerceToText(this@XrayProfilesActivity)?.toString()?.trim().orEmpty()
             if (clip.startsWith("http://", ignoreCase = true) || clip.startsWith("https://", ignoreCase = true)) {
                 setText(clip)
             }
@@ -1862,11 +1862,11 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     private fun importSubscriptionFromUrl(urlStr: String, customSubName: String? = null) {
         showSnack("Fetching subscription…")
         val subId = java.util.UUID.randomUUID().toString()
-        val subName = customSubName ?: SingBoxProfileRepository.defaultSubscriptionNameFromUrl(urlStr)
+        val subName = customSubName ?: XrayProfileRepository.defaultSubscriptionNameFromUrl(urlStr)
         lifecycleScope.launch {
             val result = runCatching {
                 val body = withContext(Dispatchers.IO) { fetchSubscriptionBody(urlStr) }
-                SingBoxProfileRepository.addSubscriptionPayloadAsync(
+                XrayProfileRepository.addSubscriptionPayloadAsync(
                     filesDir = filesDir,
                     rawPayload = body,
                     subscriptionId = subId,
@@ -1891,7 +1891,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun refreshSelectedSubscription() {
-        val sub = SingBoxProfileRepository.extractSubscriptions(storeState)
+        val sub = XrayProfileRepository.extractSubscriptions(storeState)
             .firstOrNull { it.id == selectedTabId } ?: return
         val urlStr = sub.url?.takeIf { it.isNotBlank() } ?: run {
             showSnack("No URL saved for this subscription")
@@ -1901,7 +1901,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = runCatching {
                 val body = withContext(Dispatchers.IO) { fetchSubscriptionBody(urlStr) }
-                SingBoxProfileRepository.replaceSubscriptionProfilesAsync(
+                XrayProfileRepository.replaceSubscriptionProfilesAsync(
                     filesDir = filesDir,
                     subscriptionId = sub.id,
                     rawPayload = body
@@ -1954,16 +1954,16 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             showSnack("Test All is already running")
             return
         }
-        val scopedSnapshot = SingBoxProfileRepository.filterProfilesForTestAll(storeState.profiles, selectedTabId)
+        val scopedSnapshot = XrayProfileRepository.filterProfilesForTestAll(storeState.profiles, selectedTabId)
         if (scopedSnapshot.isEmpty()) {
             showSnack("No profiles in this card to test")
             return
         }
 
         lifecycleScope.launch {
-            val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@SingBoxProfilesActivity) }
-            val activeUrl = cfg.effectiveSbSpeedTestUrl()
-            val cardLabel = if (selectedTabId == SingBoxProfileRepository.TAB_ALL_ID) {
+            val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@XrayProfilesActivity) }
+            val activeUrl = cfg.effectiveXraySpeedTestUrl()
+            val cardLabel = if (selectedTabId == XrayProfileRepository.TAB_ALL_ID) {
                 getString(R.string.tab_all_profiles)
             } else {
                 currentCardDisplayName()
@@ -1972,29 +1972,29 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             val density = resources.displayMetrics.density
             val padH = (20 * density).toInt()
             val padV = (8 * density).toInt()
-            val container = LinearLayout(this@SingBoxProfilesActivity).apply {
+            val container = LinearLayout(this@XrayProfilesActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(padH, padV, padH, 0)
             }
-            val tvMeta = android.widget.TextView(this@SingBoxProfilesActivity).apply {
+            val tvMeta = android.widget.TextView(this@XrayProfilesActivity).apply {
                 text = "Card: $cardLabel (${scopedSnapshot.size} configs)\nTest URL: $activeUrl\nSingle Xray core + persistent api-loop"
                 setTextColor(colorTextSecondary)
                 textSize = 12f
             }
-            val tvWorkersLabel = android.widget.TextView(this@SingBoxProfilesActivity).apply {
+            val tvWorkersLabel = android.widget.TextView(this@XrayProfilesActivity).apply {
                 val initial = io.aethervpn.android.core.ConfigTesterEngine.clampTesterWorkers(storeState.testerWorkers)
                 text = "Parallel workers: $initial"
                 setPadding(0, (12 * density).toInt(), 0, (4 * density).toInt())
                 textSize = 13f
             }
             var chosenWorkers = io.aethervpn.android.core.ConfigTesterEngine.clampTesterWorkers(storeState.testerWorkers)
-            val tvWorkersWarn = android.widget.TextView(this@SingBoxProfilesActivity).apply {
+            val tvWorkersWarn = android.widget.TextView(this@XrayProfilesActivity).apply {
                 text = "Higher workers increase heat, battery, and DPI load."
                 setTextColor(android.graphics.Color.parseColor("#D29922"))
                 textSize = 11f
                 visibility = if (chosenWorkers > io.aethervpn.android.core.ConfigTesterEngine.DEFAULT_WORKERS) View.VISIBLE else View.GONE
             }
-            val slider = com.google.android.material.slider.Slider(this@SingBoxProfilesActivity).apply {
+            val slider = com.google.android.material.slider.Slider(this@XrayProfilesActivity).apply {
                 valueFrom = io.aethervpn.android.core.ConfigTesterEngine.MIN_WORKERS.toFloat()
                 valueTo = io.aethervpn.android.core.ConfigTesterEngine.MAX_WORKERS.toFloat()
                 stepSize = 1f
@@ -2012,12 +2012,12 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             container.addView(slider)
             container.addView(tvWorkersWarn)
 
-            MaterialAlertDialogBuilder(this@SingBoxProfilesActivity)
+            MaterialAlertDialogBuilder(this@XrayProfilesActivity)
                 .setTitle("Test Active Card")
                 .setView(container)
                 .setNeutralButton("Find Best (2-Stage)") { _, _ ->
                     ConfigTesterDialog.show(
-                        context = this@SingBoxProfilesActivity,
+                        context = this@XrayProfilesActivity,
                         scope = lifecycleScope,
                         cardLabel = cardLabel,
                         profiles = scopedSnapshot,
@@ -2025,12 +2025,12 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                         config = cfg,
                         onSelectProfile = { best ->
                             lifecycleScope.launch(Dispatchers.IO) {
-                                val updated = SingBoxProfileRepository.setActiveProfile(filesDir, best.profileId)
+                                val updated = XrayProfileRepository.setActiveProfile(filesDir, best.profileId)
                                 withContext(Dispatchers.Main) {
                                     storeState = updated
                                     profileById = updated.profiles.associateBy { it.id }
                                     submitProfilesList()
-                                    val speedLabel = best.medianSpeedKbps?.let { " • ${SingBoxEngineManager.formatSpeedRate(it)}" }.orEmpty()
+                                    val speedLabel = best.medianSpeedKbps?.let { " • ${XrayEngineManager.formatSpeedRate(it)}" }.orEmpty()
                                     val latLabel = best.latencyMs?.let { "${it} ms" }.orEmpty()
                                     showSnack("Selected #${best.rank} ${best.name} ($latLabel$speedLabel)")
                                 }
@@ -2044,7 +2044,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                             )
                             if (batch.isNotEmpty()) {
                                 lifecycleScope.launch(Dispatchers.IO) {
-                                    val updated = SingBoxProfileRepository.batchUpdateTestResults(filesDir, batch)
+                                    val updated = XrayProfileRepository.batchUpdateTestResults(filesDir, batch)
                                     withContext(Dispatchers.Main) {
                                         storeState = updated
                                         profileById = updated.profiles.associateBy { it.id }
@@ -2059,7 +2059,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 .setPositiveButton("Start Test") { _, _ ->
                     val clamped = io.aethervpn.android.core.ConfigTesterEngine.clampTesterWorkers(chosenWorkers)
                     lifecycleScope.launch(Dispatchers.IO) {
-                        val updated = SingBoxProfileRepository.setTesterWorkers(filesDir, clamped)
+                        val updated = XrayProfileRepository.setTesterWorkers(filesDir, clamped)
                         withContext(Dispatchers.Main) {
                             storeState = updated
                         }
@@ -2073,7 +2073,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     private fun runTestAll(
         workers: Int = storeState.testerWorkers,
         cfg: VpnConfig? = null,
-        snapshot: List<SingBoxProfile> = SingBoxProfileRepository.filterProfilesForTestAll(storeState.profiles, selectedTabId)
+        snapshot: List<XrayProfile> = XrayProfileRepository.filterProfilesForTestAll(storeState.profiles, selectedTabId)
     ) {
         if (testAllJob?.isActive == true) {
             showSnack("Test All is already running")
@@ -2089,8 +2089,8 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         testAllJob = lifecycleScope.launch {
             binding.layoutTestAllProgress.visibility = View.VISIBLE
             binding.tvTestAllStatus.text = "Starting single Xray core ($concurrency workers)…"
-            val resolvedCfg = cfg ?: withContext(Dispatchers.IO) { VpnConfig.load(this@SingBoxProfilesActivity) }
-            val xrayBin = SingBoxEngineManager.findXrayBinary(this@SingBoxProfilesActivity)
+            val resolvedCfg = cfg ?: withContext(Dispatchers.IO) { VpnConfig.load(this@XrayProfilesActivity) }
+            val xrayBin = XrayEngineManager.findXrayBinary(this@XrayProfilesActivity)
             if (xrayBin == null) {
                 binding.layoutTestAllProgress.visibility = View.GONE
                 showSnack("Xray-core binary (libxray.so) not found")
@@ -2108,9 +2108,9 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 gcPercent = io.aethervpn.android.core.ConfigTesterEngine.normalizeGcPercent(stateSnapshot.testerGcPercent),
                 pingTimeoutMs = io.aethervpn.android.core.TesterOptions.DEFAULT_PING_TIMEOUT_MS,
                 speedTopK = 0, // Stage-1 liveness/ping only for Test All
-                testUrl = resolvedCfg.effectiveSbSpeedTestUrl(),
-                speedTestUrl = resolvedCfg.effectiveSbSpeedTestUrl(),
-                logLevel = resolvedCfg.sbLogLevel,
+                testUrl = resolvedCfg.effectiveXraySpeedTestUrl(),
+                speedTestUrl = resolvedCfg.effectiveXraySpeedTestUrl(),
+                logLevel = resolvedCfg.xrayLogLevel,
                 dpiTuning = resolvedCfg.dpiEvasionTuningParams()
             )
             val workDir = java.io.File(cacheDir, "xray-tester").apply { mkdirs() }
@@ -2118,7 +2118,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 hostLifecycle = io.aethervpn.android.core.ProcessTesterHostLifecycle(xrayBin, workDir),
                 apiClient = io.aethervpn.android.core.PersistentXrayApiClient(xrayBin, workDir),
                 probeDriver = io.aethervpn.android.core.DefaultTesterProbeDriver(),
-                thermalGuard = io.aethervpn.android.core.AndroidThermalGuard(this@SingBoxProfilesActivity)
+                thermalGuard = io.aethervpn.android.core.AndroidThermalGuard(this@XrayProfilesActivity)
             )
 
             var latestResults: List<io.aethervpn.android.core.TesterResult> = emptyList()
@@ -2130,7 +2130,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             val unsupportedBatch = HashMap<String, Triple<Long?, String?, String?>>()
             for (uid in unsupportedIds) {
                 testErrors[uid] = "Unsupported protocol"
-                unsupportedBatch[uid] = Triple(SingBoxProfileRepository.FAILED_PING_MS, null, null)
+                unsupportedBatch[uid] = Triple(XrayProfileRepository.FAILED_PING_MS, null, null)
             }
 
             try {
@@ -2181,7 +2181,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
                 if (fullBatch.isNotEmpty()) {
                     val updated = withContext(Dispatchers.IO) {
-                        SingBoxProfileRepository.batchUpdateTestResults(filesDir, fullBatch)
+                        XrayProfileRepository.batchUpdateTestResults(filesDir, fullBatch)
                     }
                     storeState = updated
                     profileById = updated.profiles.associateBy { it.id }
@@ -2189,7 +2189,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 if (completedNormally) {
                     val failedSnapshot = testErrors.keys.toSet()
                     val sortedState = withContext(Dispatchers.IO) {
-                        SingBoxProfileRepository.sortProfilesByPing(
+                        XrayProfileRepository.sortProfilesByPing(
                             filesDir = filesDir,
                             tabId = tabSnapshot,
                             failedIds = failedSnapshot
@@ -2197,7 +2197,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     }
                     storeState = sortedState
                     profileById = sortedState.profiles.associateBy { it.id }
-                    val passedCount = fullBatch.values.count { SingBoxProfileRepository.isHealthyLatency(it.first) }
+                    val passedCount = fullBatch.values.count { XrayProfileRepository.isHealthyLatency(it.first) }
                     showSnack("Tested ${snapshot.size} profiles ($passedCount passed) — sorted by ping")
                 } else if (runError != null) {
                     showSnack("Test All failed: $runError")
@@ -2226,11 +2226,11 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
         showSnack("Running 256KB direct SOCKS5 speed probe…")
         lifecycleScope.launch {
-            val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@SingBoxProfilesActivity) }
+            val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@XrayProfilesActivity) }
             val probe = withContext(Dispatchers.IO) {
-                SingBoxEngineManager.runDirectSocks5SpeedProbe(socksPort = cfg.effectiveSocksPort)
+                XrayEngineManager.runDirectSocks5SpeedProbe(socksPort = cfg.effectiveSocksPort)
             }
-            val line = SingBoxEngineManager.formatSpeedProbeLog(probe)
+            val line = XrayEngineManager.formatSpeedProbeLog(probe)
             DiagnosticsLog.record("Xray", line)
             showSnack(line)
         }
@@ -2238,12 +2238,12 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
     private fun sortByPing() {
         val tabSnapshot = selectedTabId
-        val visibleCount = SingBoxProfileRepository.filterProfilesByTab(storeState.profiles, tabSnapshot).size
+        val visibleCount = XrayProfileRepository.filterProfilesByTab(storeState.profiles, tabSnapshot).size
         if (visibleCount < 2) return
         val failedSnapshot = testErrors.keys.toSet()
         lifecycleScope.launch {
             val updated = withContext(Dispatchers.IO) {
-                SingBoxProfileRepository.sortProfilesByPing(
+                XrayProfileRepository.sortProfilesByPing(
                     filesDir = filesDir,
                     tabId = tabSnapshot,
                     failedIds = failedSnapshot
@@ -2282,7 +2282,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun selectAllVisibleProfiles() {
-        val visible = SingBoxProfileRepository.filterProfiles(
+        val visible = XrayProfileRepository.filterProfiles(
             profiles = storeState.profiles,
             tabId = selectedTabId,
             query = searchQuery,
@@ -2315,7 +2315,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             .setPositiveButton(R.string.action_delete) { _, _ ->
                 lifecycleScope.launch {
                     val updated = withContext(Dispatchers.IO) {
-                        SingBoxProfileRepository.deleteProfiles(filesDir, idsToDelete)
+                        XrayProfileRepository.deleteProfiles(filesDir, idsToDelete)
                     }
                     idsToDelete.forEach { id ->
                         testingIds.remove(id)
@@ -2338,7 +2338,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun runProfileTest(profile: SingBoxProfile) {
+    private fun runProfileTest(profile: XrayProfile) {
         if (!testingIds.add(profile.id)) return
         testProgressMap.remove(profile.id)
         testErrors.remove(profile.id)
@@ -2348,15 +2348,15 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         lifecycleScope.launch {
             var lastProgressUiMs = 0L
             try {
-                val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@SingBoxProfilesActivity) }
-                val effectiveDesync = SingBoxProfileRepository.resolveEffectiveDialDesync(
+                val cfg = withContext(Dispatchers.IO) { VpnConfig.load(this@XrayProfilesActivity) }
+                val effectiveDesync = XrayProfileRepository.resolveEffectiveDialDesync(
                     state = storeState,
                     profile = profile
                 )
                 val result = withContext(Dispatchers.IO) {
                     withTimeoutOrNull(42_000L) {
-                        SingBoxEngineManager.runEphemeralTraceAndSpeedTest(
-                            context = this@SingBoxProfilesActivity,
+                        XrayEngineManager.runEphemeralTraceAndSpeedTest(
+                            context = this@XrayProfilesActivity,
                             config = cfg,
                             rawUriOrJson = profile.rawUriOrJson,
                             dialDesync = effectiveDesync,
@@ -2366,7 +2366,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                                     lastProgressUiMs = now
                                     if (testingIds.contains(profile.id)) {
                                         testProgressMap[profile.id] = progress.percent
-                                        testSpeeds[profile.id] = SingBoxEngineManager.formatSpeedRate(progress.kbPerSec)
+                                        testSpeeds[profile.id] = XrayEngineManager.formatSpeedRate(progress.kbPerSec)
                                         runOnUiThread {
                                             if (!isFinishing && !isDestroyed && testingIds.contains(profile.id)) {
                                                 submitProfilesList()
@@ -2381,15 +2381,15 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 if (result.isSuccess) {
                     val res = result.getOrThrow()
                     val v = res.validation
-                    if (!SingBoxProfileRepository.isHealthyLatency(v.latencyMs)) {
+                    if (!XrayProfileRepository.isHealthyLatency(v.latencyMs)) {
                         val err = "Timeout (no valid numeric ping)"
                         DiagnosticsLog.record("Xray", "Test '${profile.name}' (Direct) failed: $err")
                         testErrors[profile.id] = err
                         val failedState = withContext(Dispatchers.IO) {
-                            SingBoxProfileRepository.updateTestResult(
+                            XrayProfileRepository.updateTestResult(
                                 filesDir = filesDir,
                                 profileId = profile.id,
-                                pingMs = SingBoxProfileRepository.FAILED_PING_MS,
+                                pingMs = XrayProfileRepository.FAILED_PING_MS,
                                 exitIp = profile.lastExitIp,
                                 country = profile.lastCountry
                             )
@@ -2399,15 +2399,15 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     } else {
                         val speedProbeErr = res.speedProbe.exceptionOrNull()
                         val speedLabel = if (res.speedProbe.isSuccess) {
-                            SingBoxEngineManager.formatSpeedRate(res.speedProbe.getOrThrow().kbPerSec)
+                            XrayEngineManager.formatSpeedRate(res.speedProbe.getOrThrow().kbPerSec)
                         } else if (speedProbeErr is SpeedProbeStalledException) {
-                            "${speedProbeErr.percentReached}% • ${SingBoxEngineManager.formatSpeedRate(speedProbeErr.partialKbPerSec)}"
+                            "${speedProbeErr.percentReached}% • ${XrayEngineManager.formatSpeedRate(speedProbeErr.partialKbPerSec)}"
                         } else {
-                            SingBoxEngineManager.formatCompactSpeedBadge(res.speedProbe)
+                            XrayEngineManager.formatCompactSpeedBadge(res.speedProbe)
                         }
                         testSpeeds[profile.id] = speedLabel
                         val updatedState = withContext(Dispatchers.IO) {
-                            SingBoxProfileRepository.updateTestResult(
+                            XrayProfileRepository.updateTestResult(
                                 filesDir = filesDir,
                                 profileId = profile.id,
                                 pingMs = v.latencyMs,
@@ -2430,10 +2430,10 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     DiagnosticsLog.record("Xray", "Test '${profile.name}' (Direct) failed: $err")
                     testErrors[profile.id] = err
                     val failedState = withContext(Dispatchers.IO) {
-                        SingBoxProfileRepository.updateTestResult(
+                        XrayProfileRepository.updateTestResult(
                             filesDir = filesDir,
                             profileId = profile.id,
-                            pingMs = SingBoxProfileRepository.FAILED_PING_MS,
+                            pingMs = XrayProfileRepository.FAILED_PING_MS,
                             exitIp = profile.lastExitIp,
                             country = profile.lastCountry
                         )
@@ -2448,10 +2448,10 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 DiagnosticsLog.record("Xray", "Test '${profile.name}' error: $err")
                 testErrors[profile.id] = err
                 val failedState = withContext(Dispatchers.IO) {
-                    SingBoxProfileRepository.updateTestResult(
+                    XrayProfileRepository.updateTestResult(
                         filesDir = filesDir,
                         profileId = profile.id,
-                        pingMs = SingBoxProfileRepository.FAILED_PING_MS,
+                        pingMs = XrayProfileRepository.FAILED_PING_MS,
                         exitIp = profile.lastExitIp,
                         country = profile.lastCountry
                     )
@@ -2468,11 +2468,11 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
     }
 
-    private fun showExportSingBoxJsonSheet(profile: SingBoxProfile) {
+    private fun showExportXrayJsonSheet(profile: XrayProfile) {
         lifecycleScope.launch {
             val jsonResult = withContext(Dispatchers.IO) {
-                val cfg = VpnConfig.load(this@SingBoxProfilesActivity)
-                val effectiveDesync = SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, profile)
+                val cfg = VpnConfig.load(this@XrayProfilesActivity)
+                val effectiveDesync = XrayProfileRepository.resolveEffectiveDialDesync(storeState, profile)
                 XrayConfigBuilder.exportPrettyRuntimeConfig(
                     rawUriOrJson = profile.rawUriOrJson,
                     config = cfg,
@@ -2485,17 +2485,17 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             }
             val prettyJson = jsonResult.getOrThrow()
             val dialog = BottomSheetDialog(
-                this@SingBoxProfilesActivity,
+                this@XrayProfilesActivity,
                 com.google.android.material.R.style.Theme_Design_BottomSheetDialog
             )
-            val sheetBinding = DialogExportSingboxJsonBinding.inflate(layoutInflater)
+            val sheetBinding = DialogExportXrayJsonBinding.inflate(layoutInflater)
             dialog.setContentView(sheetBinding.root)
             sheetBinding.tvExportJsonSubtitle.text = profile.name
             sheetBinding.tvExportJsonPreview.text = prettyJson
             sheetBinding.btnCopyExportJson.setOnClickListener {
                 val cm = getSystemService(ClipboardManager::class.java)
                 cm?.setPrimaryClip(ClipData.newPlainText("${profile.name} Xray JSON", prettyJson))
-                Toast.makeText(this@SingBoxProfilesActivity, "Xray JSON copied to clipboard", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@XrayProfilesActivity, "Xray JSON copied to clipboard", Toast.LENGTH_SHORT).show()
             }
             sheetBinding.btnSaveExportJson.setOnClickListener {
                 val safeName = profile.name.replace(Regex("[^a-zA-Z0-9._-]+"), "_").trim('_').ifBlank { "xray-profile" }
@@ -2613,10 +2613,10 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
     private fun prepareAndStartVpn() {
         val cfg = VpnConfig.load(this)
-        if (!cfg.singBoxEnabled) {
-            VpnConfig.save(this, cfg.copy(singBoxEnabled = true))
+        if (!cfg.xrayEnabled) {
+            VpnConfig.save(this, cfg.copy(xrayEnabled = true))
             isBindingSwitches = true
-            binding.switchSingBoxMaster.isChecked = true
+            binding.switchXrayMaster.isChecked = true
             isBindingSwitches = false
         }
         val prepareIntent = VpnService.prepare(this)
@@ -2631,8 +2631,8 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         val isConnected = VpnStateStore.state.value.phase == TunnelPhase.VPN_CONNECTED
         lifecycleScope.launch {
             val updated = withContext(Dispatchers.IO) {
-                SingBoxProfileRepository.setSelectedTab(filesDir, selectedTabId)
-                SingBoxProfileRepository.setActiveProfile(filesDir, profileId)
+                XrayProfileRepository.setSelectedTab(filesDir, selectedTabId)
+                XrayProfileRepository.setActiveProfile(filesDir, profileId)
             }
             storeState = updated
             profileById = updated.profiles.associateBy { it.id }
@@ -2641,7 +2641,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             val name = profileById[profileId]?.name ?: "profile"
             if (isConnected) {
                 showSnack("Connecting & verifying $name…")
-                AetherVpnService.switchXrayProfile(this@SingBoxProfilesActivity, profileId)
+                AetherVpnService.switchXrayProfile(this@XrayProfilesActivity, profileId)
             } else {
                 showSnack("Connecting & verifying $name…")
                 prepareAndStartVpn()
@@ -2650,14 +2650,14 @@ class SingBoxProfilesActivity : AppCompatActivity() {
     }
 
     private fun showSnack(message: String) {
-        Snackbar.make(binding.singBoxRoot, message, Snackbar.LENGTH_SHORT).apply {
-            setBackgroundTint(ContextCompat.getColor(this@SingBoxProfilesActivity, R.color.surface_elevated))
-            setTextColor(ContextCompat.getColor(this@SingBoxProfilesActivity, R.color.text_primary))
+        Snackbar.make(binding.xrayRoot, message, Snackbar.LENGTH_SHORT).apply {
+            setBackgroundTint(ContextCompat.getColor(this@XrayProfilesActivity, R.color.surface_elevated))
+            setTextColor(ContextCompat.getColor(this@XrayProfilesActivity, R.color.text_primary))
             show()
         }
     }
 
-    private data class SingBoxProfileUiItem(
+    private data class XrayProfileUiItem(
         val id: String,
         val name: String,
         val protocolBadge: String,
@@ -2674,16 +2674,16 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         val rowContentDescription: String = ""
     )
 
-    private object ProfileDiffCallback : DiffUtil.ItemCallback<SingBoxProfileUiItem>() {
-        override fun areItemsTheSame(oldItem: SingBoxProfileUiItem, newItem: SingBoxProfileUiItem): Boolean =
+    private object ProfileDiffCallback : DiffUtil.ItemCallback<XrayProfileUiItem>() {
+        override fun areItemsTheSame(oldItem: XrayProfileUiItem, newItem: XrayProfileUiItem): Boolean =
             oldItem.id == newItem.id
 
-        override fun areContentsTheSame(oldItem: SingBoxProfileUiItem, newItem: SingBoxProfileUiItem): Boolean =
+        override fun areContentsTheSame(oldItem: XrayProfileUiItem, newItem: XrayProfileUiItem): Boolean =
             oldItem == newItem
     }
 
     private inner class ProfilesAdapter :
-        ListAdapter<SingBoxProfileUiItem, ProfilesAdapter.ProfileVH>(ProfileDiffCallback) {
+        ListAdapter<XrayProfileUiItem, ProfilesAdapter.ProfileVH>(ProfileDiffCallback) {
 
         init {
             setHasStableIds(true)
@@ -2691,11 +2691,11 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
         override fun getItemId(position: Int): Long = getItem(position).id.hashCode().toLong()
 
-        inner class ProfileVH(val itemBinding: ItemSingboxProfileBinding) :
+        inner class ProfileVH(val itemBinding: ItemXrayProfileBinding) :
             RecyclerView.ViewHolder(itemBinding.root)
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ProfileVH {
-            val b = ItemSingboxProfileBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            val b = ItemXrayProfileBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             return ProfileVH(b)
         }
 
@@ -2706,7 +2706,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             b.viewSelectedAccent.visibility = if (item.isSelected) View.VISIBLE else View.INVISIBLE
             val highlighted = if (item.inSelectionMode) item.isMultiSelected else item.isSelected
             b.cardProfileItem.setBackgroundResource(
-                if (highlighted) R.drawable.bg_singbox_row_selected else R.drawable.bg_singbox_row
+                if (highlighted) R.drawable.bg_xray_row_selected else R.drawable.bg_xray_row
             )
             b.cbMultiSelect.visibility = if (item.inSelectionMode) View.VISIBLE else View.GONE
             b.cbMultiSelect.isChecked = item.isMultiSelected
@@ -2751,15 +2751,15 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                 val wasSameActive = storeState.activeProfileId == item.id
                 lifecycleScope.launch {
                     val updated = withContext(Dispatchers.IO) {
-                        SingBoxProfileRepository.setSelectedTab(filesDir, selectedTabId)
-                        SingBoxProfileRepository.setActiveProfile(filesDir, item.id)
+                        XrayProfileRepository.setSelectedTab(filesDir, selectedTabId)
+                        XrayProfileRepository.setActiveProfile(filesDir, item.id)
                     }
                     storeState = updated
                     profileById = updated.profiles.associateBy { it.id }
                     renderConnectBar(VpnStateStore.state.value)
                     submitProfilesList()
                     if (isConnected && !wasSameActive) {
-                        AetherVpnService.switchXrayProfile(this@SingBoxProfilesActivity, item.id)
+                        AetherVpnService.switchXrayProfile(this@XrayProfilesActivity, item.id)
                     }
                 }
             }
@@ -2775,13 +2775,13 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
             b.btnMoreProfile.setOnClickListener { anchor ->
                 val p = profileById[item.id] ?: return@setOnClickListener
-                PopupMenu(this@SingBoxProfilesActivity, anchor).apply {
+                PopupMenu(this@XrayProfilesActivity, anchor).apply {
                     menu.add(0, 1, 0, R.string.action_test)
                     menu.add(0, 2, 1, R.string.action_edit_profile)
                     menu.add(0, 7, 2, R.string.action_dial_desync)
                     menu.add(0, 3, 3, R.string.action_share_qr)
                     menu.add(0, 4, 4, R.string.action_copy_uri)
-                    menu.add(0, 5, 5, R.string.action_export_singbox_json)
+                    menu.add(0, 5, 5, R.string.action_export_xray_json)
                     menu.add(0, 6, 6, R.string.action_delete)
                     setOnMenuItemClickListener { menuItem ->
                         when (menuItem.itemId) {
@@ -2806,7 +2806,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                                 true
                             }
                             5 -> {
-                                showExportSingBoxJsonSheet(p)
+                                showExportXrayJsonSheet(p)
                                 true
                             }
                             6 -> {
@@ -2819,7 +2819,7 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                                 val prevBadge = protocolBadgeCache[p.id]
                                 lifecycleScope.launch {
                                     val updated = withContext(Dispatchers.IO) {
-                                        SingBoxProfileRepository.deleteProfile(filesDir, deletedProfile.id)
+                                        XrayProfileRepository.deleteProfile(filesDir, deletedProfile.id)
                                     }
                                     testingIds.remove(deletedProfile.id)
                                     testProgressMap.remove(deletedProfile.id)
@@ -2832,17 +2832,17 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                                     renderTabs()
                                     renderList()
                                     Snackbar.make(
-                                        binding.singBoxRoot,
+                                        binding.xrayRoot,
                                         "Deleted ${deletedProfile.name}",
                                         Snackbar.LENGTH_LONG
                                     ).apply {
-                                        setBackgroundTint(ContextCompat.getColor(this@SingBoxProfilesActivity, R.color.surface_elevated))
-                                        setTextColor(ContextCompat.getColor(this@SingBoxProfilesActivity, R.color.text_primary))
+                                        setBackgroundTint(ContextCompat.getColor(this@XrayProfilesActivity, R.color.surface_elevated))
+                                        setTextColor(ContextCompat.getColor(this@XrayProfilesActivity, R.color.text_primary))
                                         setActionTextColor(colorAccentPrimary)
                                         setAction("Undo") {
                                             lifecycleScope.launch {
                                                 val restored = withContext(Dispatchers.IO) {
-                                                    SingBoxProfileRepository.restoreProfile(
+                                                    XrayProfileRepository.restoreProfile(
                                                         filesDir = filesDir,
                                                         profile = deletedProfile,
                                                         index = deletedIndex,

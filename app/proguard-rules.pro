@@ -39,11 +39,11 @@
 -keep class io.aethervpn.android.core.ScannerStatus { *; }
 -keep class io.aethervpn.android.core.ResolverScanState { *; }
 
-# Sing-box data models and enums
--keep class io.aethervpn.android.core.ParsedSingBoxProfile { *; }
--keep class io.aethervpn.android.core.BulkSingBoxParseResult { *; }
--keep class io.aethervpn.android.core.SingBoxTuningPreset { *; }
--keep class io.aethervpn.android.core.SingBoxBlockQuicMode { *; }
+# Xray data models and enums
+-keep class io.aethervpn.android.core.ParsedXrayProfile { *; }
+-keep class io.aethervpn.android.core.BulkXrayParseResult { *; }
+-keep class io.aethervpn.android.core.XrayTuningPreset { *; }
+-keep class io.aethervpn.android.core.XrayBlockQuicMode { *; }
 
 # Aether, VpnConfig, VpnState, Chain, Updater, and UI models/enums
 -keep class io.aethervpn.android.core.VpnConfig { *; }
@@ -94,7 +94,7 @@
 # Serialization & bsdiff/updater classes
 -keep class io.aethervpn.android.core.BsPatch { *; }
 -keep class io.aethervpn.android.core.UpdateManager { *; }
--keep class io.aethervpn.android.core.SingBoxConfigParser { *; }
+-keep class io.aethervpn.android.core.XrayConfigParser { *; }
 -keep class io.aethervpn.android.core.SoarProfileParser { *; }
 -keep class io.aethervpn.android.core.SoarProfileStore { *; }
 -keep class io.aethervpn.android.core.SoarResolverPackStore { *; }

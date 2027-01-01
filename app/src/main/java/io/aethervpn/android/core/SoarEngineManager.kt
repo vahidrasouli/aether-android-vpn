@@ -74,7 +74,7 @@ object SoarStateStore {
 
 /**
  * Manages the isolated `libsoar.so` subprocess (`github.com/getlantern/soar-rs` Rust wrapper).
- * Self-contained so Aether, Sing-box, and Psiphon remain completely untouched.
+ * Self-contained so Aether, Xray, and Psiphon remain completely untouched.
  */
 class SoarEngineManager(private val privateDataDir: File) {
 

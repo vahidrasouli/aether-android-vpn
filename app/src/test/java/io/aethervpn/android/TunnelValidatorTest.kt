@@ -1,7 +1,7 @@
 package io.aethervpn.android
 
 import io.aethervpn.android.core.PsiphonMode
-import io.aethervpn.android.core.SingBoxEngineManager
+import io.aethervpn.android.core.XrayEngineManager
 import io.aethervpn.android.core.SpeedProbeResult
 import io.aethervpn.android.core.TunnelValidator
 import org.junit.Assert.assertEquals
@@ -454,12 +454,12 @@ class TunnelValidatorTest {
 
     @Test
     fun formatsDirectSocks5SpeedProbeDiagnosticLines() {
-        val okLine = SingBoxEngineManager.formatSpeedProbeLog(
+        val okLine = XrayEngineManager.formatSpeedProbeLog(
             Result.success(SpeedProbeResult(bytesDownloaded = 262_144, elapsedMs = 420, kbPerSec = 609))
         )
         assertEquals("Direct SOCKS5 throughput: 256KB in 420ms (609 KB/s)", okLine)
 
-        val failLine = SingBoxEngineManager.formatSpeedProbeLog(
+        val failLine = XrayEngineManager.formatSpeedProbeLog(
             Result.failure(IllegalStateException("Read timed out (stalled at 32KB / 32768B)"))
         )
         assertTrue(failLine.contains("Direct SOCKS5 throughput failed (256KB):"))

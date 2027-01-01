@@ -58,7 +58,7 @@ class UpstreamProxyHelperTest {
         assertEquals(UpstreamProxyProtocol.SOCKS5, clash.protocol)
         assertEquals("127.0.0.1", clash.host)
         assertEquals(7890, clash.port)
-        assertEquals(UpstreamProxyPreset.SINGBOX_CLASH, clash.detectedPreset())
+        assertEquals(UpstreamProxyPreset.XRAY_CLASH, clash.detectedPreset())
 
         val http = StructuredUpstreamProxy.parse("http://10.0.0.2:3128")
         assertTrue(http.enabled)

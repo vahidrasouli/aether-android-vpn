@@ -6,13 +6,13 @@ import io.aethervpn.android.core.DiagnosticLogBuffer
 import io.aethervpn.android.core.DiagnosticSessionMetadata
 import io.aethervpn.android.core.DpiEvasionTuningParams
 import io.aethervpn.android.core.EngineLabPreset
-import io.aethervpn.android.core.SingBoxConfigParser
-import io.aethervpn.android.core.SingBoxEngineManager
-import io.aethervpn.android.core.SingBoxProfile
-import io.aethervpn.android.core.SingBoxProfileRepository
-import io.aethervpn.android.core.SingBoxProfileStoreState
-import io.aethervpn.android.core.SingBoxSubscription
-import io.aethervpn.android.core.SingBoxTuningPreset
+import io.aethervpn.android.core.XrayConfigParser
+import io.aethervpn.android.core.XrayEngineManager
+import io.aethervpn.android.core.XrayProfile
+import io.aethervpn.android.core.XrayProfileRepository
+import io.aethervpn.android.core.XrayProfileStoreState
+import io.aethervpn.android.core.XraySubscription
+import io.aethervpn.android.core.XrayTuningPreset
 import io.aethervpn.android.core.VpnConfig
 import io.aethervpn.android.core.XrayConfigBuilder
 import org.json.JSONObject
@@ -24,7 +24,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-class SingBoxTuningTest {
+class XrayTuningTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -35,79 +35,79 @@ class SingBoxTuningTest {
         "hy2://hy2pass@hy2.example.com:8443?sni=hy2.example.com#TestHy2"
 
     @Test
-    fun defaultConfigMatchesBalancedSingBoxTuningPreset() {
+    fun defaultConfigMatchesBalancedXrayTuningPreset() {
         val cfg = VpnConfig()
-        assertEquals(SingBoxTuningPreset.BALANCED, cfg.detectSingBoxTuningPreset())
-        assertEquals("96MiB", cfg.sbGoMemLimit)
-        assertEquals("Auto", cfg.sbGoMaxProcs)
-        assertEquals("100", cfg.sbGoGc)
-        assertEquals("warn", cfg.sbLogLevel)
+        assertEquals(XrayTuningPreset.BALANCED, cfg.detectXrayTuningPreset())
+        assertEquals("96MiB", cfg.xrayGoMemLimit)
+        assertEquals("Auto", cfg.xrayGoMaxProcs)
+        assertEquals("100", cfg.xrayGoGc)
+        assertEquals("warn", cfg.xrayLogLevel)
     }
 
     @Test
     fun ecoBalancedTurboPresetsApplyExactValuesAndDetectCustom() {
-        val eco = VpnConfig().applySingBoxTuningPreset(SingBoxTuningPreset.ECO)
-        assertEquals(SingBoxTuningPreset.ECO, eco.detectSingBoxTuningPreset())
-        assertEquals("48MiB", eco.sbGoMemLimit)
-        assertEquals("2", eco.sbGoMaxProcs)
-        assertEquals("50", eco.sbGoGc)
-        assertEquals("error", eco.sbLogLevel)
+        val eco = VpnConfig().applyXrayTuningPreset(XrayTuningPreset.ECO)
+        assertEquals(XrayTuningPreset.ECO, eco.detectXrayTuningPreset())
+        assertEquals("48MiB", eco.xrayGoMemLimit)
+        assertEquals("2", eco.xrayGoMaxProcs)
+        assertEquals("50", eco.xrayGoGc)
+        assertEquals("error", eco.xrayLogLevel)
 
-        val balanced = eco.applySingBoxTuningPreset(SingBoxTuningPreset.BALANCED)
-        assertEquals(SingBoxTuningPreset.BALANCED, balanced.detectSingBoxTuningPreset())
-        assertEquals("96MiB", balanced.sbGoMemLimit)
-        assertEquals("Auto", balanced.sbGoMaxProcs)
-        assertEquals("100", balanced.sbGoGc)
-        assertEquals("warn", balanced.sbLogLevel)
+        val balanced = eco.applyXrayTuningPreset(XrayTuningPreset.BALANCED)
+        assertEquals(XrayTuningPreset.BALANCED, balanced.detectXrayTuningPreset())
+        assertEquals("96MiB", balanced.xrayGoMemLimit)
+        assertEquals("Auto", balanced.xrayGoMaxProcs)
+        assertEquals("100", balanced.xrayGoGc)
+        assertEquals("warn", balanced.xrayLogLevel)
 
-        val turbo = balanced.applySingBoxTuningPreset(SingBoxTuningPreset.TURBO)
-        assertEquals(SingBoxTuningPreset.TURBO, turbo.detectSingBoxTuningPreset())
-        assertEquals("Auto", turbo.sbGoMemLimit)
-        assertEquals("Auto", turbo.sbGoMaxProcs)
-        assertEquals("100", turbo.sbGoGc)
-        assertEquals("warn", turbo.sbLogLevel)
+        val turbo = balanced.applyXrayTuningPreset(XrayTuningPreset.TURBO)
+        assertEquals(XrayTuningPreset.TURBO, turbo.detectXrayTuningPreset())
+        assertEquals("Auto", turbo.xrayGoMemLimit)
+        assertEquals("Auto", turbo.xrayGoMaxProcs)
+        assertEquals("100", turbo.xrayGoGc)
+        assertEquals("warn", turbo.xrayLogLevel)
 
         // Changing any live field switches to CUSTOM
-        assertEquals(SingBoxTuningPreset.CUSTOM, turbo.copy(sbGoMemLimit = "32MiB").detectSingBoxTuningPreset())
-        assertEquals(SingBoxTuningPreset.CUSTOM, turbo.copy(sbGoMaxProcs = "1").detectSingBoxTuningPreset())
-        assertEquals(SingBoxTuningPreset.CUSTOM, turbo.copy(sbGoGc = "25").detectSingBoxTuningPreset())
-        assertEquals(SingBoxTuningPreset.CUSTOM, turbo.copy(sbLogLevel = "info").detectSingBoxTuningPreset())
+        assertEquals(XrayTuningPreset.CUSTOM, turbo.copy(xrayGoMemLimit = "32MiB").detectXrayTuningPreset())
+        assertEquals(XrayTuningPreset.CUSTOM, turbo.copy(xrayGoMaxProcs = "1").detectXrayTuningPreset())
+        assertEquals(XrayTuningPreset.CUSTOM, turbo.copy(xrayGoGc = "25").detectXrayTuningPreset())
+        assertEquals(XrayTuningPreset.CUSTOM, turbo.copy(xrayLogLevel = "info").detectXrayTuningPreset())
 
-        val reset = turbo.copy(sbGoMemLimit = "24MiB", sbLogLevel = "debug").resetSingBoxTuningDefaults()
-        assertEquals(SingBoxTuningPreset.BALANCED, reset.detectSingBoxTuningPreset())
-        assertEquals("96MiB", reset.sbGoMemLimit)
-        assertEquals("warn", reset.sbLogLevel)
+        val reset = turbo.copy(xrayGoMemLimit = "24MiB", xrayLogLevel = "debug").resetXrayTuningDefaults()
+        assertEquals(XrayTuningPreset.BALANCED, reset.detectXrayTuningPreset())
+        assertEquals("96MiB", reset.xrayGoMemLimit)
+        assertEquals("warn", reset.xrayLogLevel)
     }
 
     @Test
-    fun vpnConfigBackupJsonPersistsAllSingBoxTuningFields() {
+    fun vpnConfigBackupJsonPersistsAllXrayTuningFields() {
         val original = VpnConfig()
-            .applySingBoxTuningPreset(SingBoxTuningPreset.TURBO)
+            .applyXrayTuningPreset(XrayTuningPreset.TURBO)
             .copy(
-                sbGoMemLimit = "24MiB",
-                sbGoMaxProcs = "Auto",
-                sbGoGc = "25",
-                sbLogLevel = "info",
-                sbSpeedTestUrl = "https://speed.cloudflare.com/__down?bytes=2097152"
+                xrayGoMemLimit = "24MiB",
+                xrayGoMaxProcs = "Auto",
+                xrayGoGc = "25",
+                xrayLogLevel = "info",
+                xraySpeedTestUrl = "https://speed.cloudflare.com/__down?bytes=2097152"
             )
 
         val restored = VpnConfig.fromBackupJson(original.toSafeBackupJson()).getOrThrow()
-        assertEquals("24MiB", restored.sbGoMemLimit)
-        assertEquals("Auto", restored.sbGoMaxProcs)
-        assertEquals("25", restored.sbGoGc)
-        assertEquals("info", restored.sbLogLevel)
-        assertEquals("https://speed.cloudflare.com/__down?bytes=2097152", restored.sbSpeedTestUrl)
+        assertEquals("24MiB", restored.xrayGoMemLimit)
+        assertEquals("Auto", restored.xrayGoMaxProcs)
+        assertEquals("25", restored.xrayGoGc)
+        assertEquals("info", restored.xrayLogLevel)
+        assertEquals("https://speed.cloudflare.com/__down?bytes=2097152", restored.xraySpeedTestUrl)
     }
 
     @Test
     fun legacyPersistedDeadSbPrefsAndBackupFieldsAreIgnoredSafely() {
         val legacyBackupJson = """
             {
-              "sbGoMemLimit": "48MiB",
-              "sbGoMaxProcs": "2",
-              "sbGoGc": "50",
-              "sbLogLevel": "info",
-              "sbSpeedTestUrl": "https://example.com/speed",
+              "xrayGoMemLimit": "48MiB",
+              "xrayGoMaxProcs": "2",
+              "xrayGoGc": "50",
+              "xrayLogLevel": "info",
+              "xraySpeedTestUrl": "https://example.com/speed",
               "sbRemoteDns": "8.8.8.8",
               "sbDirectDns": "223.5.5.5",
               "sbDnsStrategy": "prefer_ipv6",
@@ -128,11 +128,11 @@ class SingBoxTuningTest {
             }
         """.trimIndent()
         val restored = VpnConfig.fromBackupJson(legacyBackupJson).getOrThrow()
-        assertEquals("48MiB", restored.sbGoMemLimit)
-        assertEquals("2", restored.sbGoMaxProcs)
-        assertEquals("50", restored.sbGoGc)
-        assertEquals("info", restored.sbLogLevel)
-        assertEquals("https://example.com/speed", restored.sbSpeedTestUrl)
+        assertEquals("48MiB", restored.xrayGoMemLimit)
+        assertEquals("2", restored.xrayGoMaxProcs)
+        assertEquals("50", restored.xrayGoGc)
+        assertEquals("info", restored.xrayLogLevel)
+        assertEquals("https://example.com/speed", restored.xraySpeedTestUrl)
 
         val reserialized = JSONObject(restored.toSafeBackupJson())
         assertFalse(reserialized.has("sbRemoteDns"))
@@ -150,7 +150,7 @@ class SingBoxTuningTest {
         assertFalse(reserialized.has("sbUtlsEnabled"))
         assertFalse(reserialized.has("sbEchEnabled"))
 
-        // Old singbox_profiles.json with dead .srs flags loads safely with profiles untouched.
+        // Old xray_profiles.json with dead .srs flags loads safely with profiles untouched.
         val dir = tempFolder.newFolder("legacy_repo_migration")
         val legacyStoreJson = """
             {
@@ -167,8 +167,8 @@ class SingBoxTuningTest {
               ]
             }
         """.trimIndent()
-        java.io.File(dir, "singbox_profiles.json").writeText(legacyStoreJson)
-        val loaded = SingBoxProfileRepository.load(dir)
+        java.io.File(dir, "xray_profiles.json").writeText(legacyStoreJson)
+        val loaded = XrayProfileRepository.load(dir)
         assertNull(loaded.loadError)
         assertEquals(1, loaded.profiles.size)
         assertEquals("p1", loaded.activeProfileId)
@@ -176,13 +176,13 @@ class SingBoxTuningTest {
     }
 
     @Test
-    fun hevTunnelManagerWritesTelegramSafeTimeoutsForSingBoxOnly() {
+    fun hevTunnelManagerWritesTelegramSafeTimeoutsForXrayOnly() {
         val mgr = io.aethervpn.android.core.HevTunnelManager(java.io.File(System.getProperty("java.io.tmpdir") ?: "."))
         val yaml = mgr.generateYamlConfig(
             VpnConfig(
-                singBoxEnabled = true,
-                singBoxOnly = true,
-                chainMode = io.aethervpn.android.core.ChainMode.SINGBOX_ONLY
+                xrayEnabled = true,
+                xrayOnly = true,
+                chainMode = io.aethervpn.android.core.ChainMode.XRAY_ONLY
             )
         )
         assertTrue(yaml.contains("mtu: 1500"))
@@ -202,7 +202,7 @@ class SingBoxTuningTest {
     @Test
     fun bulkImport1500ConfigsDeduplicatesAndSavesAtomicallyUnderOneSecond() = kotlinx.coroutines.runBlocking {
         val dir = tempFolder.newFolder("bulk_1500")
-        SingBoxProfileRepository.clearCache()
+        XrayProfileRepository.clearCache()
 
         val sb = StringBuilder(1500 * 96)
         for (i in 1..1500) {
@@ -226,7 +226,7 @@ class SingBoxTuningTest {
         }
 
         val startMs = System.currentTimeMillis()
-        val res = SingBoxProfileRepository.addProfilesToCardAsync(
+        val res = XrayProfileRepository.addProfilesToCardAsync(
             filesDir = dir,
             rawInput = sb.toString(),
             newCardName = "Bulk1500"
@@ -237,8 +237,8 @@ class SingBoxTuningTest {
         assertTrue("Expected bulk 1500 import < 1000ms, took ${elapsedMs}ms", elapsedMs < 1000L)
 
         // Verify compact JSON persisted in a single file and in-memory cache returns exact same instance
-        val loaded1 = SingBoxProfileRepository.load(dir)
-        val loaded2 = SingBoxProfileRepository.load(dir)
+        val loaded1 = XrayProfileRepository.load(dir)
+        val loaded2 = XrayProfileRepository.load(dir)
         assertEquals(1500, loaded1.profiles.size)
         assertTrue(loaded1 === loaded2)
     }
@@ -262,9 +262,9 @@ class SingBoxTuningTest {
     @Test
     fun dialDesyncPersistsPerCardAndPerConfigAndResolvesInRepo() {
         val dir = tempFolder.newFolder("desync_repo")
-        SingBoxProfileRepository.clearCache()
+        XrayProfileRepository.clearCache()
 
-        val (imported, _, cardId) = SingBoxProfileRepository.addProfilesToCard(
+        val (imported, _, cardId) = XrayProfileRepository.addProfilesToCard(
             filesDir = dir,
             rawInput = sampleVlessUri,
             newCardName = "DesyncCard"
@@ -272,25 +272,25 @@ class SingBoxTuningTest {
         val profile = imported.single()
 
         val cardTtl = DialDesyncConfig(mode = DialDesyncMode.TTL_DESYNC, param = "10")
-        SingBoxProfileRepository.updateCardDialDesync(dir, cardId, cardTtl).getOrThrow()
+        XrayProfileRepository.updateCardDialDesync(dir, cardId, cardTtl).getOrThrow()
 
-        SingBoxProfileRepository.clearCache()
-        val afterCard = SingBoxProfileRepository.load(dir)
+        XrayProfileRepository.clearCache()
+        val afterCard = XrayProfileRepository.load(dir)
         val reloadedProfile = afterCard.profiles.single { it.id == profile.id }
-        assertEquals(cardTtl, SingBoxProfileRepository.resolveEffectiveDialDesync(afterCard, reloadedProfile))
+        assertEquals(cardTtl, XrayProfileRepository.resolveEffectiveDialDesync(afterCard, reloadedProfile))
 
         val cfgOob = DialDesyncConfig(mode = DialDesyncMode.TCP_OOB, param = "0,0")
-        SingBoxProfileRepository.updateProfileDialDesync(dir, profile.id, cfgOob).getOrThrow()
+        XrayProfileRepository.updateProfileDialDesync(dir, profile.id, cfgOob).getOrThrow()
 
-        SingBoxProfileRepository.clearCache()
-        val afterConfig = SingBoxProfileRepository.load(dir)
-        assertEquals(cfgOob, SingBoxProfileRepository.resolveEffectiveDialDesync(afterConfig, afterConfig.profiles.single()))
+        XrayProfileRepository.clearCache()
+        val afterConfig = XrayProfileRepository.load(dir)
+        assertEquals(cfgOob, XrayProfileRepository.resolveEffectiveDialDesync(afterConfig, afterConfig.profiles.single()))
 
         val manualDesync = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "auto", decoyTtl = "10")
-        SingBoxProfileRepository.updateCardDialDesync(dir, SingBoxProfileRepository.TAB_MANUAL_ID, manualDesync).getOrThrow()
-        SingBoxProfileRepository.clearCache()
-        val afterManual = SingBoxProfileRepository.load(dir)
-        assertEquals(manualDesync, SingBoxProfileRepository.getCardDialDesync(afterManual, SingBoxProfileRepository.TAB_MANUAL_ID))
+        XrayProfileRepository.updateCardDialDesync(dir, XrayProfileRepository.TAB_MANUAL_ID, manualDesync).getOrThrow()
+        XrayProfileRepository.clearCache()
+        val afterManual = XrayProfileRepository.load(dir)
+        assertEquals(manualDesync, XrayProfileRepository.getCardDialDesync(afterManual, XrayProfileRepository.TAB_MANUAL_ID))
     }
 
     @Test
@@ -399,36 +399,36 @@ class SingBoxTuningTest {
 
     @Test
     fun strictPassValidationRejectsNullZeroAndNegativeLatencies() {
-        assertFalse(SingBoxProfileRepository.isHealthyLatency(null))
-        assertFalse(SingBoxProfileRepository.isHealthyLatency(0L))
-        assertFalse(SingBoxProfileRepository.isHealthyLatency(-1L))
-        assertFalse(SingBoxProfileRepository.isHealthyLatency(SingBoxProfileRepository.FAILED_PING_MS))
-        assertFalse(SingBoxProfileRepository.isHealthyLatency(-42L))
+        assertFalse(XrayProfileRepository.isHealthyLatency(null))
+        assertFalse(XrayProfileRepository.isHealthyLatency(0L))
+        assertFalse(XrayProfileRepository.isHealthyLatency(-1L))
+        assertFalse(XrayProfileRepository.isHealthyLatency(XrayProfileRepository.FAILED_PING_MS))
+        assertFalse(XrayProfileRepository.isHealthyLatency(-42L))
 
-        assertTrue(SingBoxProfileRepository.isHealthyLatency(1L))
-        assertTrue(SingBoxProfileRepository.isHealthyLatency(145L))
+        assertTrue(XrayProfileRepository.isHealthyLatency(1L))
+        assertTrue(XrayProfileRepository.isHealthyLatency(145L))
 
-        assertFalse(SingBoxProfileRepository.isFailedLatency(null))
-        assertFalse(SingBoxProfileRepository.isFailedLatency(120L))
-        assertTrue(SingBoxProfileRepository.isFailedLatency(null, isMarkedFailed = true))
-        assertTrue(SingBoxProfileRepository.isFailedLatency(120L, isMarkedFailed = true))
-        assertTrue(SingBoxProfileRepository.isFailedLatency(0L))
-        assertTrue(SingBoxProfileRepository.isFailedLatency(SingBoxProfileRepository.FAILED_PING_MS))
+        assertFalse(XrayProfileRepository.isFailedLatency(null))
+        assertFalse(XrayProfileRepository.isFailedLatency(120L))
+        assertTrue(XrayProfileRepository.isFailedLatency(null, isMarkedFailed = true))
+        assertTrue(XrayProfileRepository.isFailedLatency(120L, isMarkedFailed = true))
+        assertTrue(XrayProfileRepository.isFailedLatency(0L))
+        assertTrue(XrayProfileRepository.isFailedLatency(XrayProfileRepository.FAILED_PING_MS))
     }
 
     @Test
     fun sortProfilesBySpeedOrdersHealthyUntestedThenFailed() {
         val dsConfig = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "example.com")
-        val pFailedSentinel = SingBoxProfile("f1", "FailedSentinel", "VLESS", "vless://f1", lastPingMs = SingBoxProfileRepository.FAILED_PING_MS)
-        val pZeroPing = SingBoxProfile("f2", "ZeroPing", "VLESS", "vless://f2", lastPingMs = 0L)
-        val pStaleMarkedFailed = SingBoxProfile("f3", "StaleMarkedFailed", "VLESS", "vless://f3", lastPingMs = 45L)
-        val pUntested1 = SingBoxProfile("u1", "Untested1", "VLESS", "vless://u1", lastPingMs = null)
-        val pUntested2 = SingBoxProfile("u2", "Untested2", "VLESS", "vless://u2", lastPingMs = null)
-        val pSlow = SingBoxProfile("h3", "Slow", "VLESS", "vless://h3", lastPingMs = 380L)
-        val pFast = SingBoxProfile("h1", "Fast", "VLESS", "vless://h1", lastPingMs = 55L, dialDesync = dsConfig)
-        val pMid = SingBoxProfile("h2", "Mid", "VLESS", "vless://h2", lastPingMs = 190L)
+        val pFailedSentinel = XrayProfile("f1", "FailedSentinel", "VLESS", "vless://f1", lastPingMs = XrayProfileRepository.FAILED_PING_MS)
+        val pZeroPing = XrayProfile("f2", "ZeroPing", "VLESS", "vless://f2", lastPingMs = 0L)
+        val pStaleMarkedFailed = XrayProfile("f3", "StaleMarkedFailed", "VLESS", "vless://f3", lastPingMs = 45L)
+        val pUntested1 = XrayProfile("u1", "Untested1", "VLESS", "vless://u1", lastPingMs = null)
+        val pUntested2 = XrayProfile("u2", "Untested2", "VLESS", "vless://u2", lastPingMs = null)
+        val pSlow = XrayProfile("h3", "Slow", "VLESS", "vless://h3", lastPingMs = 380L)
+        val pFast = XrayProfile("h1", "Fast", "VLESS", "vless://h1", lastPingMs = 55L, dialDesync = dsConfig)
+        val pMid = XrayProfile("h2", "Mid", "VLESS", "vless://h2", lastPingMs = 190L)
 
-        val sorted = SingBoxProfileRepository.sortProfilesBySpeed(
+        val sorted = XrayProfileRepository.sortProfilesBySpeed(
             profiles = listOf(pFailedSentinel, pUntested1, pSlow, pZeroPing, pMid, pUntested2, pFast, pStaleMarkedFailed),
             failedIds = setOf("f3")
         )
@@ -443,44 +443,44 @@ class SingBoxTuningTest {
 
     @Test
     fun sortProfilesBySpeedInTabPreservesOtherCardsAndPersistsFailedSentinel() {
-        val dir = createTempDir(prefix = "singbox_sort_test_")
+        val dir = createTempDir(prefix = "xray_sort_test_")
         try {
-            SingBoxProfileRepository.clearCache()
+            XrayProfileRepository.clearCache()
             val profiles = listOf(
-                SingBoxProfile("a1", "CardA-Untested", "VLESS", "vless://a1", lastPingMs = null, subscriptionId = "subA"),
-                SingBoxProfile("b1", "CardB-Slow", "VLESS", "vless://b1", lastPingMs = 500L, subscriptionId = "subB"),
-                SingBoxProfile("a2", "CardA-Failed", "VLESS", "vless://a2", lastPingMs = SingBoxProfileRepository.FAILED_PING_MS, subscriptionId = "subA"),
-                SingBoxProfile("b2", "CardB-Fast", "VLESS", "vless://b2", lastPingMs = 40L, subscriptionId = "subB"),
-                SingBoxProfile("a3", "CardA-Fast", "VLESS", "vless://a3", lastPingMs = 80L, subscriptionId = "subA")
+                XrayProfile("a1", "CardA-Untested", "VLESS", "vless://a1", lastPingMs = null, subscriptionId = "subA"),
+                XrayProfile("b1", "CardB-Slow", "VLESS", "vless://b1", lastPingMs = 500L, subscriptionId = "subB"),
+                XrayProfile("a2", "CardA-Failed", "VLESS", "vless://a2", lastPingMs = XrayProfileRepository.FAILED_PING_MS, subscriptionId = "subA"),
+                XrayProfile("b2", "CardB-Fast", "VLESS", "vless://b2", lastPingMs = 40L, subscriptionId = "subB"),
+                XrayProfile("a3", "CardA-Fast", "VLESS", "vless://a3", lastPingMs = 80L, subscriptionId = "subA")
             )
-            val initial = SingBoxProfileStoreState(
+            val initial = XrayProfileStoreState(
                 activeProfileId = "a1",
                 profiles = profiles,
                 subscriptions = listOf(
-                    SingBoxSubscription("subA", "Card A"),
-                    SingBoxSubscription("subB", "Card B")
+                    XraySubscription("subA", "Card A"),
+                    XraySubscription("subB", "Card B")
                 ),
                 selectedTabId = "subA"
             )
-            SingBoxProfileRepository.save(dir, initial)
+            XrayProfileRepository.save(dir, initial)
 
-            val sortedState = SingBoxProfileRepository.sortProfilesByPing(dir, tabId = "subA")
-            val cardA = SingBoxProfileRepository.filterProfilesByTab(sortedState.profiles, "subA")
-            val cardB = SingBoxProfileRepository.filterProfilesByTab(sortedState.profiles, "subB")
+            val sortedState = XrayProfileRepository.sortProfilesByPing(dir, tabId = "subA")
+            val cardA = XrayProfileRepository.filterProfilesByTab(sortedState.profiles, "subA")
+            val cardB = XrayProfileRepository.filterProfilesByTab(sortedState.profiles, "subB")
 
             assertEquals(listOf("a3", "a1", "a2"), cardA.map { it.id })
             assertEquals(listOf("b1", "b2"), cardB.map { it.id })
             assertEquals("a1", sortedState.activeProfileId)
 
             // Reload from disk to verify FAILED_PING_MS sentinel round-trips cleanly
-            SingBoxProfileRepository.clearCache()
-            val reloaded = SingBoxProfileRepository.load(dir)
+            XrayProfileRepository.clearCache()
+            val reloaded = XrayProfileRepository.load(dir)
             val reloadedFailed = reloaded.profiles.first { it.id == "a2" }
-            assertEquals(SingBoxProfileRepository.FAILED_PING_MS, reloadedFailed.lastPingMs)
-            assertTrue(SingBoxProfileRepository.isFailedLatency(reloadedFailed.lastPingMs))
-            assertFalse(SingBoxProfileRepository.isHealthyLatency(reloadedFailed.lastPingMs))
+            assertEquals(XrayProfileRepository.FAILED_PING_MS, reloadedFailed.lastPingMs)
+            assertTrue(XrayProfileRepository.isFailedLatency(reloadedFailed.lastPingMs))
+            assertFalse(XrayProfileRepository.isHealthyLatency(reloadedFailed.lastPingMs))
         } finally {
-            SingBoxProfileRepository.clearCache()
+            XrayProfileRepository.clearCache()
             dir.deleteRecursively()
         }
     }
@@ -689,25 +689,25 @@ class SingBoxTuningTest {
         val trojanUri = "trojan://pass@example.com:443?security=tls"
         val ssUri = "ss://YWVzLTI1Ni1nY206cGFzcw@example.com:8388"
         val xrayRawJson = """{"outbounds":[{"protocol":"vless","settings":{}}]}"""
-        val singBoxRawJson = """{"outbounds":[{"type":"vless","server":"example.com"}]}"""
+        val xrayRawJson = """{"outbounds":[{"type":"vless","server":"example.com"}]}"""
 
         // Supported standard configs route to Xray when libxray.so is present
         assertTrue(XrayConfigBuilder.isXrayCompatible(vlessXhttp))
         assertTrue(XrayConfigBuilder.isXrayCompatible("hy2://pass@example.com:443"))
         assertTrue(XrayConfigBuilder.isXrayCompatible("hysteria2://pass@example.com:443"))
         assertTrue(XrayConfigBuilder.isXrayCompatible("""{"outbounds":[{"protocol":"hysteria","settings":{"version":2}}]}"""))
-        assertTrue(SingBoxEngineManager.shouldUseXray(vlessXhttp, hasXrayBinary = true))
-        assertTrue(SingBoxEngineManager.shouldUseXray(vmessUri, hasXrayBinary = true))
-        assertTrue(SingBoxEngineManager.shouldUseXray(trojanUri, hasXrayBinary = true))
-        assertTrue(SingBoxEngineManager.shouldUseXray(ssUri, hasXrayBinary = true))
-        assertTrue(SingBoxEngineManager.shouldUseXray("hy2://pass@example.com:443", hasXrayBinary = true))
-        assertTrue(SingBoxEngineManager.shouldUseXray("hysteria2://pass@example.com:443", hasXrayBinary = true))
-        assertTrue(SingBoxEngineManager.shouldUseXray(xrayRawJson, hasXrayBinary = true))
+        assertTrue(XrayEngineManager.shouldUseXray(vlessXhttp, hasXrayBinary = true))
+        assertTrue(XrayEngineManager.shouldUseXray(vmessUri, hasXrayBinary = true))
+        assertTrue(XrayEngineManager.shouldUseXray(trojanUri, hasXrayBinary = true))
+        assertTrue(XrayEngineManager.shouldUseXray(ssUri, hasXrayBinary = true))
+        assertTrue(XrayEngineManager.shouldUseXray("hy2://pass@example.com:443", hasXrayBinary = true))
+        assertTrue(XrayEngineManager.shouldUseXray("hysteria2://pass@example.com:443", hasXrayBinary = true))
+        assertTrue(XrayEngineManager.shouldUseXray(xrayRawJson, hasXrayBinary = true))
 
-        // Xray-only: missing binary or unsupported protocols do not route to sing-box
-        assertFalse(SingBoxEngineManager.shouldUseXray(vlessXhttp, hasXrayBinary = false))
+        // Xray-only: missing binary or unsupported protocols do not route to xray
+        assertFalse(XrayEngineManager.shouldUseXray(vlessXhttp, hasXrayBinary = false))
 
-        // Legacy/non-Xray protocols and raw sing-box JSON are rejected cleanly
+        // Legacy/non-Xray protocols and raw xray JSON are rejected cleanly
         for (legacy in listOf(
             "hysteria://pass@example.com:443",
             "tuic://uuid:pass@example.com:443",
@@ -716,13 +716,13 @@ class SingBoxTuningTest {
             "ssh://user@example.com:22",
             "socks5://user:pass@example.com:1080",
             "http://example.com:8080",
-            singBoxRawJson,
+            xrayRawJson,
             ""
         )) {
             assertFalse(XrayConfigBuilder.isXrayCompatible(legacy))
-            assertFalse(SingBoxEngineManager.shouldUseXray(legacy, hasXrayBinary = true))
+            assertFalse(XrayEngineManager.shouldUseXray(legacy, hasXrayBinary = true))
         }
-        assertTrue(SingBoxEngineManager.UNSUPPORTED_PROTOCOL_ERROR.contains("Xray-core"))
+        assertTrue(XrayEngineManager.UNSUPPORTED_PROTOCOL_ERROR.contains("Xray-core"))
     }
 
     @Test
@@ -732,60 +732,60 @@ class SingBoxTuningTest {
         val active = DialDesyncConfig(mode = DialDesyncMode.DECOY_SNI, param = "dns.auto.chatgpt.com")
 
         // Runtime env: DISCOVERED_DPI_EVASION must NEVER be set (spec flows only via sockopt JSON).
-        assertFalse(SingBoxEngineManager.resolveXrayEnvironment(null).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
-        assertFalse(SingBoxEngineManager.resolveXrayEnvironment(off).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
-        assertFalse(SingBoxEngineManager.resolveXrayEnvironment(inherit).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
-        assertFalse(SingBoxEngineManager.resolveXrayEnvironment(active).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
-        assertEquals("warn", SingBoxEngineManager.resolveXrayEnvironment(active, "warn")[SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR])
-        assertEquals("error", SingBoxEngineManager.resolveXrayEnvironment(active, "error")[SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR])
-        assertEquals("debug", SingBoxEngineManager.resolveXrayEnvironment(active, "debug")[SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR])
+        assertFalse(XrayEngineManager.resolveXrayEnvironment(null).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertFalse(XrayEngineManager.resolveXrayEnvironment(off).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertFalse(XrayEngineManager.resolveXrayEnvironment(inherit).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertFalse(XrayEngineManager.resolveXrayEnvironment(active).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertEquals("warn", XrayEngineManager.resolveXrayEnvironment(active, "warn")[XrayEngineManager.DPI_LOG_LEVEL_ENV_VAR])
+        assertEquals("error", XrayEngineManager.resolveXrayEnvironment(active, "error")[XrayEngineManager.DPI_LOG_LEVEL_ENV_VAR])
+        assertEquals("debug", XrayEngineManager.resolveXrayEnvironment(active, "debug")[XrayEngineManager.DPI_LOG_LEVEL_ENV_VAR])
 
         // Ephemeral env: also NEVER sets DISCOVERED_DPI_EVASION; forwards normalized log level.
-        assertFalse(SingBoxEngineManager.resolveEphemeralXrayEnvironment(off).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
-        assertFalse(SingBoxEngineManager.resolveEphemeralXrayEnvironment(inherit).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
-        assertFalse(SingBoxEngineManager.resolveEphemeralXrayEnvironment(active).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
-        assertEquals("warn", SingBoxEngineManager.resolveEphemeralXrayEnvironment(active, "warning")[SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR])
-        assertEquals("debug", SingBoxEngineManager.resolveEphemeralXrayEnvironment(active, "trace")[SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR])
+        assertFalse(XrayEngineManager.resolveEphemeralXrayEnvironment(off).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertFalse(XrayEngineManager.resolveEphemeralXrayEnvironment(inherit).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertFalse(XrayEngineManager.resolveEphemeralXrayEnvironment(active).containsKey(XrayConfigBuilder.DPI_EVASION_ENV_VAR))
+        assertEquals("warn", XrayEngineManager.resolveEphemeralXrayEnvironment(active, "warning")[XrayEngineManager.DPI_LOG_LEVEL_ENV_VAR])
+        assertEquals("debug", XrayEngineManager.resolveEphemeralXrayEnvironment(active, "trace")[XrayEngineManager.DPI_LOG_LEVEL_ENV_VAR])
 
         // Log line cleanup strips ANSI codes while preserving [DpiEvasion] events
         val raw = "\u001B[32m[DpiEvasion] dns-redirect chatgpt.com -> 104.18.32.47\u001B[0m  "
-        assertEquals("[DpiEvasion] dns-redirect chatgpt.com -> 104.18.32.47", SingBoxEngineManager.cleanXrayLogLine(raw))
+        assertEquals("[DpiEvasion] dns-redirect chatgpt.com -> 104.18.32.47", XrayEngineManager.cleanXrayLogLine(raw))
         val spam = "2026/12/23 19:55:10 [Warning] protocol error: received DATA after END_STREAM"
-        assertEquals("", SingBoxEngineManager.cleanXrayLogLine(spam))
+        assertEquals("", XrayEngineManager.cleanXrayLogLine(spam))
     }
 
     @Test
     fun xrayResourceCapsClampAndPresetMapping() {
         // Clamp checks
-        assertEquals("16MiB", SingBoxEngineManager.clampGoMemLimit("8MiB"))
-        assertEquals("512MiB", SingBoxEngineManager.clampGoMemLimit("2048MiB"))
-        assertEquals("96MiB", SingBoxEngineManager.clampGoMemLimit("96MB"))
-        assertEquals("48MiB", SingBoxEngineManager.clampGoMemLimit("Auto"))
-        assertEquals("48MiB", SingBoxEngineManager.clampGoMemLimit(""))
-        assertEquals("1", SingBoxEngineManager.clampGoMaxProcs("0"))
-        assertEquals("8", SingBoxEngineManager.clampGoMaxProcs("32"))
-        assertNull(SingBoxEngineManager.clampGoMaxProcs("Auto"))
-        assertNull(SingBoxEngineManager.clampGoMaxProcs(""))
-        assertEquals("10", SingBoxEngineManager.clampGoGc("5"))
-        assertEquals("200", SingBoxEngineManager.clampGoGc("500"))
-        assertEquals("75", SingBoxEngineManager.clampGoGc("75%"))
-        assertEquals("50", SingBoxEngineManager.clampGoGc("invalid"))
+        assertEquals("16MiB", XrayEngineManager.clampGoMemLimit("8MiB"))
+        assertEquals("512MiB", XrayEngineManager.clampGoMemLimit("2048MiB"))
+        assertEquals("96MiB", XrayEngineManager.clampGoMemLimit("96MB"))
+        assertEquals("48MiB", XrayEngineManager.clampGoMemLimit("Auto"))
+        assertEquals("48MiB", XrayEngineManager.clampGoMemLimit(""))
+        assertEquals("1", XrayEngineManager.clampGoMaxProcs("0"))
+        assertEquals("8", XrayEngineManager.clampGoMaxProcs("32"))
+        assertNull(XrayEngineManager.clampGoMaxProcs("Auto"))
+        assertNull(XrayEngineManager.clampGoMaxProcs(""))
+        assertEquals("10", XrayEngineManager.clampGoGc("5"))
+        assertEquals("200", XrayEngineManager.clampGoGc("500"))
+        assertEquals("75", XrayEngineManager.clampGoGc("75%"))
+        assertEquals("50", XrayEngineManager.clampGoGc("invalid"))
 
         // Preset mappings: ECO / BALANCED / TURBO
         val eco = VpnConfig().applyEngineLabPreset(EngineLabPreset.ECO)
-        val ecoEnv = SingBoxEngineManager.resolveXrayEnvironment(null, "warn", eco.goMemLimit, eco.goMaxProcs, eco.goGc)
+        val ecoEnv = XrayEngineManager.resolveXrayEnvironment(null, "warn", eco.goMemLimit, eco.goMaxProcs, eco.goGc)
         assertEquals("32MiB", ecoEnv["GOMEMLIMIT"])
         assertEquals("1", ecoEnv["GOMAXPROCS"])
         assertEquals("25", ecoEnv["GOGC"])
 
         val bal = VpnConfig().applyEngineLabPreset(EngineLabPreset.BALANCED)
-        val balEnv = SingBoxEngineManager.resolveXrayEnvironment(null, "warn", bal.goMemLimit, bal.goMaxProcs, bal.goGc)
+        val balEnv = XrayEngineManager.resolveXrayEnvironment(null, "warn", bal.goMemLimit, bal.goMaxProcs, bal.goGc)
         assertEquals("48MiB", balEnv["GOMEMLIMIT"])
         assertEquals("2", balEnv["GOMAXPROCS"])
         assertEquals("50", balEnv["GOGC"])
 
         val turbo = VpnConfig().applyEngineLabPreset(EngineLabPreset.TURBO)
-        val turboEnv = SingBoxEngineManager.resolveXrayEnvironment(null, "warn", turbo.goMemLimit, turbo.goMaxProcs, turbo.goGc)
+        val turboEnv = XrayEngineManager.resolveXrayEnvironment(null, "warn", turbo.goMemLimit, turbo.goMaxProcs, turbo.goGc)
         assertEquals("64MiB", turboEnv["GOMEMLIMIT"])
         assertEquals("4", turboEnv["GOMAXPROCS"])
         assertEquals("100", turboEnv["GOGC"])
@@ -818,7 +818,7 @@ class SingBoxTuningTest {
             val unexpectedLatch = java.util.concurrent.CountDownLatch(1)
             val seenCodes = java.util.Collections.synchronizedList(mutableListOf<Int>())
             val currentGen = java.util.concurrent.atomic.AtomicLong(1L)
-            SingBoxEngineManager.startDeathWatcher(
+            XrayEngineManager.startDeathWatcher(
                 scope = scope,
                 proc = unexpectedProc,
                 gen = 1L,
@@ -837,7 +837,7 @@ class SingBoxTuningTest {
             val intentionalProc = FakeProcess(143)
             val intentionalFlag = java.util.concurrent.atomic.AtomicBoolean(false)
             val intentionalFired = java.util.concurrent.atomic.AtomicBoolean(false)
-            val intentionalJob = SingBoxEngineManager.startDeathWatcher(
+            val intentionalJob = XrayEngineManager.startDeathWatcher(
                 scope = scope,
                 proc = intentionalProc,
                 gen = 2L,
@@ -854,7 +854,7 @@ class SingBoxTuningTest {
             val staleProc = FakeProcess(1)
             val staleFired = java.util.concurrent.atomic.AtomicBoolean(false)
             val genRef = java.util.concurrent.atomic.AtomicLong(10L)
-            val staleJob = SingBoxEngineManager.startDeathWatcher(
+            val staleJob = XrayEngineManager.startDeathWatcher(
                 scope = scope,
                 proc = staleProc,
                 gen = 10L,
@@ -946,8 +946,8 @@ class SingBoxTuningTest {
             .getJSONObject("streamSettings").getJSONObject("sockopt")
         assertEquals("upstream-chain", sockopt.getString("dialerProxy"))
         assertFalse(sockopt.has("dpiEvasion"))
-        assertEquals("bypassed(chain)", SingBoxEngineManager.formatStartupDpiEvasionLabel(active, 10808))
-        assertEquals(active.summaryLabel(), SingBoxEngineManager.formatStartupDpiEvasionLabel(active, null))
+        assertEquals("bypassed(chain)", XrayEngineManager.formatStartupDpiEvasionLabel(active, 10808))
+        assertEquals(active.summaryLabel(), XrayEngineManager.formatStartupDpiEvasionLabel(active, null))
 
         val rawJson = """{"outbounds":[{"protocol":"vless","settings":{},"streamSettings":{"sockopt":{"dpiEvasion":"dns.auto.chatgpt.com"}}}]}"""
         val rawChain = JSONObject(
@@ -1003,15 +1003,15 @@ class SingBoxTuningTest {
 
         // VpnConfig JSON round-trip and reset.
         val customCfg = VpnConfig(
-            sbDpiSettleFloorMs = 18,
-            sbDpiSettleRttPct = 30,
-            sbDpiBurstRxBytes = 20480,
-            sbDpiPrewarmMaxPerKey = 0,
-            sbDpiPrewarmIdleSecs = 15
+            xrayDpiSettleFloorMs = 18,
+            xrayDpiSettleRttPct = 30,
+            xrayDpiBurstRxBytes = 20480,
+            xrayDpiPrewarmMaxPerKey = 0,
+            xrayDpiPrewarmIdleSecs = 15
         )
         val restored = VpnConfig.fromBackupJson(customCfg.toSafeBackupJson()).getOrThrow()
         assertEquals(customCfg.dpiEvasionTuningParams(), restored.dpiEvasionTuningParams())
-        assertEquals(DpiEvasionTuningParams.DEFAULT, restored.resetSingBoxTuningDefaults().dpiEvasionTuningParams())
+        assertEquals(DpiEvasionTuningParams.DEFAULT, restored.resetXrayTuningDefaults().dpiEvasionTuningParams())
 
         // buildRuntimeConfig embeds tuned spec into sockopt.dpiEvasion.
         val vlessUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=tls"
@@ -1049,17 +1049,17 @@ class SingBoxTuningTest {
         )
         assertEquals("auto", DpiEvasionTuningParams.normalizeForceStrategy("invalid"))
         val shardCfg = VpnConfig(
-            sbDpiForceStrategy = "shard",
-            sbDpiShardChunkMin = 4,
-            sbDpiShardChunkMax = 10,
-            sbDpiShardDelayMinMs = 3,
-            sbDpiShardDelayMaxMs = 9,
-            sbDpiShardBudgetMs = 150,
-            sbDpiShardMaxSegments = 64
+            xrayDpiForceStrategy = "shard",
+            xrayDpiShardChunkMin = 4,
+            xrayDpiShardChunkMax = 10,
+            xrayDpiShardDelayMinMs = 3,
+            xrayDpiShardDelayMaxMs = 9,
+            xrayDpiShardBudgetMs = 150,
+            xrayDpiShardMaxSegments = 64
         )
         val shardRestored = VpnConfig.fromBackupJson(shardCfg.toSafeBackupJson()).getOrThrow()
         assertEquals(shardCfg.dpiEvasionTuningParams(), shardRestored.dpiEvasionTuningParams())
-        assertEquals(DpiEvasionTuningParams.DEFAULT, shardRestored.resetSingBoxTuningDefaults().dpiEvasionTuningParams())
+        assertEquals(DpiEvasionTuningParams.DEFAULT, shardRestored.resetXrayTuningDefaults().dpiEvasionTuningParams())
     }
 
     @Test
@@ -1072,10 +1072,10 @@ class SingBoxTuningTest {
             "shard" to "dns.auto.chatgpt.com;force_strategy=shard"
         )
         for ((strategy, expectedSpec) in cases) {
-            val saved = VpnConfig(sbDpiForceStrategy = strategy)
+            val saved = VpnConfig(xrayDpiForceStrategy = strategy)
             val json = saved.toSafeBackupJson()
             val reloaded = VpnConfig.fromBackupJson(json).getOrThrow()
-            assertEquals("persisted strategy mismatch for $strategy", strategy, reloaded.sbDpiForceStrategy)
+            assertEquals("persisted strategy mismatch for $strategy", strategy, reloaded.xrayDpiForceStrategy)
             assertEquals(strategy, reloaded.dpiEvasionTuningParams().forceStrategy)
             assertEquals(expectedSpec, active.toDpiEvasionSpec(reloaded.dpiEvasionTuningParams()))
 
@@ -1089,14 +1089,14 @@ class SingBoxTuningTest {
             val wireSpec = built.getJSONArray("outbounds").getJSONObject(0)
                 .getJSONObject("streamSettings").getJSONObject("sockopt").getString("dpiEvasion")
             assertEquals("wire spec mismatch for $strategy", expectedSpec, wireSpec)
-            assertEquals("auto", reloaded.resetSingBoxTuningDefaults().sbDpiForceStrategy)
+            assertEquals("auto", reloaded.resetXrayTuningDefaults().xrayDpiForceStrategy)
         }
     }
 
     @Test
     fun forceStrategyAutosaveOnSelectionGuardsInitialCheck() {
         var persisted = mutableListOf<String>()
-        var cfg = VpnConfig(sbDpiForceStrategy = "shard")
+        var cfg = VpnConfig(xrayDpiForceStrategy = "shard")
         var cur = cfg.dpiEvasionTuningParams()
 
         // Initial programmatic check() while opening the dialog must NOT persist or overwrite.
@@ -1105,7 +1105,7 @@ class SingBoxTuningTest {
             cfg = cfg.withDpiEvasionTuning(updated)
         }
         assertEquals("shard", afterInit.forceStrategy)
-        assertEquals("shard", cfg.sbDpiForceStrategy)
+        assertEquals("shard", cfg.xrayDpiForceStrategy)
         assertTrue(persisted.isEmpty())
 
         // Selecting auto, decoy, shard immediately persists each transition; duplicate selection is skipped.
@@ -1116,11 +1116,11 @@ class SingBoxTuningTest {
             }
         }
         assertEquals(listOf("auto", "decoy", "shard"), persisted)
-        assertEquals("shard", cfg.sbDpiForceStrategy)
+        assertEquals("shard", cfg.xrayDpiForceStrategy)
 
         // Persisted JSON reflects the last autosaved selection.
         val reloaded = VpnConfig.fromBackupJson(cfg.toSafeBackupJson()).getOrThrow()
-        assertEquals("shard", reloaded.sbDpiForceStrategy)
+        assertEquals("shard", reloaded.xrayDpiForceStrategy)
     }
 
     @Test
@@ -1488,12 +1488,12 @@ class SingBoxTuningTest {
     fun exportPrettyRuntimeConfigEmitsReimportableXrayJson() {
         val vlessUri = "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&type=ws&path=/ws#ExportVless"
         val exportedVless = XrayConfigBuilder.exportPrettyRuntimeConfig(vlessUri).getOrThrow()
-        val exportedViaParser = SingBoxConfigParser.exportPrettyRuntimeConfig(vlessUri).getOrThrow()
+        val exportedViaParser = XrayConfigParser.exportPrettyRuntimeConfig(vlessUri).getOrThrow()
         assertEquals(exportedVless, exportedViaParser)
         assertTrue("Exported Xray JSON must be re-importable", XrayConfigBuilder.isXrayCompatible(exportedVless))
         val firstVless = JSONObject(exportedVless).getJSONArray("outbounds").getJSONObject(0)
         assertEquals("vless", firstVless.getString("protocol"))
-        assertFalse("Must emit Xray 'protocol', not sing-box 'type'", firstVless.has("type"))
+        assertFalse("Must emit Xray 'protocol', not xray 'type'", firstVless.has("type"))
 
         val hy2Uri = "hy2://export-auth@hy2.example.com:8443?sni=hy2.example.com#ExportHy2"
         val exportedHy2 = XrayConfigBuilder.exportPrettyRuntimeConfig(hy2Uri).getOrThrow()
@@ -1650,7 +1650,7 @@ class SingBoxTuningTest {
         val builderPlugin = XrayConfigBuilder.buildRuntimeConfig(pluginUri)
         assertTrue(builderPlugin.isFailure)
         assertTrue(builderPlugin.exceptionOrNull()?.message.orEmpty().contains("plugin", ignoreCase = true))
-        val parserPlugin = SingBoxConfigParser.parse(pluginUri)
+        val parserPlugin = XrayConfigParser.parse(pluginUri)
         assertTrue(parserPlugin.isFailure)
         assertTrue(parserPlugin.exceptionOrNull()?.message.orEmpty().contains("plugin", ignoreCase = true))
     }
@@ -1683,7 +1683,7 @@ class SingBoxTuningTest {
             .getJSONArray("outbounds").getJSONObject(0)
         assertEquals("a+b+c%2Bd", trojanOut.getJSONObject("settings").getString("password"))
         assertEquals("x+y+z%2Bw", trojanOut.getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("serverName"))
-        val parserTrojan = SingBoxConfigParser.parse(trojanUri).getOrThrow()
+        val parserTrojan = XrayConfigParser.parse(trojanUri).getOrThrow()
         assertEquals("a+b+c%2Bd", parserTrojan.outboundOrFullJson.getString("password"))
 
         // Invalid ports rejected with named error in builder and parser.
@@ -1692,7 +1692,7 @@ class SingBoxTuningTest {
             val bRes = XrayConfigBuilder.buildRuntimeConfig(badUri)
             assertTrue("builder should reject port $badPort", bRes.isFailure)
             assertTrue(bRes.exceptionOrNull()?.message.orEmpty().contains("port", ignoreCase = true))
-            val pRes = SingBoxConfigParser.parse(badUri)
+            val pRes = XrayConfigParser.parse(badUri)
             assertTrue("parser should reject port $badPort", pRes.isFailure)
             assertTrue(pRes.exceptionOrNull()?.message.orEmpty().contains("port", ignoreCase = true))
         }
@@ -1700,12 +1700,12 @@ class SingBoxTuningTest {
         // Invalid UUID rejected with named error in builder and parser (VLESS + VMess).
         val badVlessUuid = "vless://not-a-uuid@example.com:443?security=tls"
         assertTrue(XrayConfigBuilder.buildRuntimeConfig(badVlessUuid).exceptionOrNull()?.message.orEmpty().contains("UUID", ignoreCase = true))
-        assertTrue(SingBoxConfigParser.parse(badVlessUuid).exceptionOrNull()?.message.orEmpty().contains("UUID", ignoreCase = true))
+        assertTrue(XrayConfigParser.parse(badVlessUuid).exceptionOrNull()?.message.orEmpty().contains("UUID", ignoreCase = true))
 
         val badVmessJson = """{"v":"2","add":"example.com","port":"443","id":"bad-uuid","net":"tcp"}"""
         val badVmessUri = "vmess://" + java.util.Base64.getEncoder().encodeToString(badVmessJson.toByteArray(Charsets.UTF_8))
         assertTrue(XrayConfigBuilder.buildRuntimeConfig(badVmessUri).exceptionOrNull()?.message.orEmpty().contains("UUID", ignoreCase = true))
-        assertTrue(SingBoxConfigParser.parse(badVmessUri).exceptionOrNull()?.message.orEmpty().contains("UUID", ignoreCase = true))
+        assertTrue(XrayConfigParser.parse(badVmessUri).exceptionOrNull()?.message.orEmpty().contains("UUID", ignoreCase = true))
     }
 
     @Test
@@ -1725,7 +1725,7 @@ class SingBoxTuningTest {
             val bRes = XrayConfigBuilder.buildRuntimeConfig(uri)
             assertTrue("builder must reject $query", bRes.isFailure)
             assertTrue("builder error for $query should mention $expectedToken", bRes.exceptionOrNull()?.message.orEmpty().contains(expectedToken, ignoreCase = true))
-            val pRes = SingBoxConfigParser.parse(uri)
+            val pRes = XrayConfigParser.parse(uri)
             assertTrue("parser must reject $query", pRes.isFailure)
             assertTrue("parser error for $query should mention $expectedToken", pRes.exceptionOrNull()?.message.orEmpty().contains(expectedToken, ignoreCase = true))
         }

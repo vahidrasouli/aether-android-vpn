@@ -9,10 +9,10 @@ package io.aethervpn.android.core
 data class ChainExecutionPlan(
     val chainMode: ChainMode,
     val tunTargetPort: Int,
-    val startSingBoxFirst: Boolean,
+    val startXrayFirst: Boolean,
     val startAetherEngine: Boolean,
     val aetherEffectiveConfig: VpnConfig?,
-    val singBoxUpstreamSocksPort: Int?,
+    val xrayUpstreamSocksPort: Int?,
     val requireWarpValidation: Boolean,
     val protocolLabel: String,
     val autoBumpedPerfProfile: Boolean = false
@@ -20,13 +20,13 @@ data class ChainExecutionPlan(
 
 object ChainOrchestrator {
 
-    private val SINGBOX_UPSTREAM_URL = "socks5://${VpnConfig.LOOPBACK_HOST}:${VpnConfig.SING_BOX_SOCKS_PORT}"
+    private val XRAY_UPSTREAM_URL = "socks5://${VpnConfig.LOOPBACK_HOST}:${VpnConfig.XRAY_SOCKS_PORT}"
     private val QUIC_PROTOCOLS = setOf("hysteria2", "hy2", "tuic")
 
     fun isQuicOutbound(profileProtocol: String, rawUriOrJson: String? = null): Boolean {
         if (profileProtocol.trim().lowercase() in QUIC_PROTOCOLS) return true
         if (!rawUriOrJson.isNullOrBlank()) {
-            return SingBoxConfigParser.isQuicOutbound(rawUriOrJson, profileProtocol)
+            return XrayConfigParser.isQuicOutbound(rawUriOrJson, profileProtocol)
         }
         return false
     }
@@ -37,90 +37,90 @@ object ChainOrchestrator {
         rawUriOrJson: String? = null
     ): ChainExecutionPlan {
         val mode = config.chainMode
-        val shouldBumpPerfForQuic = mode == ChainMode.WARP_TO_SINGBOX &&
+        val shouldBumpPerfForQuic = mode == ChainMode.WARP_TO_XRAY &&
             config.perfProfile == PerfProfile.LOW &&
             isQuicOutbound(profileProtocol, rawUriOrJson)
         val aetherCfg: VpnConfig? = when (mode) {
-            ChainMode.SINGBOX_ONLY -> null
-            ChainMode.SINGBOX_TO_WARP -> config.copy(
-                singBoxEnabled = false,
-                singBoxOnly = false,
+            ChainMode.XRAY_ONLY -> null
+            ChainMode.XRAY_TO_WARP -> config.copy(
+                xrayEnabled = false,
+                xrayOnly = false,
                 psiphonMode = PsiphonMode.OFF,
-                upstreamProxy = SINGBOX_UPSTREAM_URL
+                upstreamProxy = XRAY_UPSTREAM_URL
             )
-            ChainMode.SINGBOX_TO_PSIPHON -> config.copy(
-                singBoxEnabled = false,
-                singBoxOnly = false,
+            ChainMode.XRAY_TO_PSIPHON -> config.copy(
+                xrayEnabled = false,
+                xrayOnly = false,
                 psiphonMode = PsiphonMode.PSIPHON_ONLY,
-                upstreamProxy = SINGBOX_UPSTREAM_URL
+                upstreamProxy = XRAY_UPSTREAM_URL
             )
-            ChainMode.SINGBOX_TO_WARP_TO_PSIPHON -> config.copy(
-                singBoxEnabled = false,
-                singBoxOnly = false,
+            ChainMode.XRAY_TO_WARP_TO_PSIPHON -> config.copy(
+                xrayEnabled = false,
+                xrayOnly = false,
                 psiphonMode = PsiphonMode.WARP_TO_PSIPHON,
-                upstreamProxy = SINGBOX_UPSTREAM_URL
+                upstreamProxy = XRAY_UPSTREAM_URL
             )
-            ChainMode.SINGBOX_TO_PSIPHON_TO_WARP -> config.copy(
-                singBoxEnabled = false,
-                singBoxOnly = false,
+            ChainMode.XRAY_TO_PSIPHON_TO_WARP -> config.copy(
+                xrayEnabled = false,
+                xrayOnly = false,
                 psiphonMode = PsiphonMode.PSIPHON_TO_WARP,
-                upstreamProxy = SINGBOX_UPSTREAM_URL
+                upstreamProxy = XRAY_UPSTREAM_URL
             )
-            ChainMode.WARP_TO_SINGBOX -> config.copy(
-                singBoxEnabled = false,
-                singBoxOnly = false,
+            ChainMode.WARP_TO_XRAY -> config.copy(
+                xrayEnabled = false,
+                xrayOnly = false,
                 psiphonMode = PsiphonMode.OFF,
                 perfProfile = if (shouldBumpPerfForQuic) PerfProfile.MEDIUM else config.perfProfile
             )
-            ChainMode.PSIPHON_TO_SINGBOX -> config.copy(
-                singBoxEnabled = false,
-                singBoxOnly = false,
+            ChainMode.PSIPHON_TO_XRAY -> config.copy(
+                xrayEnabled = false,
+                xrayOnly = false,
                 psiphonMode = PsiphonMode.PSIPHON_ONLY
             )
         }
 
-        val singBoxUpstreamPort: Int? = when (mode) {
-            ChainMode.WARP_TO_SINGBOX -> VpnConfig.DEFAULT_SOCKS_PORT
-            ChainMode.PSIPHON_TO_SINGBOX -> VpnConfig.PSIPHON_SOCKS_PORT
+        val xrayUpstreamPort: Int? = when (mode) {
+            ChainMode.WARP_TO_XRAY -> VpnConfig.DEFAULT_SOCKS_PORT
+            ChainMode.PSIPHON_TO_XRAY -> VpnConfig.PSIPHON_SOCKS_PORT
             else -> null
         }
 
         val protoLabel = when (mode) {
-            ChainMode.SINGBOX_ONLY -> "Xray ($profileProtocol)"
+            ChainMode.XRAY_ONLY -> "Xray ($profileProtocol)"
             else -> "${mode.label} ($profileProtocol)"
         }
 
         return ChainExecutionPlan(
             chainMode = mode,
             tunTargetPort = mode.tunTargetPort,
-            startSingBoxFirst = mode.startSingBoxFirst,
-            startAetherEngine = mode != ChainMode.SINGBOX_ONLY,
+            startXrayFirst = mode.startXrayFirst,
+            startAetherEngine = mode != ChainMode.XRAY_ONLY,
             aetherEffectiveConfig = aetherCfg,
-            singBoxUpstreamSocksPort = singBoxUpstreamPort,
+            xrayUpstreamSocksPort = xrayUpstreamPort,
             requireWarpValidation = mode.isWarpFinalEgress,
             protocolLabel = protoLabel,
             autoBumpedPerfProfile = shouldBumpPerfForQuic
         )
     }
 
-    fun formatTopology(config: VpnConfig, activeProfile: SingBoxProfile? = null): String {
+    fun formatTopology(config: VpnConfig, activeProfile: XrayProfile? = null): String {
         val prefix = "TUN (${VpnConfig.TUN_IPV4_ADDRESS}) -> HEV"
         val warpHop = "Aether WARP (${VpnConfig.LOOPBACK_HOST}:${VpnConfig.DEFAULT_SOCKS_PORT})"
         val psiphonHop = "Psiphon (${VpnConfig.LOOPBACK_HOST}:${VpnConfig.PSIPHON_SOCKS_PORT})"
-        val singBoxHop = "Xray (${VpnConfig.LOOPBACK_HOST}:${VpnConfig.SING_BOX_SOCKS_PORT})"
+        val xrayHop = "Xray (${VpnConfig.LOOPBACK_HOST}:${VpnConfig.XRAY_SOCKS_PORT})"
         val outboundDesc = activeProfile?.let {
-            SingBoxConfigParser.formatOutboundDescriptor(it.rawUriOrJson, it.protocol)
+            XrayConfigParser.formatOutboundDescriptor(it.rawUriOrJson, it.protocol)
         } ?: "none"
 
-        if (config.singBoxEnabled) {
+        if (config.xrayEnabled) {
             return when (config.chainMode) {
-                ChainMode.SINGBOX_ONLY -> "$prefix -> $singBoxHop -> $outboundDesc"
-                ChainMode.SINGBOX_TO_WARP -> "$prefix -> $warpHop -> $singBoxHop -> $outboundDesc"
-                ChainMode.SINGBOX_TO_PSIPHON -> "$prefix -> $psiphonHop -> $singBoxHop -> $outboundDesc"
-                ChainMode.SINGBOX_TO_WARP_TO_PSIPHON -> "$prefix -> $psiphonHop -> $warpHop -> $singBoxHop -> $outboundDesc"
-                ChainMode.SINGBOX_TO_PSIPHON_TO_WARP -> "$prefix -> $warpHop -> $psiphonHop -> $singBoxHop -> $outboundDesc"
-                ChainMode.WARP_TO_SINGBOX -> "$prefix -> $singBoxHop -> $warpHop -> $outboundDesc"
-                ChainMode.PSIPHON_TO_SINGBOX -> "$prefix -> $singBoxHop -> $psiphonHop -> $outboundDesc"
+                ChainMode.XRAY_ONLY -> "$prefix -> $xrayHop -> $outboundDesc"
+                ChainMode.XRAY_TO_WARP -> "$prefix -> $warpHop -> $xrayHop -> $outboundDesc"
+                ChainMode.XRAY_TO_PSIPHON -> "$prefix -> $psiphonHop -> $xrayHop -> $outboundDesc"
+                ChainMode.XRAY_TO_WARP_TO_PSIPHON -> "$prefix -> $psiphonHop -> $warpHop -> $xrayHop -> $outboundDesc"
+                ChainMode.XRAY_TO_PSIPHON_TO_WARP -> "$prefix -> $warpHop -> $psiphonHop -> $xrayHop -> $outboundDesc"
+                ChainMode.WARP_TO_XRAY -> "$prefix -> $xrayHop -> $warpHop -> $outboundDesc"
+                ChainMode.PSIPHON_TO_XRAY -> "$prefix -> $xrayHop -> $psiphonHop -> $outboundDesc"
             }
         }
 

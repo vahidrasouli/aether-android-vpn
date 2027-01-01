@@ -64,8 +64,8 @@ data class TesterOptions(
     val retestTopK: Int = DEFAULT_RETEST_TOP_K,
     val retestSamples: Int = DEFAULT_RETEST_SAMPLES,
     val grpcTimeoutSec: Int = DEFAULT_GRPC_TIMEOUT_SEC,
-    val testUrl: String = VpnConfig.DEFAULT_SB_SPEED_TEST_URL,
-    val speedTestUrl: String = VpnConfig.DEFAULT_SB_SPEED_TEST_URL,
+    val testUrl: String = VpnConfig.DEFAULT_XRAY_SPEED_TEST_URL,
+    val speedTestUrl: String = VpnConfig.DEFAULT_XRAY_SPEED_TEST_URL,
     val logLevel: String = "warning",
     val dpiTuning: DpiEvasionTuningParams = DpiEvasionTuningParams.DEFAULT
 ) {
@@ -442,7 +442,7 @@ class PersistentXrayApiClient(
             put("GOMEMLIMIT", "24MiB")
             put("GOMAXPROCS", "1")
             put("GOGC", "25")
-            put(SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR, SingBoxEngineManager.normalizeDpiLogLevel(SingBoxEngineManager.dpiLogLevel))
+            put(XrayEngineManager.DPI_LOG_LEVEL_ENV_VAR, XrayEngineManager.normalizeDpiLogLevel(XrayEngineManager.dpiLogLevel))
         }
         pb.start()
     }
@@ -900,7 +900,7 @@ class CliXrayApiClient(
 class DefaultTesterProbeDriver : TesterProbeDriver {
     override suspend fun probeLatency(socksPort: Int, testUrl: String, timeoutMs: Long): Result<Long> =
         withContext(Dispatchers.IO) {
-            val res = SingBoxEngineManager.runDirectSocks5UrlLatencyProbe(
+            val res = XrayEngineManager.runDirectSocks5UrlLatencyProbe(
                 socksPort = socksPort,
                 testUrl = testUrl,
                 timeoutMs = timeoutMs.coerceIn(500L, 30_000L).toInt()
@@ -917,7 +917,7 @@ class DefaultTesterProbeDriver : TesterProbeDriver {
         timeoutMs: Long,
         maxBytes: Long
     ): Result<SpeedProbeResult> = withContext(Dispatchers.IO) {
-        SingBoxEngineManager.runDirectSocks5SpeedProbeCapped(
+        XrayEngineManager.runDirectSocks5SpeedProbeCapped(
             socksPort = socksPort,
             speedTestUrl = speedTestUrl,
             timeoutMs = timeoutMs.coerceIn(500L, 15_000L).toInt(),
@@ -958,18 +958,18 @@ class ProcessTesterHostLifecycle(
             val pb = ProcessBuilder(xrayBinary.absolutePath, "run", "-c", cfg.absolutePath)
                 .directory(workDir)
                 .redirectErrorStream(true)
-            val mainEnv = SingBoxEngineManager.resolveXrayEnvironment(logLevel = logLevel)
+            val mainEnv = XrayEngineManager.resolveXrayEnvironment(logLevel = logLevel)
             pb.environment().apply {
                 remove(DialDesyncConfig.ENV_VAR)
                 remove(XrayConfigBuilder.DPI_EVASION_ENV_VAR)
-                mainEnv[SingBoxEngineManager.NET_IFACE_ENV_VAR]?.let { put(SingBoxEngineManager.NET_IFACE_ENV_VAR, it) }
-                mainEnv[SingBoxEngineManager.NET_TYPE_ENV_VAR]?.let { put(SingBoxEngineManager.NET_TYPE_ENV_VAR, it) }
-                mainEnv[SingBoxEngineManager.NET_EPOCH_ENV_VAR]?.let { put(SingBoxEngineManager.NET_EPOCH_ENV_VAR, it) }
-                put(SingBoxEngineManager.TTL_PROFILE_PATH_ENV_VAR, File(workDir, "dpi_ttl_profile.json").absolutePath)
+                mainEnv[XrayEngineManager.NET_IFACE_ENV_VAR]?.let { put(XrayEngineManager.NET_IFACE_ENV_VAR, it) }
+                mainEnv[XrayEngineManager.NET_TYPE_ENV_VAR]?.let { put(XrayEngineManager.NET_TYPE_ENV_VAR, it) }
+                mainEnv[XrayEngineManager.NET_EPOCH_ENV_VAR]?.let { put(XrayEngineManager.NET_EPOCH_ENV_VAR, it) }
+                put(XrayEngineManager.TTL_PROFILE_PATH_ENV_VAR, File(workDir, "dpi_ttl_profile.json").absolutePath)
                 put("GOMEMLIMIT", "48MiB")
                 // Ephemeral tester-only GOGC (debug.SetGCPercent is not exposed by libxray.so).
                 put("GOGC", normalizedGc.toString())
-                put(SingBoxEngineManager.DPI_LOG_LEVEL_ENV_VAR, SingBoxEngineManager.normalizeDpiLogLevel(logLevel))
+                put(XrayEngineManager.DPI_LOG_LEVEL_ENV_VAR, XrayEngineManager.normalizeDpiLogLevel(logLevel))
             }
 
             val proc = runCatching { pb.start() }.getOrElse { err ->
@@ -977,7 +977,7 @@ class ProcessTesterHostLifecycle(
                 return@withContext Result.failure(err)
             }
             process = proc
-            val quietLogLevel = SingBoxEngineManager.isQuietLogLevel(logLevel)
+            val quietLogLevel = XrayEngineManager.isQuietLogLevel(logLevel)
             val readySignal = CompletableDeferred<Unit>()
             logJob = logScope.launch {
                 try {
@@ -985,13 +985,13 @@ class ProcessTesterHostLifecycle(
                         BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
                             var line = reader.readLine()
                             while (isActive && line != null) {
-                                val cleaned = SingBoxEngineManager.cleanXrayLogLine(
+                                val cleaned = XrayEngineManager.cleanXrayLogLine(
                                     line,
                                     socksReady = true,
                                     quietLogLevel = quietLogLevel
                                 )
                                 if (cleaned.isNotEmpty()) {
-                                    if (!readySignal.isCompleted && SingBoxEngineManager.isXrayReadyLogLine(cleaned)) {
+                                    if (!readySignal.isCompleted && XrayEngineManager.isXrayReadyLogLine(cleaned)) {
                                         readySignal.complete(Unit)
                                     }
                                     synchronized(recentHostLogs) {
@@ -1016,16 +1016,16 @@ class ProcessTesterHostLifecycle(
             }
 
             val deadline = System.currentTimeMillis() + 8_000L
-            val readiness = SingBoxEngineManager.awaitSocksReadiness(
+            val readiness = XrayEngineManager.awaitSocksReadiness(
                 isAlive = { proc.isAlive },
                 readySignal = readySignal,
-                probeReady = { workerPorts.all { SingBoxEngineManager.isSocks5Ready(it) } },
+                probeReady = { workerPorts.all { XrayEngineManager.isSocks5Ready(it) } },
                 deadlineMs = deadline,
-                fallbackTimeoutMs = SingBoxEngineManager.READINESS_FALLBACK_PROBE_MS
+                fallbackTimeoutMs = XrayEngineManager.READINESS_FALLBACK_PROBE_MS
             )
             when (readiness) {
-                SingBoxEngineManager.ReadinessResult.READY -> Result.success(Unit)
-                SingBoxEngineManager.ReadinessResult.EXITED -> {
+                XrayEngineManager.ReadinessResult.READY -> Result.success(Unit)
+                XrayEngineManager.ReadinessResult.EXITED -> {
                     val code = runCatching { proc.exitValue() }.getOrDefault(-1)
                     val tail = recentLogs().takeLast(3).joinToString(" | ")
                     stopHost()
@@ -1037,7 +1037,7 @@ class ProcessTesterHostLifecycle(
                     DiagnosticsLog.record("Xray", msg)
                     Result.failure(IllegalStateException(msg))
                 }
-                SingBoxEngineManager.ReadinessResult.TIMED_OUT -> {
+                XrayEngineManager.ReadinessResult.TIMED_OUT -> {
                     val tail = recentLogs().takeLast(3).joinToString(" | ")
                     stopHost()
                     val msg = if (tail.isNotEmpty()) {
@@ -1120,8 +1120,8 @@ object ConfigTesterEngine {
      * Falls back to canonicalized raw URI/JSON if endpoint extraction fails.
      */
     fun dedupeConfigs(
-        profiles: List<SingBoxProfile>,
-        storeState: SingBoxProfileStoreState
+        profiles: List<XrayProfile>,
+        storeState: XrayProfileStoreState
     ): TesterDedupeResult {
         val seen = HashSet<String>(profiles.size)
         val unique = ArrayList<TesterConfigItem>(profiles.size)
@@ -1130,7 +1130,7 @@ object ConfigTesterEngine {
             if (!XrayConfigBuilder.isXrayCompatible(p.rawUriOrJson)) {
                 continue
             }
-            val effectiveDpi = SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, p)
+            val effectiveDpi = XrayProfileRepository.resolveEffectiveDialDesync(storeState, p)
                 .takeIf { it.isActive }
             val key = buildDedupeKey(p.rawUriOrJson, effectiveDpi)
             if (seen.add(key)) {
@@ -1336,33 +1336,33 @@ object ConfigTesterEngine {
     /**
      * Maps Stage-1 [results] back onto all matching profiles in [profiles] (including
      * deduplicated siblings with the same canonical key) for repository persistence.
-     * Dead/failed/non-positive entries map to [SingBoxProfileRepository.FAILED_PING_MS].
+     * Dead/failed/non-positive entries map to [XrayProfileRepository.FAILED_PING_MS].
      */
     fun mapResultsToProfileBatch(
         results: List<TesterResult>,
-        profiles: List<SingBoxProfile>,
-        storeState: SingBoxProfileStoreState
+        profiles: List<XrayProfile>,
+        storeState: XrayProfileStoreState
     ): Pair<Map<String, Triple<Long?, String?, String?>>, Map<String, String>> {
         val resultByProfileId = results.associateBy { it.profileId }
         val resultByKey = HashMap<String, TesterResult>(results.size)
         for (p in profiles) {
             val direct = resultByProfileId[p.id] ?: continue
-            val effectiveDpi = SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, p)
+            val effectiveDpi = XrayProfileRepository.resolveEffectiveDialDesync(storeState, p)
                 .takeIf { it.isActive }
             resultByKey[buildDedupeKey(p.rawUriOrJson, effectiveDpi)] = direct
         }
         val batch = HashMap<String, Triple<Long?, String?, String?>>(profiles.size)
         val errors = HashMap<String, String>()
         for (p in profiles) {
-            val effectiveDpi = SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, p)
+            val effectiveDpi = XrayProfileRepository.resolveEffectiveDialDesync(storeState, p)
                 .takeIf { it.isActive }
             val r = resultByProfileId[p.id]
                 ?: resultByKey[buildDedupeKey(p.rawUriOrJson, effectiveDpi)]
                 ?: continue
-            if (r.alive && SingBoxProfileRepository.isHealthyLatency(r.latencyMs)) {
+            if (r.alive && XrayProfileRepository.isHealthyLatency(r.latencyMs)) {
                 batch[p.id] = Triple(r.latencyMs, p.lastExitIp, p.lastCountry)
             } else {
-                batch[p.id] = Triple(SingBoxProfileRepository.FAILED_PING_MS, null, null)
+                batch[p.id] = Triple(XrayProfileRepository.FAILED_PING_MS, null, null)
                 errors[p.id] = r.livenessError ?: "Test failed"
             }
         }

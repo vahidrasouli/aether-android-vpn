@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:id="@+id/singBoxTuningRoot"
+    android:id="@+id/xrayTuningRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/surface_bg">
@@ -12,17 +12,17 @@
         android:orientation="vertical">
 
         <com.google.android.material.appbar.MaterialToolbar
-            android:id="@+id/toolbarSingBoxTuning"
+            android:id="@+id/toolbarXrayTuning"
             android:layout_width="match_parent"
             android:layout_height="?attr/actionBarSize"
             android:background="@color/card_bg"
             app:navigationIcon="@drawable/ic_arrow_back_24"
             app:navigationIconTint="@color/text_primary"
-            app:title="@string/title_singbox_tuning"
+            app:title="@string/title_xray_tuning"
             app:titleTextColor="@color/text_primary">
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnResetSingBoxDefaults"
+                android:id="@+id/btnResetXrayDefaults"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -40,7 +40,7 @@
             android:background="@color/divider_line" />
 
         <ScrollView
-            android:id="@+id/scrollSingBoxTuning"
+            android:id="@+id/scrollXrayTuning"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
@@ -94,7 +94,7 @@
                                 android:textStyle="bold" />
 
                             <TextView
-                                android:id="@+id/tvSbAutoSaveStatus"
+                                android:id="@+id/tvXrayAutoSaveStatus"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="Auto-save on"
@@ -103,7 +103,7 @@
                         </LinearLayout>
 
                         <com.google.android.material.chip.ChipGroup
-                            android:id="@+id/chipGroupSbPreset"
+                            android:id="@+id/chipGroupXrayPreset"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
@@ -113,28 +113,28 @@
                             app:singleSelection="true">
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbPresetEco"
+                                android:id="@+id/chipXrayPresetEco"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="Eco" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbPresetBalanced"
+                                android:id="@+id/chipXrayPresetBalanced"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="Balanced" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbPresetTurbo"
+                                android:id="@+id/chipXrayPresetTurbo"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="Turbo" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbPresetCustom"
+                                android:id="@+id/chipXrayPresetCustom"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
@@ -142,7 +142,7 @@
                         </com.google.android.material.chip.ChipGroup>
 
                         <TextView
-                            android:id="@+id/tvSbPresetSummary"
+                            android:id="@+id/tvXrayPresetSummary"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
@@ -212,7 +212,7 @@
                             android:textSize="11sp" />
 
                         <com.google.android.material.chip.ChipGroup
-                            android:id="@+id/chipGroupSbGoMem"
+                            android:id="@+id/chipGroupXrayGoMem"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
@@ -222,42 +222,42 @@
                             app:singleSelection="true">
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoMem24"
+                                android:id="@+id/chipXrayGoMem24"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="24MiB" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoMem32"
+                                android:id="@+id/chipXrayGoMem32"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="32MiB" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoMem48"
+                                android:id="@+id/chipXrayGoMem48"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="48MiB" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoMem64"
+                                android:id="@+id/chipXrayGoMem64"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="64MiB" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoMem96"
+                                android:id="@+id/chipXrayGoMem96"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="96MiB" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoMemAuto"
+                                android:id="@+id/chipXrayGoMemAuto"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
@@ -283,7 +283,7 @@
                             android:textSize="11sp" />
 
                         <com.google.android.material.chip.ChipGroup
-                            android:id="@+id/chipGroupSbGoProcs"
+                            android:id="@+id/chipGroupXrayGoProcs"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
@@ -292,28 +292,28 @@
                             app:singleSelection="true">
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoProcs1"
+                                android:id="@+id/chipXrayGoProcs1"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="1" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoProcs2"
+                                android:id="@+id/chipXrayGoProcs2"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="2" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoProcs4"
+                                android:id="@+id/chipXrayGoProcs4"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="4" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoProcsAuto"
+                                android:id="@+id/chipXrayGoProcsAuto"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
@@ -339,7 +339,7 @@
                             android:textSize="11sp" />
 
                         <com.google.android.material.chip.ChipGroup
-                            android:id="@+id/chipGroupSbGoGc"
+                            android:id="@+id/chipGroupXrayGoGc"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
@@ -348,21 +348,21 @@
                             app:singleSelection="true">
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoGc25"
+                                android:id="@+id/chipXrayGoGc25"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="25" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoGc50"
+                                android:id="@+id/chipXrayGoGc50"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="50" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbGoGc100"
+                                android:id="@+id/chipXrayGoGc100"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
@@ -373,7 +373,7 @@
 
                 <!-- Card 2: Logging, DPI Debug & Speed Test URL -->
                 <com.google.android.material.card.MaterialCardView
-                    android:id="@+id/cardSbEngineDialerLogging"
+                    android:id="@+id/cardXrayEngineDialerLogging"
                     style="@style/Widget.Aether.Card"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -428,7 +428,7 @@
                             android:textSize="11sp" />
 
                         <com.google.android.material.chip.ChipGroup
-                            android:id="@+id/chipGroupSbLogLevel"
+                            android:id="@+id/chipGroupXrayLogLevel"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
@@ -437,28 +437,28 @@
                             app:singleSelection="true">
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbLogWarn"
+                                android:id="@+id/chipXrayLogWarn"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="Warn" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbLogError"
+                                android:id="@+id/chipXrayLogError"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="Error" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbLogInfo"
+                                android:id="@+id/chipXrayLogInfo"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="Info" />
 
                             <com.google.android.material.chip.Chip
-                                android:id="@+id/chipSbLogDebug"
+                                android:id="@+id/chipXrayLogDebug"
                                 style="@style/Widget.Aether.Chip.Choice.Compact"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
@@ -472,7 +472,7 @@
                             android:background="@color/divider_line" />
 
                         <LinearLayout
-                            android:id="@+id/layoutSbDpiDebugTuning"
+                            android:id="@+id/layoutXrayDpiDebugTuning"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:background="?attr/selectableItemBackground"
@@ -497,7 +497,7 @@
                                     android:textStyle="bold" />
 
                                 <TextView
-                                    android:id="@+id/tvSbDpiDebugTuningSummary"
+                                    android:id="@+id/tvXrayDpiDebugTuningSummary"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
@@ -525,7 +525,7 @@
                             android:background="@color/divider_line" />
 
                         <LinearLayout
-                            android:id="@+id/layoutSbSpeedTestUrl"
+                            android:id="@+id/layoutXraySpeedTestUrl"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:background="?attr/selectableItemBackground"
@@ -544,13 +544,13 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="@string/sb_speed_test_url_title"
+                                    android:text="@string/xray_speed_test_url_title"
                                     android:textColor="@color/text_primary"
                                     android:textSize="13sp"
                                     android:textStyle="bold" />
 
                                 <TextView
-                                    android:id="@+id/tvSbSpeedTestUrlSummary"
+                                    android:id="@+id/tvXraySpeedTestUrlSummary"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"

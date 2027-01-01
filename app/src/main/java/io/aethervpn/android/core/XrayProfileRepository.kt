@@ -16,7 +16,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-data class SingBoxProfile(
+data class XrayProfile(
     val id: String,
     val name: String,
     val protocol: String,
@@ -35,34 +35,34 @@ data class SingBoxProfile(
     val dialDesync: DialDesyncConfig? = null
 )
 
-data class SingBoxSubscription(
+data class XraySubscription(
     val id: String,
     val name: String,
     val url: String? = null,
     val dialDesync: DialDesyncConfig? = null
 )
 
-data class SingBoxProfileStoreState(
+data class XrayProfileStoreState(
     val activeProfileId: String? = null,
-    val profiles: List<SingBoxProfile> = emptyList(),
-    val subscriptions: List<SingBoxSubscription> = emptyList(),
-    val selectedTabId: String = SingBoxProfileRepository.TAB_ALL_ID,
+    val profiles: List<XrayProfile> = emptyList(),
+    val subscriptions: List<XraySubscription> = emptyList(),
+    val selectedTabId: String = XrayProfileRepository.TAB_ALL_ID,
     val manualTabName: String? = null,
-    val testAllWorkers: Int = SingBoxProfileRepository.DEFAULT_TEST_ALL_WORKERS,
+    val testAllWorkers: Int = XrayProfileRepository.DEFAULT_TEST_ALL_WORKERS,
     val testerWorkers: Int = ConfigTesterEngine.DEFAULT_WORKERS,
     val testerGcPercent: Int = ConfigTesterEngine.DEFAULT_GC_PERCENT,
     val manualDialDesync: DialDesyncConfig? = null,
     val loadError: String? = null
 ) {
-    val activeProfile: SingBoxProfile?
+    val activeProfile: XrayProfile?
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
 }
 
 /**
- * Clean JSON persistence for Sing-box profiles in `<filesDir>/singbox_profiles.json`.
+ * Clean JSON persistence for Xray profiles in `<filesDir>/xray_profiles.json`.
  */
-object SingBoxProfileRepository {
-    private const val STORE_FILENAME = "singbox_profiles.json"
+object XrayProfileRepository {
+    private const val STORE_FILENAME = "xray_profiles.json"
     const val STORE_BACKUP_FILENAME = "$STORE_FILENAME.bak"
     const val CORRUPT_STORE_PREFIX = "$STORE_FILENAME.corrupt."
     const val TAB_ALL_ID = "__ALL__"
@@ -88,10 +88,10 @@ object SingBoxProfileRepository {
      * 2: Failed / timeout (marked failed or `latencyMs <= 0`).
      */
     fun sortProfilesBySpeed(
-        profiles: List<SingBoxProfile>,
+        profiles: List<XrayProfile>,
         failedIds: Set<String> = emptySet()
-    ): List<SingBoxProfile> = profiles.sortedWith(
-        compareBy<SingBoxProfile> { p ->
+    ): List<XrayProfile> = profiles.sortedWith(
+        compareBy<XrayProfile> { p ->
             when {
                 isFailedLatency(p.lastPingMs, p.id in failedIds) -> 2
                 isHealthyLatency(p.lastPingMs) -> 0
@@ -111,14 +111,14 @@ object SingBoxProfileRepository {
      * preserving other cards' relative order.
      */
     fun sortProfilesBySpeedInTab(
-        profiles: List<SingBoxProfile>,
+        profiles: List<XrayProfile>,
         tabId: String,
         failedIds: Set<String> = emptySet()
-    ): List<SingBoxProfile> {
+    ): List<XrayProfile> {
         if (tabId == TAB_ALL_ID) {
             return sortProfilesBySpeed(profiles, failedIds)
         }
-        val inTab = ArrayList<SingBoxProfile>()
+        val inTab = ArrayList<XrayProfile>()
         val indices = ArrayList<Int>()
         profiles.forEachIndexed { idx, p ->
             val matches = when (tabId) {
@@ -148,14 +148,14 @@ object SingBoxProfileRepository {
         Thread(r, "aether-repo-ping-save").apply { isDaemon = true }
     }
     private var pendingPingSaveDir: File? = null
-    private var pendingPingSaveState: SingBoxProfileStoreState? = null
+    private var pendingPingSaveState: XrayProfileStoreState? = null
     private var pendingPingSaveFuture: ScheduledFuture<*>? = null
     internal val pingSaveDiskWriteCount = AtomicInteger(0)
     internal val structuralSaveDiskWriteCount = AtomicInteger(0)
     @Volatile
     private var cachedDirPath: String? = null
     @Volatile
-    private var cachedState: SingBoxProfileStoreState? = null
+    private var cachedState: XrayProfileStoreState? = null
     @Volatile
     var lastLoadError: String? = null
         private set
@@ -178,17 +178,17 @@ object SingBoxProfileRepository {
         }
     }
 
-    private fun parseStoreJson(rawJson: String): SingBoxProfileStoreState {
+    private fun parseStoreJson(rawJson: String): XrayProfileStoreState {
         val root = JSONObject(rawJson)
         val activeId = root.optString("activeProfileId").takeIf { it.isNotBlank() }
         val arr = root.optJSONArray("profiles") ?: JSONArray()
-        val list = ArrayList<SingBoxProfile>(arr.length())
+        val list = ArrayList<XrayProfile>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
             val raw = o.optString("rawUriOrJson").takeIf { it.isNotBlank() } ?: continue
             list.add(
-                SingBoxProfile(
+                XrayProfile(
                     id = id,
                     name = o.optString("name").ifBlank { "Profile" },
                     protocol = o.optString("protocol").ifBlank { "RAW" },
@@ -209,14 +209,14 @@ object SingBoxProfileRepository {
             )
         }
         val subArr = root.optJSONArray("subscriptions") ?: JSONArray()
-        val subs = ArrayList<SingBoxSubscription>(subArr.length())
+        val subs = ArrayList<XraySubscription>(subArr.length())
         for (i in 0 until subArr.length()) {
             val s = subArr.optJSONObject(i) ?: continue
             val id = s.optString("id").takeIf { it.isNotBlank() } ?: continue
             val name = s.optString("name").takeIf { it.isNotBlank() } ?: "Subscription"
             val url = s.optString("url").takeIf { it.isNotBlank() }
             val dialDesync = DialDesyncConfig.fromPersistenceJson(s.optJSONObject("dialDesync"))
-            subs.add(SingBoxSubscription(id = id, name = name, url = url, dialDesync = dialDesync))
+            subs.add(XraySubscription(id = id, name = name, url = url, dialDesync = dialDesync))
         }
         val selectedTabId = root.optString("selectedTabId").takeIf { it.isNotBlank() } ?: TAB_ALL_ID
         val manualTabName = root.optString("manualTabName").takeIf { it.isNotBlank() }
@@ -230,7 +230,7 @@ object SingBoxProfileRepository {
             root.optInt("testerGcPercent", ConfigTesterEngine.DEFAULT_GC_PERCENT)
         )
         val manualDialDesync = DialDesyncConfig.fromPersistenceJson(root.optJSONObject("manualDialDesync"))
-        return SingBoxProfileStoreState(
+        return XrayProfileStoreState(
             activeProfileId = activeId,
             profiles = list,
             subscriptions = subs,
@@ -301,7 +301,7 @@ object SingBoxProfileRepository {
     fun clampWorkerCount(workers: Int): Int =
         workers.coerceIn(MIN_TEST_ALL_WORKERS, MAX_TEST_ALL_WORKERS)
 
-    fun load(filesDir: File): SingBoxProfileStoreState {
+    fun load(filesDir: File): XrayProfileStoreState {
         val dirPath = filesDir.absolutePath
         synchronized(cacheLock) {
             if (cachedDirPath == dirPath) {
@@ -325,8 +325,60 @@ object SingBoxProfileRepository {
                     return stateWithNotice
                 }
             }
+            // One-time fallback migration from legacy profile store (+ .bak).
+            val legacyFile = LegacyXrayMigration.legacyProfileStoreFile(filesDir)
+            if (legacyFile.exists()) {
+                val legacyLoaded = runCatching { parseStoreJson(legacyFile.readText(Charsets.UTF_8)) }
+                if (legacyLoaded.isSuccess) {
+                    val migrated = legacyLoaded.getOrThrow()
+                    lastLoadError = null
+                    runCatching {
+                        writeFileAtomicWithFsync(file, serializeStateToBytes(migrated))
+                    }
+                    DiagnosticsLog.record(
+                        "Xray",
+                        "lvl=INFO comp=profiles Migrated ${migrated.profiles.size} profile(s) from legacy store (active=${migrated.activeProfileId ?: "none"})"
+                    )
+                    synchronized(cacheLock) {
+                        cachedDirPath = dirPath
+                        cachedState = migrated
+                    }
+                    return migrated
+                }
+            }
+            val legacyBackupFile = LegacyXrayMigration.legacyProfileBackupFile(filesDir)
+            if (legacyBackupFile.exists()) {
+                val recovered = runCatching { parseStoreJson(legacyBackupFile.readText(Charsets.UTF_8)) }.getOrNull()
+                if (recovered != null) {
+                    val msg = "Recovered ${recovered.profiles.size} profile(s) from legacy backup store"
+                    lastLoadError = msg
+                    runCatching {
+                        writeFileAtomicWithFsync(file, serializeStateToBytes(recovered))
+                    }
+                    DiagnosticsLog.record("Xray", "lvl=WARN comp=profiles $msg")
+                    val stateWithNotice = recovered.copy(loadError = msg)
+                    synchronized(cacheLock) {
+                        cachedDirPath = dirPath
+                        cachedState = stateWithNotice
+                    }
+                    return stateWithNotice
+                }
+            }
+            if (legacyFile.exists()) {
+                val msg = "Legacy profile store exists but could not be parsed; no valid backup available"
+                lastLoadError = msg
+                DiagnosticsLog.record("Xray", "lvl=ERROR comp=profiles $msg")
+                // Do NOT cache empty state on parse failure so the next save cannot silently overwrite profiles.
+                synchronized(cacheLock) {
+                    if (cachedDirPath == dirPath) {
+                        cachedDirPath = null
+                        cachedState = null
+                    }
+                }
+                return XrayProfileStoreState(loadError = msg)
+            }
             lastLoadError = null
-            val empty = SingBoxProfileStoreState()
+            val empty = XrayProfileStoreState()
             synchronized(cacheLock) {
                 cachedDirPath = dirPath
                 cachedState = empty
@@ -375,10 +427,10 @@ object SingBoxProfileRepository {
                 cachedState = null
             }
         }
-        return SingBoxProfileStoreState(loadError = msg)
+        return XrayProfileStoreState(loadError = msg)
     }
 
-    fun save(filesDir: File, state: SingBoxProfileStoreState) {
+    fun save(filesDir: File, state: XrayProfileStoreState) {
         cancelPendingPingSave()
         runBlocking {
             saveMutex.withLock {
@@ -393,7 +445,7 @@ object SingBoxProfileRepository {
      */
     internal fun savePingOnly(
         filesDir: File,
-        state: SingBoxProfileStoreState,
+        state: XrayProfileStoreState,
         debounceMs: Long = PING_SAVE_DEBOUNCE_MS
     ) {
         synchronized(cacheLock) {
@@ -415,7 +467,7 @@ object SingBoxProfileRepository {
     /** Immediately writes any pending coalesced ping-only save (no fsync). */
     fun flushPendingPingSave() {
         val dir: File
-        val state: SingBoxProfileStoreState
+        val state: XrayProfileStoreState
         synchronized(pingSaveLock) {
             pendingPingSaveFuture?.cancel(false)
             pendingPingSaveFuture = null
@@ -431,7 +483,7 @@ object SingBoxProfileRepository {
         }
     }
 
-    private fun savePingOnlyUnlocked(filesDir: File, state: SingBoxProfileStoreState) {
+    private fun savePingOnlyUnlocked(filesDir: File, state: XrayProfileStoreState) {
         filesDir.mkdirs()
         val file = File(filesDir, STORE_FILENAME)
         val payloadBytes = serializeStateToBytes(state)
@@ -439,7 +491,7 @@ object SingBoxProfileRepository {
         pingSaveDiskWriteCount.incrementAndGet()
     }
 
-    private fun saveUnlocked(filesDir: File, state: SingBoxProfileStoreState) {
+    private fun saveUnlocked(filesDir: File, state: XrayProfileStoreState) {
         filesDir.mkdirs()
         val dirPath = filesDir.absolutePath
         val file = File(filesDir, STORE_FILENAME)
@@ -467,7 +519,7 @@ object SingBoxProfileRepository {
         }
     }
 
-    private fun serializeStateToBytes(state: SingBoxProfileStoreState): ByteArray {
+    private fun serializeStateToBytes(state: XrayProfileStoreState): ByteArray {
         val arr = JSONArray()
         for (p in state.profiles) {
             arr.put(JSONObject().apply {
@@ -534,9 +586,9 @@ object SingBoxProfileRepository {
         filesDir: File,
         rawUriOrJson: String,
         customName: String? = null
-    ): Result<SingBoxProfile> = runCatching {
-        val parsed = SingBoxConfigParser.parse(rawUriOrJson, customName).getOrThrow()
-        val profile = SingBoxProfile(
+    ): Result<XrayProfile> = runCatching {
+        val parsed = XrayConfigParser.parse(rawUriOrJson, customName).getOrThrow()
+        val profile = XrayProfile(
             id = UUID.randomUUID().toString(),
             name = parsed.name,
             protocol = parsed.protocol,
@@ -561,8 +613,8 @@ object SingBoxProfileRepository {
         filesDir: File,
         rawInput: String,
         customName: String? = null
-    ): Result<Pair<List<SingBoxProfile>, Int>> = runCatching {
-        val bulk = SingBoxConfigParser.parseBulk(rawInput, customName)
+    ): Result<Pair<List<XrayProfile>, Int>> = runCatching {
+        val bulk = XrayConfigParser.parseBulk(rawInput, customName)
         require(bulk.parsedItems.isNotEmpty()) {
             bulk.firstError ?: "No valid Xray profiles found in input"
         }
@@ -575,8 +627,8 @@ object SingBoxProfileRepository {
         subscriptionId: String? = null,
         subscriptionName: String? = null,
         subscriptionUrl: String? = null
-    ): Result<Pair<List<SingBoxProfile>, Int>> = runCatching {
-        val bulk = SingBoxConfigParser.parseSubscriptionPayload(rawPayload)
+    ): Result<Pair<List<XrayProfile>, Int>> = runCatching {
+        val bulk = XrayConfigParser.parseSubscriptionPayload(rawPayload)
         require(bulk.parsedItems.isNotEmpty()) {
             bulk.firstError ?: "No valid Xray profiles found in subscription"
         }
@@ -603,8 +655,8 @@ object SingBoxProfileRepository {
         filesDir: File,
         subscriptionId: String,
         rawPayload: String
-    ): Result<Pair<List<SingBoxProfile>, Int>> = runCatching {
-        val bulk = SingBoxConfigParser.parseSubscriptionPayload(rawPayload)
+    ): Result<Pair<List<XrayProfile>, Int>> = runCatching {
+        val bulk = XrayConfigParser.parseSubscriptionPayload(rawPayload)
         require(bulk.parsedItems.isNotEmpty()) {
             bulk.firstError ?: "No valid Xray profiles found in subscription"
         }
@@ -615,7 +667,7 @@ object SingBoxProfileRepository {
             ?: "Subscription"
 
         val replacementProfiles = bulk.parsedItems.map { (rawLine, parsed) ->
-            SingBoxProfile(
+            XrayProfile(
                 id = UUID.randomUUID().toString(),
                 name = parsed.name,
                 protocol = parsed.protocol,
@@ -649,12 +701,12 @@ object SingBoxProfileRepository {
 
     private fun saveParsedBulk(
         filesDir: File,
-        bulk: BulkSingBoxParseResult,
+        bulk: BulkXrayParseResult,
         subscriptionId: String? = null,
         subscriptionName: String? = null,
         subscriptionUrl: String? = null,
         selectedTabOverride: String? = null
-    ): Pair<List<SingBoxProfile>, Int> {
+    ): Pair<List<XrayProfile>, Int> {
         val current = load(filesDir)
         val existingRawSet = HashSet<String>(current.profiles.size)
         for (p in current.profiles) {
@@ -662,7 +714,7 @@ object SingBoxProfileRepository {
                 existingRawSet.add(p.rawUriOrJson.trim())
             }
         }
-        val newProfiles = ArrayList<SingBoxProfile>(bulk.parsedItems.size)
+        val newProfiles = ArrayList<XrayProfile>(bulk.parsedItems.size)
         var duplicateSkipped = 0
         for ((rawLine, parsed) in bulk.parsedItems) {
             val trimmedLine = rawLine.trim()
@@ -671,7 +723,7 @@ object SingBoxProfileRepository {
                 continue
             }
             newProfiles.add(
-                SingBoxProfile(
+                XrayProfile(
                     id = UUID.randomUUID().toString(),
                     name = parsed.name,
                     protocol = parsed.protocol,
@@ -689,7 +741,7 @@ object SingBoxProfileRepository {
         }
         val nextSubs = if (subscriptionId != null && subscriptionName != null) {
             val filtered = current.subscriptions.filterNot { it.id == subscriptionId }
-            filtered + SingBoxSubscription(id = subscriptionId, name = subscriptionName, url = subscriptionUrl)
+            filtered + XraySubscription(id = subscriptionId, name = subscriptionName, url = subscriptionUrl)
         } else {
             current.subscriptions
         }
@@ -709,8 +761,8 @@ object SingBoxProfileRepository {
         customName: String? = null,
         newCardName: String? = null,
         existingTabId: String? = null
-    ): Result<Triple<List<SingBoxProfile>, Int, String>> = runCatching {
-        val bulk = SingBoxConfigParser.parseBulkParallel(rawInput, customName)
+    ): Result<Triple<List<XrayProfile>, Int, String>> = runCatching {
+        val bulk = XrayConfigParser.parseBulkParallel(rawInput, customName)
         require(bulk.parsedItems.isNotEmpty()) {
             bulk.firstError ?: "No valid Xray profiles found in input"
         }
@@ -725,8 +777,8 @@ object SingBoxProfileRepository {
         subscriptionId: String? = null,
         subscriptionName: String? = null,
         subscriptionUrl: String? = null
-    ): Result<Pair<List<SingBoxProfile>, Int>> = runCatching {
-        val bulk = SingBoxConfigParser.parseSubscriptionPayloadParallel(rawPayload)
+    ): Result<Pair<List<XrayProfile>, Int>> = runCatching {
+        val bulk = XrayConfigParser.parseSubscriptionPayloadParallel(rawPayload)
         require(bulk.parsedItems.isNotEmpty()) {
             bulk.firstError ?: "No valid Xray profiles found in subscription"
         }
@@ -754,8 +806,8 @@ object SingBoxProfileRepository {
         filesDir: File,
         subscriptionId: String,
         rawPayload: String
-    ): Result<Pair<List<SingBoxProfile>, Int>> = runCatching {
-        val bulk = SingBoxConfigParser.parseSubscriptionPayloadParallel(rawPayload)
+    ): Result<Pair<List<XrayProfile>, Int>> = runCatching {
+        val bulk = XrayConfigParser.parseSubscriptionPayloadParallel(rawPayload)
         require(bulk.parsedItems.isNotEmpty()) {
             bulk.firstError ?: "No valid Xray profiles found in subscription"
         }
@@ -767,8 +819,8 @@ object SingBoxProfileRepository {
     private fun replaceParsedSubscription(
         filesDir: File,
         subscriptionId: String,
-        bulk: BulkSingBoxParseResult
-    ): Pair<List<SingBoxProfile>, Int> {
+        bulk: BulkXrayParseResult
+    ): Pair<List<XrayProfile>, Int> {
         val current = load(filesDir)
         val subMeta = current.subscriptions.firstOrNull { it.id == subscriptionId }
         val subName = subMeta?.name
@@ -776,7 +828,7 @@ object SingBoxProfileRepository {
             ?: "Subscription"
 
         val replacementProfiles = bulk.parsedItems.map { (rawLine, parsed) ->
-            SingBoxProfile(
+            XrayProfile(
                 id = UUID.randomUUID().toString(),
                 name = parsed.name,
                 protocol = parsed.protocol,
@@ -810,10 +862,10 @@ object SingBoxProfileRepository {
 
     private fun saveBulkToCard(
         filesDir: File,
-        bulk: BulkSingBoxParseResult,
+        bulk: BulkXrayParseResult,
         newCardName: String?,
         existingTabId: String?
-    ): Triple<List<SingBoxProfile>, Int, String> {
+    ): Triple<List<XrayProfile>, Int, String> {
         val cleanNewCard = newCardName?.trim()?.takeIf { it.isNotBlank() }
         return if (cleanNewCard != null) {
             val newCardId = UUID.randomUUID().toString()
@@ -851,8 +903,8 @@ object SingBoxProfileRepository {
         customName: String? = null,
         newCardName: String? = null,
         existingTabId: String? = null
-    ): Result<Triple<List<SingBoxProfile>, Int, String>> = runCatching {
-        val bulk = SingBoxConfigParser.parseBulk(rawInput, customName)
+    ): Result<Triple<List<XrayProfile>, Int, String>> = runCatching {
+        val bulk = XrayConfigParser.parseBulk(rawInput, customName)
         require(bulk.parsedItems.isNotEmpty()) {
             bulk.firstError ?: "No valid Xray profiles found in input"
         }
@@ -863,7 +915,7 @@ object SingBoxProfileRepository {
         filesDir: File,
         tabId: String,
         newName: String
-    ): Result<SingBoxProfileStoreState> = runCatching {
+    ): Result<XrayProfileStoreState> = runCatching {
         val trimmed = newName.trim()
         require(trimmed.isNotBlank()) { "Card name cannot be empty" }
         require(tabId != TAB_ALL_ID) { "The All tab cannot be renamed" }
@@ -879,7 +931,7 @@ object SingBoxProfileRepository {
                     if (sub.id == tabId) sub.copy(name = trimmed) else sub
                 }
             } else {
-                current.subscriptions + SingBoxSubscription(id = tabId, name = trimmed)
+                current.subscriptions + XraySubscription(id = tabId, name = trimmed)
             }
             val nextProfiles = current.profiles.map { profile ->
                 if (profile.subscriptionId == tabId) profile.copy(subscriptionName = trimmed) else profile
@@ -890,7 +942,7 @@ object SingBoxProfileRepository {
         updated
     }
 
-    fun setSelectedTab(filesDir: File, tabId: String): SingBoxProfileStoreState {
+    fun setSelectedTab(filesDir: File, tabId: String): XrayProfileStoreState {
         val current = load(filesDir)
         val resolved = tabId.takeIf { it.isNotBlank() } ?: TAB_ALL_ID
         if (current.selectedTabId == resolved) return current
@@ -899,7 +951,7 @@ object SingBoxProfileRepository {
         return updated
     }
 
-    fun setTestAllWorkers(filesDir: File, workers: Int): SingBoxProfileStoreState {
+    fun setTestAllWorkers(filesDir: File, workers: Int): XrayProfileStoreState {
         val clamped = clampWorkerCount(workers)
         val current = load(filesDir)
         if (current.testAllWorkers == clamped) return current
@@ -908,7 +960,7 @@ object SingBoxProfileRepository {
         return updated
     }
 
-    fun setTesterWorkers(filesDir: File, workers: Int): SingBoxProfileStoreState {
+    fun setTesterWorkers(filesDir: File, workers: Int): XrayProfileStoreState {
         val clamped = ConfigTesterEngine.clampTesterWorkers(workers)
         val current = load(filesDir)
         if (current.testerWorkers == clamped) return current
@@ -917,7 +969,7 @@ object SingBoxProfileRepository {
         return updated
     }
 
-    fun setTesterGcPercent(filesDir: File, gcPercent: Int): SingBoxProfileStoreState {
+    fun setTesterGcPercent(filesDir: File, gcPercent: Int): XrayProfileStoreState {
         val normalized = ConfigTesterEngine.normalizeGcPercent(gcPercent)
         val current = load(filesDir)
         if (current.testerGcPercent == normalized) return current
@@ -926,20 +978,20 @@ object SingBoxProfileRepository {
         return updated
     }
 
-    fun findActiveProfileIndex(profiles: List<SingBoxProfile>, activeProfileId: String?): Int {
+    fun findActiveProfileIndex(profiles: List<XrayProfile>, activeProfileId: String?): Int {
         if (profiles.isEmpty()) return -1
         if (activeProfileId.isNullOrBlank()) return 0
         return profiles.indexOfFirst { it.id == activeProfileId }
     }
 
-    fun filterProfilesByTab(profiles: List<SingBoxProfile>, tabId: String): List<SingBoxProfile> = when (tabId) {
+    fun filterProfilesByTab(profiles: List<XrayProfile>, tabId: String): List<XrayProfile> = when (tabId) {
         TAB_ALL_ID -> profiles
         TAB_MANUAL_ID -> profiles.filter { it.subscriptionId.isNullOrBlank() }
         else -> profiles.filter { it.subscriptionId == tabId }
     }
 
     fun matchesSearchFilter(
-        profile: SingBoxProfile,
+        profile: XrayProfile,
         query: String,
         aliveOnly: Boolean,
         host: String = ""
@@ -953,12 +1005,12 @@ object SingBoxProfileRepository {
     }
 
     fun filterProfiles(
-        profiles: List<SingBoxProfile>,
+        profiles: List<XrayProfile>,
         tabId: String,
         query: String = "",
         aliveOnly: Boolean = false,
-        hostProvider: (SingBoxProfile) -> String = { "" }
-    ): List<SingBoxProfile> {
+        hostProvider: (XrayProfile) -> String = { "" }
+    ): List<XrayProfile> {
         val inTab = filterProfilesByTab(profiles, tabId)
         val trimmed = query.trim()
         if (trimmed.isEmpty() && !aliveOnly) return inTab
@@ -972,11 +1024,11 @@ object SingBoxProfileRepository {
         }
     }
 
-    fun filterProfilesForTestAll(profiles: List<SingBoxProfile>, selectedTabId: String): List<SingBoxProfile> =
+    fun filterProfilesForTestAll(profiles: List<XrayProfile>, selectedTabId: String): List<XrayProfile> =
         filterProfilesByTab(profiles, selectedTabId)
 
-    fun extractSubscriptions(state: SingBoxProfileStoreState): List<SingBoxSubscription> {
-        val fromProfiles = linkedMapOf<String, SingBoxSubscription>()
+    fun extractSubscriptions(state: XrayProfileStoreState): List<XraySubscription> {
+        val fromProfiles = linkedMapOf<String, XraySubscription>()
         state.subscriptions.forEach { sub ->
             if (state.profiles.any { it.subscriptionId == sub.id }) {
                 fromProfiles[sub.id] = sub
@@ -985,7 +1037,7 @@ object SingBoxProfileRepository {
         state.profiles.forEach { p ->
             val sid = p.subscriptionId?.takeIf { it.isNotBlank() } ?: return@forEach
             if (!fromProfiles.containsKey(sid)) {
-                fromProfiles[sid] = SingBoxSubscription(
+                fromProfiles[sid] = XraySubscription(
                     id = sid,
                     name = p.subscriptionName?.takeIf { it.isNotBlank() } ?: "Subscription"
                 )
@@ -1005,11 +1057,11 @@ object SingBoxProfileRepository {
         profileId: String,
         rawUriOrJson: String,
         customName: String? = null
-    ): Result<SingBoxProfile> = runCatching {
+    ): Result<XrayProfile> = runCatching {
         val trimmedRaw = rawUriOrJson.trim()
-        val parsed = SingBoxConfigParser.parse(trimmedRaw, customName).getOrThrow()
+        val parsed = XrayConfigParser.parse(trimmedRaw, customName).getOrThrow()
         val current = load(filesDir)
-        var updatedProfile: SingBoxProfile? = null
+        var updatedProfile: XrayProfile? = null
         val updatedList = current.profiles.map { existing ->
             if (existing.id == profileId) {
                 val uriChanged = existing.rawUriOrJson.trim() != trimmedRaw
@@ -1042,10 +1094,10 @@ object SingBoxProfileRepository {
         filesDir: File,
         profileId: String,
         dialDesync: DialDesyncConfig?
-    ): Result<SingBoxProfile> = runCatching {
+    ): Result<XrayProfile> = runCatching {
         val normalized = dialDesync?.takeIf { it.mode != DialDesyncMode.INHERIT }
         val current = load(filesDir)
-        var updatedProfile: SingBoxProfile? = null
+        var updatedProfile: XrayProfile? = null
         val updatedList = current.profiles.map { existing ->
             if (existing.id == profileId) {
                 val next = existing.copy(dialDesync = normalized)
@@ -1064,7 +1116,7 @@ object SingBoxProfileRepository {
         filesDir: File,
         tabId: String,
         dialDesync: DialDesyncConfig?
-    ): Result<SingBoxProfileStoreState> = runCatching {
+    ): Result<XrayProfileStoreState> = runCatching {
         require(tabId != TAB_ALL_ID) { "Select a specific card tab to set a card override" }
         val normalized = dialDesync?.takeIf { it.mode != DialDesyncMode.INHERIT }
         val current = load(filesDir)
@@ -1081,7 +1133,7 @@ object SingBoxProfileRepository {
             } else {
                 val name = current.profiles.firstOrNull { it.subscriptionId == tabId }?.subscriptionName
                     ?: "Card"
-                current.subscriptions + SingBoxSubscription(id = tabId, name = name, dialDesync = normalized)
+                current.subscriptions + XraySubscription(id = tabId, name = name, dialDesync = normalized)
             }
             current.copy(subscriptions = nextSubs)
         }
@@ -1089,15 +1141,15 @@ object SingBoxProfileRepository {
         updated
     }
 
-    fun getCardDialDesync(state: SingBoxProfileStoreState, tabId: String): DialDesyncConfig? = when (tabId) {
+    fun getCardDialDesync(state: XrayProfileStoreState, tabId: String): DialDesyncConfig? = when (tabId) {
         TAB_ALL_ID -> null
         TAB_MANUAL_ID -> state.manualDialDesync
         else -> state.subscriptions.firstOrNull { it.id == tabId }?.dialDesync
     }
 
     fun resolveEffectiveDialDesync(
-        state: SingBoxProfileStoreState,
-        profile: SingBoxProfile?,
+        state: XrayProfileStoreState,
+        profile: XrayProfile?,
         globalDefault: DialDesyncConfig = DialDesyncConfig.DEFAULT_OFF
     ): DialDesyncConfig {
         val cardOverride = if (profile == null) {
@@ -1118,7 +1170,7 @@ object SingBoxProfileRepository {
         filesDir: File,
         tabId: String = TAB_ALL_ID,
         failedIds: Set<String> = emptySet()
-    ): SingBoxProfileStoreState {
+    ): XrayProfileStoreState {
         val current = load(filesDir)
         val sorted = sortProfilesBySpeedInTab(current.profiles, tabId, failedIds)
         val updated = current.copy(profiles = sorted)
@@ -1126,15 +1178,15 @@ object SingBoxProfileRepository {
         return updated
     }
 
-    fun deleteProfile(filesDir: File, profileId: String): SingBoxProfileStoreState =
+    fun deleteProfile(filesDir: File, profileId: String): XrayProfileStoreState =
         deleteProfiles(filesDir, setOf(profileId))
 
     fun restoreProfile(
         filesDir: File,
-        profile: SingBoxProfile,
+        profile: XrayProfile,
         index: Int = -1,
         restoreAsActive: Boolean = false
-    ): SingBoxProfileStoreState {
+    ): XrayProfileStoreState {
         val current = load(filesDir)
         if (current.profiles.any { it.id == profile.id }) {
             val nextActive = if (restoreAsActive) profile.id else current.activeProfileId
@@ -1144,7 +1196,7 @@ object SingBoxProfileRepository {
                 current.copy(activeProfileId = nextActive).also { save(filesDir, it) }
             }
         }
-        val restored = ArrayList<SingBoxProfile>(current.profiles.size + 1)
+        val restored = ArrayList<XrayProfile>(current.profiles.size + 1)
         restored.addAll(current.profiles)
         val insertAt = if (index < 0) restored.size else index.coerceIn(0, restored.size)
         restored.add(insertAt, profile)
@@ -1158,7 +1210,7 @@ object SingBoxProfileRepository {
         return updated
     }
 
-    fun deleteProfiles(filesDir: File, profileIds: Set<String>): SingBoxProfileStoreState {
+    fun deleteProfiles(filesDir: File, profileIds: Set<String>): XrayProfileStoreState {
         val current = load(filesDir)
         if (profileIds.isEmpty()) return current
         val remaining = current.profiles.filterNot { it.id in profileIds }
@@ -1173,7 +1225,7 @@ object SingBoxProfileRepository {
         return updated
     }
 
-    fun setActiveProfile(filesDir: File, profileId: String): SingBoxProfileStoreState {
+    fun setActiveProfile(filesDir: File, profileId: String): XrayProfileStoreState {
         val current = load(filesDir)
         val exists = current.profiles.any { it.id == profileId }
         val updated = if (exists) current.copy(activeProfileId = profileId) else current
@@ -1187,7 +1239,7 @@ object SingBoxProfileRepository {
         pingMs: Long?,
         exitIp: String?,
         country: String?
-    ): SingBoxProfileStoreState {
+    ): XrayProfileStoreState {
         val current = load(filesDir)
         val updatedList = current.profiles.map { p ->
             if (p.id == profileId) {
@@ -1211,7 +1263,7 @@ object SingBoxProfileRepository {
     fun batchUpdateTestResults(
         filesDir: File,
         results: Map<String, Triple<Long?, String?, String?>>
-    ): SingBoxProfileStoreState {
+    ): XrayProfileStoreState {
         val current = load(filesDir)
         if (results.isEmpty()) return current
         val updatedList = current.profiles.map { p ->
@@ -1235,10 +1287,10 @@ object SingBoxProfileRepository {
         filesDir: File,
         tabId: String,
         deadIds: Set<String>
-    ): Pair<SingBoxProfileStoreState, Int> {
+    ): Pair<XrayProfileStoreState, Int> {
         val current = load(filesDir)
         val seenRaw = HashSet<String>(current.profiles.size)
-        val kept = ArrayList<SingBoxProfile>(current.profiles.size)
+        val kept = ArrayList<XrayProfile>(current.profiles.size)
         var removedCount = 0
         for (p in current.profiles) {
             val inScope = when (tabId) {
@@ -1272,7 +1324,7 @@ object SingBoxProfileRepository {
         return updated to removedCount
     }
 
-    fun deleteCard(filesDir: File, tabId: String): SingBoxProfileStoreState {
+    fun deleteCard(filesDir: File, tabId: String): XrayProfileStoreState {
         val current = load(filesDir)
         if (tabId == TAB_ALL_ID) return current
         val remainingProfiles = when (tabId) {
@@ -1303,7 +1355,7 @@ object SingBoxProfileRepository {
      * Formats all saved profiles as newline-separated URIs (or compacted single-line JSON)
      * suitable for clipboard/file export and round-trip import via [addProfilesBulk].
      */
-    fun exportAllUris(profiles: List<SingBoxProfile>): String {
+    fun exportAllUris(profiles: List<XrayProfile>): String {
         return profiles.mapNotNull { profile ->
             val raw = profile.rawUriOrJson.trim()
             if (raw.isEmpty()) {

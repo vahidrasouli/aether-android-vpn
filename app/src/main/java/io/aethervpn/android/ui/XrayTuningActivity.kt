@@ -13,11 +13,11 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import io.aethervpn.android.R
 import io.aethervpn.android.core.DpiEvasionTuningParams
-import io.aethervpn.android.core.SingBoxTuningPreset
+import io.aethervpn.android.core.XrayTuningPreset
 import io.aethervpn.android.core.TunnelPhase
 import io.aethervpn.android.core.VpnConfig
 import io.aethervpn.android.core.VpnStateStore
-import io.aethervpn.android.databinding.ActivitySingboxTuningBinding
+import io.aethervpn.android.databinding.ActivityXrayTuningBinding
 import io.aethervpn.android.vpn.AetherVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -27,9 +27,9 @@ import kotlinx.coroutines.withContext
  * Dedicated Material 3 Xray Engine & Tuning Lab screen for configuring
  * wired Xray Go runtime caps, log level, DPI evasion debug tuning, and speed-test URL.
  */
-class SingBoxTuningActivity : AppCompatActivity() {
+class XrayTuningActivity : AppCompatActivity() {
 
-    private lateinit var binding: ActivitySingboxTuningBinding
+    private lateinit var binding: ActivityXrayTuningBinding
 
     @Volatile
     private var isBindingUi = false
@@ -44,21 +44,21 @@ class SingBoxTuningActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivitySingboxTuningBinding.inflate(layoutInflater)
+        binding = ActivityXrayTuningBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
         EdgeToEdgeHelper.apply(
             activity = this,
-            rootView = binding.singBoxTuningRoot,
-            topBarView = binding.toolbarSingBoxTuning,
-            bottomContentView = binding.scrollSingBoxTuning
+            rootView = binding.xrayTuningRoot,
+            topBarView = binding.toolbarXrayTuning,
+            bottomContentView = binding.scrollXrayTuning
         )
 
-        binding.toolbarSingBoxTuning.setNavigationOnClickListener { finish() }
-        binding.btnResetSingBoxDefaults.setOnClickListener {
+        binding.toolbarXrayTuning.setNavigationOnClickListener { finish() }
+        binding.btnResetXrayDefaults.setOnClickListener {
             lifecycleScope.launch {
-                val base = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@SingBoxTuningActivity) }
-                val reset = base.resetSingBoxTuningDefaults()
+                val base = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@XrayTuningActivity) }
+                val reset = base.resetXrayTuningDefaults()
                 persistConfigAsync(reset)
                 bindConfigToUi(reset)
             }
@@ -68,7 +68,7 @@ class SingBoxTuningActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             val cfg = withContext(Dispatchers.IO) {
-                VpnConfig.load(this@SingBoxTuningActivity)
+                VpnConfig.load(this@XrayTuningActivity)
             }
             cachedConfig = cfg
             bindConfigToUi(cfg)
@@ -76,18 +76,18 @@ class SingBoxTuningActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
-        binding.chipGroupSbPreset.setOnCheckedStateChangeListener { _, checkedIds ->
+        binding.chipGroupXrayPreset.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingUi) return@setOnCheckedStateChangeListener
             val preset = when (checkedIds.firstOrNull()) {
-                R.id.chipSbPresetEco -> SingBoxTuningPreset.ECO
-                R.id.chipSbPresetBalanced -> SingBoxTuningPreset.BALANCED
-                R.id.chipSbPresetTurbo -> SingBoxTuningPreset.TURBO
-                else -> SingBoxTuningPreset.CUSTOM
+                R.id.chipXrayPresetEco -> XrayTuningPreset.ECO
+                R.id.chipXrayPresetBalanced -> XrayTuningPreset.BALANCED
+                R.id.chipXrayPresetTurbo -> XrayTuningPreset.TURBO
+                else -> XrayTuningPreset.CUSTOM
             }
-            if (preset != SingBoxTuningPreset.CUSTOM) {
+            if (preset != XrayTuningPreset.CUSTOM) {
                 lifecycleScope.launch {
-                    val base = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@SingBoxTuningActivity) }
-                    val updated = base.applySingBoxTuningPreset(preset)
+                    val base = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@XrayTuningActivity) }
+                    val updated = base.applyXrayTuningPreset(preset)
                     if (updated != base) {
                         persistConfigAsync(updated)
                         bindConfigToUi(updated)
@@ -96,56 +96,56 @@ class SingBoxTuningActivity : AppCompatActivity() {
             }
         }
 
-        binding.chipGroupSbGoMem.setOnCheckedStateChangeListener { _, checkedIds ->
+        binding.chipGroupXrayGoMem.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingUi) return@setOnCheckedStateChangeListener
             val mem = when (checkedIds.firstOrNull()) {
-                R.id.chipSbGoMem24 -> "24MiB"
-                R.id.chipSbGoMem32 -> "32MiB"
-                R.id.chipSbGoMem48 -> "48MiB"
-                R.id.chipSbGoMem64 -> "64MiB"
-                R.id.chipSbGoMemAuto -> "Auto"
+                R.id.chipXrayGoMem24 -> "24MiB"
+                R.id.chipXrayGoMem32 -> "32MiB"
+                R.id.chipXrayGoMem48 -> "48MiB"
+                R.id.chipXrayGoMem64 -> "64MiB"
+                R.id.chipXrayGoMemAuto -> "Auto"
                 else -> "96MiB"
             }
-            updateConfig { it.copy(sbGoMemLimit = mem) }
+            updateConfig { it.copy(xrayGoMemLimit = mem) }
         }
 
-        binding.chipGroupSbGoProcs.setOnCheckedStateChangeListener { _, checkedIds ->
+        binding.chipGroupXrayGoProcs.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingUi) return@setOnCheckedStateChangeListener
             val procs = when (checkedIds.firstOrNull()) {
-                R.id.chipSbGoProcs1 -> "1"
-                R.id.chipSbGoProcs4 -> "4"
-                R.id.chipSbGoProcsAuto -> "Auto"
+                R.id.chipXrayGoProcs1 -> "1"
+                R.id.chipXrayGoProcs4 -> "4"
+                R.id.chipXrayGoProcsAuto -> "Auto"
                 else -> "2"
             }
-            updateConfig { it.copy(sbGoMaxProcs = procs) }
+            updateConfig { it.copy(xrayGoMaxProcs = procs) }
         }
 
-        binding.chipGroupSbGoGc.setOnCheckedStateChangeListener { _, checkedIds ->
+        binding.chipGroupXrayGoGc.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingUi) return@setOnCheckedStateChangeListener
             val gc = when (checkedIds.firstOrNull()) {
-                R.id.chipSbGoGc25 -> "25"
-                R.id.chipSbGoGc100 -> "100"
+                R.id.chipXrayGoGc25 -> "25"
+                R.id.chipXrayGoGc100 -> "100"
                 else -> "50"
             }
-            updateConfig { it.copy(sbGoGc = gc) }
+            updateConfig { it.copy(xrayGoGc = gc) }
         }
 
-        binding.chipGroupSbLogLevel.setOnCheckedStateChangeListener { _, checkedIds ->
+        binding.chipGroupXrayLogLevel.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingUi) return@setOnCheckedStateChangeListener
             val level = when (checkedIds.firstOrNull()) {
-                R.id.chipSbLogError -> "error"
-                R.id.chipSbLogInfo -> "info"
-                R.id.chipSbLogDebug -> "debug"
+                R.id.chipXrayLogError -> "error"
+                R.id.chipXrayLogInfo -> "info"
+                R.id.chipXrayLogDebug -> "debug"
                 else -> "warn"
             }
-            updateConfig { it.copy(sbLogLevel = level) }
+            updateConfig { it.copy(xrayLogLevel = level) }
         }
 
-        binding.layoutSbDpiDebugTuning.setOnClickListener {
+        binding.layoutXrayDpiDebugTuning.setOnClickListener {
             showDpiDebugTuningDialog()
         }
 
-        binding.layoutSbSpeedTestUrl.setOnClickListener {
+        binding.layoutXraySpeedTestUrl.setOnClickListener {
             showSpeedTestUrlDialog()
         }
     }
@@ -169,8 +169,8 @@ class SingBoxTuningActivity : AppCompatActivity() {
             configVersion++
             cachedConfig = next
             VpnConfig.save(applicationContext, next)
-            binding.tvSbAutoSaveStatus.text = "Saved"
-            binding.tvSbDpiDebugTuningSummary.text = clamped.summaryLabel()
+            binding.tvXrayAutoSaveStatus.text = "Saved"
+            binding.tvXrayDpiDebugTuningSummary.text = clamped.summaryLabel()
             syncPresetHighlight(next)
             notifyReconnectIfVpnActive()
         }
@@ -302,7 +302,7 @@ class SingBoxTuningActivity : AppCompatActivity() {
     }
 
     private fun showSpeedTestUrlDialog() {
-        val currentUrl = (cachedConfig ?: VpnConfig()).effectiveSbSpeedTestUrl()
+        val currentUrl = (cachedConfig ?: VpnConfig()).effectiveXraySpeedTestUrl()
         val density = resources.displayMetrics.density
         val padH = (20 * density).toInt()
         val padV = (8 * density).toInt()
@@ -319,7 +319,7 @@ class SingBoxTuningActivity : AppCompatActivity() {
         }
 
         val til = TextInputLayout(this).apply {
-            hint = VpnConfig.DEFAULT_SB_SPEED_TEST_URL
+            hint = VpnConfig.DEFAULT_XRAY_SPEED_TEST_URL
             setPadding(0, (6 * density).toInt(), 0, 0)
         }
         val et = TextInputEditText(this).apply {
@@ -364,21 +364,21 @@ class SingBoxTuningActivity : AppCompatActivity() {
         container.addView(til)
 
         MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.sb_speed_test_url_title)
+            .setTitle(R.string.xray_speed_test_url_title)
             .setMessage("HTTP(S) download URL used by per-profile speed tests.")
             .setView(container)
             .setNegativeButton(R.string.action_cancel, null)
             .setNeutralButton("Reset to Default") { _, _ ->
-                updateConfig { it.copy(sbSpeedTestUrl = VpnConfig.DEFAULT_SB_SPEED_TEST_URL) }
-                binding.tvSbSpeedTestUrlSummary.text = VpnConfig.DEFAULT_SB_SPEED_TEST_URL
+                updateConfig { it.copy(xraySpeedTestUrl = VpnConfig.DEFAULT_XRAY_SPEED_TEST_URL) }
+                binding.tvXraySpeedTestUrlSummary.text = VpnConfig.DEFAULT_XRAY_SPEED_TEST_URL
             }
             .setPositiveButton(R.string.action_save) { _, _ ->
                 val entered = et.text?.toString()?.trim().orEmpty()
                 if (!entered.startsWith("http://", ignoreCase = true) && !entered.startsWith("https://", ignoreCase = true)) {
-                    Snackbar.make(binding.singBoxTuningRoot, "Enter a valid http:// or https:// URL", Snackbar.LENGTH_SHORT).show()
+                    Snackbar.make(binding.xrayTuningRoot, "Enter a valid http:// or https:// URL", Snackbar.LENGTH_SHORT).show()
                 } else {
-                    updateConfig { it.copy(sbSpeedTestUrl = entered) }
-                    binding.tvSbSpeedTestUrlSummary.text = entered
+                    updateConfig { it.copy(xraySpeedTestUrl = entered) }
+                    binding.tvXraySpeedTestUrlSummary.text = entered
                 }
             }
             .show()
@@ -387,7 +387,7 @@ class SingBoxTuningActivity : AppCompatActivity() {
     private fun updateConfig(transform: (VpnConfig) -> VpnConfig) {
         lifecycleScope.launch {
             val startVersion = configVersion
-            val base = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@SingBoxTuningActivity) }
+            val base = withContext(Dispatchers.IO) { cachedConfig ?: VpnConfig.load(this@XrayTuningActivity) }
             val effectiveBase = if (configVersion != startVersion) cachedConfig ?: base else base
             val updated = transform(effectiveBase)
             if (updated == effectiveBase) return@launch
@@ -399,11 +399,11 @@ class SingBoxTuningActivity : AppCompatActivity() {
 
     private suspend fun persistConfigAsync(updated: VpnConfig) {
         cachedConfig = updated
-        binding.tvSbAutoSaveStatus.text = "Saving…"
+        binding.tvXrayAutoSaveStatus.text = "Saving…"
         withContext(Dispatchers.IO) {
-            VpnConfig.save(this@SingBoxTuningActivity, updated)
+            VpnConfig.save(this@XrayTuningActivity, updated)
         }
-        binding.tvSbAutoSaveStatus.text = "Saved"
+        binding.tvXrayAutoSaveStatus.text = "Saved"
         notifyReconnectIfVpnActive()
     }
 
@@ -412,64 +412,64 @@ class SingBoxTuningActivity : AppCompatActivity() {
         try {
             syncPresetHighlight(cfg)
 
-            binding.chipGroupSbGoMem.check(
+            binding.chipGroupXrayGoMem.check(
                 when {
-                    cfg.sbGoMemLimit.equals("24MiB", true) -> R.id.chipSbGoMem24
-                    cfg.sbGoMemLimit.equals("32MiB", true) -> R.id.chipSbGoMem32
-                    cfg.sbGoMemLimit.equals("48MiB", true) -> R.id.chipSbGoMem48
-                    cfg.sbGoMemLimit.equals("64MiB", true) -> R.id.chipSbGoMem64
-                    cfg.sbGoMemLimit.equals("Auto", true) -> R.id.chipSbGoMemAuto
-                    else -> R.id.chipSbGoMem96
+                    cfg.xrayGoMemLimit.equals("24MiB", true) -> R.id.chipXrayGoMem24
+                    cfg.xrayGoMemLimit.equals("32MiB", true) -> R.id.chipXrayGoMem32
+                    cfg.xrayGoMemLimit.equals("48MiB", true) -> R.id.chipXrayGoMem48
+                    cfg.xrayGoMemLimit.equals("64MiB", true) -> R.id.chipXrayGoMem64
+                    cfg.xrayGoMemLimit.equals("Auto", true) -> R.id.chipXrayGoMemAuto
+                    else -> R.id.chipXrayGoMem96
                 }
             )
-            binding.chipGroupSbGoProcs.check(
+            binding.chipGroupXrayGoProcs.check(
                 when {
-                    cfg.sbGoMaxProcs == "1" -> R.id.chipSbGoProcs1
-                    cfg.sbGoMaxProcs == "4" -> R.id.chipSbGoProcs4
-                    cfg.sbGoMaxProcs.equals("Auto", true) -> R.id.chipSbGoProcsAuto
-                    else -> R.id.chipSbGoProcs2
+                    cfg.xrayGoMaxProcs == "1" -> R.id.chipXrayGoProcs1
+                    cfg.xrayGoMaxProcs == "4" -> R.id.chipXrayGoProcs4
+                    cfg.xrayGoMaxProcs.equals("Auto", true) -> R.id.chipXrayGoProcsAuto
+                    else -> R.id.chipXrayGoProcs2
                 }
             )
-            binding.chipGroupSbGoGc.check(
-                when (cfg.sbGoGc) {
-                    "25" -> R.id.chipSbGoGc25
-                    "100" -> R.id.chipSbGoGc100
-                    else -> R.id.chipSbGoGc50
+            binding.chipGroupXrayGoGc.check(
+                when (cfg.xrayGoGc) {
+                    "25" -> R.id.chipXrayGoGc25
+                    "100" -> R.id.chipXrayGoGc100
+                    else -> R.id.chipXrayGoGc50
                 }
             )
-            binding.chipGroupSbLogLevel.check(
-                when (cfg.sbLogLevel) {
-                    "error" -> R.id.chipSbLogError
-                    "info" -> R.id.chipSbLogInfo
-                    "debug" -> R.id.chipSbLogDebug
-                    else -> R.id.chipSbLogWarn
+            binding.chipGroupXrayLogLevel.check(
+                when (cfg.xrayLogLevel) {
+                    "error" -> R.id.chipXrayLogError
+                    "info" -> R.id.chipXrayLogInfo
+                    "debug" -> R.id.chipXrayLogDebug
+                    else -> R.id.chipXrayLogWarn
                 }
             )
-            binding.tvSbDpiDebugTuningSummary.text = cfg.dpiEvasionTuningParams().summaryLabel()
-            binding.tvSbSpeedTestUrlSummary.text = cfg.effectiveSbSpeedTestUrl()
+            binding.tvXrayDpiDebugTuningSummary.text = cfg.dpiEvasionTuningParams().summaryLabel()
+            binding.tvXraySpeedTestUrlSummary.text = cfg.effectiveXraySpeedTestUrl()
         } finally {
             isBindingUi = false
         }
     }
 
     private fun syncPresetHighlight(cfg: VpnConfig) {
-        val preset = cfg.detectSingBoxTuningPreset()
+        val preset = cfg.detectXrayTuningPreset()
         val prev = isBindingUi
         isBindingUi = true
         try {
-            binding.chipGroupSbPreset.check(
+            binding.chipGroupXrayPreset.check(
                 when (preset) {
-                    SingBoxTuningPreset.ECO -> R.id.chipSbPresetEco
-                    SingBoxTuningPreset.BALANCED -> R.id.chipSbPresetBalanced
-                    SingBoxTuningPreset.TURBO -> R.id.chipSbPresetTurbo
-                    SingBoxTuningPreset.CUSTOM -> R.id.chipSbPresetCustom
+                    XrayTuningPreset.ECO -> R.id.chipXrayPresetEco
+                    XrayTuningPreset.BALANCED -> R.id.chipXrayPresetBalanced
+                    XrayTuningPreset.TURBO -> R.id.chipXrayPresetTurbo
+                    XrayTuningPreset.CUSTOM -> R.id.chipXrayPresetCustom
                 }
             )
-            binding.tvSbPresetSummary.text = when (preset) {
-                SingBoxTuningPreset.ECO -> "Eco: 48MiB, 2 cores, GOGC=50, Error log"
-                SingBoxTuningPreset.BALANCED -> "Balanced: 96MiB, Auto cores, GOGC=100, Warn log"
-                SingBoxTuningPreset.TURBO -> "Turbo: Auto mem, Auto cores, GOGC=100, Warn log"
-                SingBoxTuningPreset.CUSTOM -> "Custom: ${cfg.sbGoMemLimit} • ${cfg.sbGoMaxProcs} cores • GOGC=${cfg.sbGoGc} • ${cfg.sbLogLevel}"
+            binding.tvXrayPresetSummary.text = when (preset) {
+                XrayTuningPreset.ECO -> "Eco: 48MiB, 2 cores, GOGC=50, Error log"
+                XrayTuningPreset.BALANCED -> "Balanced: 96MiB, Auto cores, GOGC=100, Warn log"
+                XrayTuningPreset.TURBO -> "Turbo: Auto mem, Auto cores, GOGC=100, Warn log"
+                XrayTuningPreset.CUSTOM -> "Custom: ${cfg.xrayGoMemLimit} • ${cfg.xrayGoMaxProcs} cores • GOGC=${cfg.xrayGoGc} • ${cfg.xrayLogLevel}"
             }
         } finally {
             isBindingUi = prev
@@ -486,15 +486,15 @@ class SingBoxTuningActivity : AppCompatActivity() {
 
         activeSnackbar?.dismiss()
         activeSnackbar = Snackbar.make(
-            binding.singBoxTuningRoot,
+            binding.xrayTuningRoot,
             getString(R.string.saved_confirmation),
             Snackbar.LENGTH_LONG
         ).apply {
-            setBackgroundTint(ContextCompat.getColor(this@SingBoxTuningActivity, R.color.surface_elevated))
-            setTextColor(ContextCompat.getColor(this@SingBoxTuningActivity, R.color.text_primary))
-            setActionTextColor(ContextCompat.getColor(this@SingBoxTuningActivity, R.color.accent_primary))
+            setBackgroundTint(ContextCompat.getColor(this@XrayTuningActivity, R.color.surface_elevated))
+            setTextColor(ContextCompat.getColor(this@XrayTuningActivity, R.color.text_primary))
+            setActionTextColor(ContextCompat.getColor(this@XrayTuningActivity, R.color.accent_primary))
             setAction(R.string.action_reconnect) {
-                AetherVpnService.startVpn(this@SingBoxTuningActivity)
+                AetherVpnService.startVpn(this@XrayTuningActivity)
             }
             show()
         }

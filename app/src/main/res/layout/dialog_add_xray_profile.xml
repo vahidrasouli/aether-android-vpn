@@ -151,7 +151,7 @@
                     app:hintTextColor="@color/text_secondary">
 
                     <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/etSingBoxUriOrJson"
+                        android:id="@+id/etXrayUriOrJson"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:gravity="top|start"
@@ -172,7 +172,7 @@
                     app:hintTextColor="@color/text_secondary">
 
                     <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/etSingBoxCustomName"
+                        android:id="@+id/etXrayCustomName"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:inputType="text"
@@ -208,7 +208,7 @@
                     android:hint="Remark / Name">
 
                     <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/etSbRemark"
+                        android:id="@+id/etXrayRemark"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:inputType="text"
@@ -231,7 +231,7 @@
                         android:hint="Server Address / IP">
 
                         <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/etSbServer"
+                            android:id="@+id/etXrayServer"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="textNoSuggestions"
@@ -247,7 +247,7 @@
                         android:hint="Port">
 
                         <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/etSbPort"
+                            android:id="@+id/etXrayPort"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="number"
@@ -268,7 +268,7 @@
                     android:textStyle="bold" />
 
                 <com.google.android.material.textfield.TextInputLayout
-                    android:id="@+id/tilSbAuth"
+                    android:id="@+id/tilXrayAuth"
                     style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -276,7 +276,7 @@
                     android:hint="UUID / Password">
 
                     <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/etSbAuth"
+                        android:id="@+id/etXrayAuth"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:inputType="textNoSuggestions"
@@ -285,7 +285,7 @@
                 </com.google.android.material.textfield.TextInputLayout>
 
                 <com.google.android.material.textfield.TextInputLayout
-                    android:id="@+id/tilSbMethod"
+                    android:id="@+id/tilXrayMethod"
                     style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -294,7 +294,7 @@
                     android:visibility="gone">
 
                     <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/etSbMethod"
+                        android:id="@+id/etXrayMethod"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:inputType="textNoSuggestions"
@@ -303,7 +303,7 @@
                 </com.google.android.material.textfield.TextInputLayout>
 
                 <com.google.android.material.textfield.TextInputLayout
-                    android:id="@+id/tilSbFlow"
+                    android:id="@+id/tilXrayFlow"
                     style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -311,7 +311,7 @@
                     android:hint="Flow (e.g. xtls-rprx-vision)">
 
                     <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/etSbFlow"
+                        android:id="@+id/etXrayFlow"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:inputType="textNoSuggestions"
@@ -321,7 +321,7 @@
 
                 <!-- TRANSPORT -->
                 <LinearLayout
-                    android:id="@+id/layoutSbTransportGroup"
+                    android:id="@+id/layoutXrayTransportGroup"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
@@ -344,7 +344,7 @@
                         android:hint="Network (tcp / ws / grpc / http / httpupgrade)">
 
                         <AutoCompleteTextView
-                            android:id="@+id/actvSbNetwork"
+                            android:id="@+id/actvXrayNetwork"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="none"
@@ -366,7 +366,7 @@
                             android:hint="Host">
 
                             <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/etSbHost"
+                                android:id="@+id/etXrayHost"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:inputType="textNoSuggestions"
@@ -382,7 +382,7 @@
                             android:hint="Path / ServiceName">
 
                             <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/etSbPath"
+                                android:id="@+id/etXrayPath"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:inputType="textNoSuggestions"
@@ -394,7 +394,7 @@
 
                 <!-- TLS / SECURITY -->
                 <LinearLayout
-                    android:id="@+id/layoutSbTlsGroup"
+                    android:id="@+id/layoutXrayTlsGroup"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
@@ -417,7 +417,7 @@
                         android:hint="Security (tls / reality / none)">
 
                         <AutoCompleteTextView
-                            android:id="@+id/actvSbSecurity"
+                            android:id="@+id/actvXraySecurity"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="none"
@@ -439,7 +439,7 @@
                             android:hint="SNI">
 
                             <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/etSbSni"
+                                android:id="@+id/etXraySni"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:inputType="textNoSuggestions"
@@ -455,7 +455,7 @@
                             android:hint="ALPN (e.g. h2,http/1.1)">
 
                             <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/etSbAlpn"
+                                android:id="@+id/etXrayAlpn"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:inputType="textNoSuggestions"
@@ -472,7 +472,7 @@
                         android:hint="Fingerprint (uTLS, e.g. chrome, firefox, ios)">
 
                         <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/etSbFingerprint"
+                            android:id="@+id/etXrayFingerprint"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="textNoSuggestions"
@@ -481,7 +481,7 @@
                     </com.google.android.material.textfield.TextInputLayout>
 
                     <LinearLayout
-                        android:id="@+id/layoutSbRealityFields"
+                        android:id="@+id/layoutXrayRealityFields"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
@@ -496,7 +496,7 @@
                             android:hint="Reality Public Key (pbk)">
 
                             <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/etSbRealityPbk"
+                                android:id="@+id/etXrayRealityPbk"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:inputType="textNoSuggestions"
@@ -512,7 +512,7 @@
                             android:hint="Short ID (sid)">
 
                             <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/etSbRealitySid"
+                                android:id="@+id/etXrayRealitySid"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:inputType="textNoSuggestions"
@@ -537,7 +537,7 @@
                             android:textSize="13.5sp" />
 
                         <com.google.android.material.materialswitch.MaterialSwitch
-                            android:id="@+id/switchSbAllowInsecure"
+                            android:id="@+id/switchXrayAllowInsecure"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content" />
                     </LinearLayout>
@@ -545,7 +545,7 @@
 
                 <!-- QUIC (Hysteria2) -->
                 <LinearLayout
-                    android:id="@+id/layoutSbQuicGroup"
+                    android:id="@+id/layoutXrayQuicGroup"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
@@ -576,7 +576,7 @@
                             android:hint="Up Mbps">
 
                             <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/etSbUpMbps"
+                                android:id="@+id/etXrayUpMbps"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:inputType="number"
@@ -592,7 +592,7 @@
                             android:hint="Down Mbps">
 
                             <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/etSbDownMbps"
+                                android:id="@+id/etXrayDownMbps"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:inputType="number"
@@ -616,7 +616,7 @@
                             android:hint="Obfs (e.g. salamander)">
 
                             <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/etSbObfs"
+                                android:id="@+id/etXrayObfs"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:inputType="textNoSuggestions"
@@ -632,7 +632,7 @@
                             android:hint="Obfs Password">
 
                             <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/etSbObfsPassword"
+                                android:id="@+id/etXrayObfsPassword"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:inputType="textNoSuggestions"
@@ -649,7 +649,7 @@
                         android:hint="Congestion Control (e.g. bbr, cubic)">
 
                         <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/etSbCongestion"
+                            android:id="@+id/etXrayCongestion"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="textNoSuggestions"
@@ -671,7 +671,7 @@
         android:visibility="gone" />
 
     <com.google.android.material.button.MaterialButton
-        android:id="@+id/btnSaveSingBoxProfile"
+        android:id="@+id/btnSaveXrayProfile"
         style="@style/Widget.Aether.Button"
         android:layout_width="match_parent"
         android:layout_height="48dp"

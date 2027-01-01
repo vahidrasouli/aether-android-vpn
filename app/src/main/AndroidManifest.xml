@@ -53,16 +53,16 @@
             android:parentActivityName=".ui.MainActivity" />
 
         <activity
-            android:name=".ui.SingBoxProfilesActivity"
+            android:name=".ui.XrayProfilesActivity"
             android:exported="false"
-            android:label="@string/title_singbox_profiles"
+            android:label="@string/title_xray_profiles"
             android:parentActivityName=".ui.MainActivity" />
 
         <activity
-            android:name=".ui.SingBoxTuningActivity"
+            android:name=".ui.XrayTuningActivity"
             android:exported="false"
-            android:label="@string/title_singbox_tuning"
-            android:parentActivityName=".ui.SingBoxProfilesActivity" />
+            android:label="@string/title_xray_tuning"
+            android:parentActivityName=".ui.XrayProfilesActivity" />
 
         <activity
             android:name=".ui.UpdateActivity"

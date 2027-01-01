@@ -28,7 +28,7 @@ enum class UpstreamProxyPreset(
     val port: Int
 ) {
     V2RAYNG("v2rayNG (10808)", UpstreamProxyProtocol.SOCKS5, "127.0.0.1", 10808),
-    SINGBOX_CLASH("Sing-box / Clash (7890)", UpstreamProxyProtocol.SOCKS5, "127.0.0.1", 7890),
+    XRAY_CLASH("Xray / Clash (7890)", UpstreamProxyProtocol.SOCKS5, "127.0.0.1", 7890),
     CUSTOM("Custom", UpstreamProxyProtocol.SOCKS5, "127.0.0.1", 10808)
 }
 
@@ -78,7 +78,7 @@ data class StructuredUpstreamProxy(
                 UpstreamProxyPreset.V2RAYNG
             username.isEmpty() && password.isEmpty() &&
                 protocol == UpstreamProxyProtocol.SOCKS5 && cleanHost == "127.0.0.1" && port == 7890 ->
-                UpstreamProxyPreset.SINGBOX_CLASH
+                UpstreamProxyPreset.XRAY_CLASH
             else -> UpstreamProxyPreset.CUSTOM
         }
     }

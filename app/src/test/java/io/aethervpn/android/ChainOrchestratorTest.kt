@@ -22,42 +22,42 @@ class ChainOrchestratorTest {
     @Test
     fun allSevenChainModesWireCorrectTunPortsAndStartupOrder() {
         val expected = mapOf(
-            ChainMode.SINGBOX_ONLY to Triple(1825, true, false),
-            ChainMode.SINGBOX_TO_WARP to Triple(1819, true, true),
-            ChainMode.SINGBOX_TO_PSIPHON to Triple(1821, true, true),
-            ChainMode.SINGBOX_TO_WARP_TO_PSIPHON to Triple(1821, true, true),
-            ChainMode.SINGBOX_TO_PSIPHON_TO_WARP to Triple(1819, true, true),
-            ChainMode.WARP_TO_SINGBOX to Triple(1825, false, true),
-            ChainMode.PSIPHON_TO_SINGBOX to Triple(1825, false, true)
+            ChainMode.XRAY_ONLY to Triple(1825, true, false),
+            ChainMode.XRAY_TO_WARP to Triple(1819, true, true),
+            ChainMode.XRAY_TO_PSIPHON to Triple(1821, true, true),
+            ChainMode.XRAY_TO_WARP_TO_PSIPHON to Triple(1821, true, true),
+            ChainMode.XRAY_TO_PSIPHON_TO_WARP to Triple(1819, true, true),
+            ChainMode.WARP_TO_XRAY to Triple(1825, false, true),
+            ChainMode.PSIPHON_TO_XRAY to Triple(1825, false, true)
         )
 
         for ((mode, spec) in expected) {
-            val (expectedPort, expectedSingBoxFirst, expectedNeedsAether) = spec
-            val cfg = VpnConfig(singBoxEnabled = true, chainMode = mode)
+            val (expectedPort, expectedXrayFirst, expectedNeedsAether) = spec
+            val cfg = VpnConfig(xrayEnabled = true, chainMode = mode)
             val plan = ChainOrchestrator.plan(cfg, "VLESS")
 
             assertEquals("effectiveSocksPort for $mode", expectedPort, cfg.effectiveSocksPort)
             assertEquals("tunTargetPort for $mode", expectedPort, plan.tunTargetPort)
-            assertEquals("startSingBoxFirst for $mode", expectedSingBoxFirst, plan.startSingBoxFirst)
+            assertEquals("startXrayFirst for $mode", expectedXrayFirst, plan.startXrayFirst)
             assertEquals("startAetherEngine for $mode", expectedNeedsAether, plan.startAetherEngine)
         }
     }
 
     @Test
-    fun upstreamSocks5FlagInjectedForSingBoxFirstChains() {
+    fun upstreamSocks5FlagInjectedForXrayFirstChains() {
         val mgr = AetherEngineManager(tempFolder.newFolder("aether_upstream"))
 
         val upstreamModes = mapOf(
-            ChainMode.SINGBOX_TO_WARP to PsiphonMode.OFF,
-            ChainMode.SINGBOX_TO_PSIPHON to PsiphonMode.PSIPHON_ONLY,
-            ChainMode.SINGBOX_TO_WARP_TO_PSIPHON to PsiphonMode.WARP_TO_PSIPHON,
-            ChainMode.SINGBOX_TO_PSIPHON_TO_WARP to PsiphonMode.PSIPHON_TO_WARP
+            ChainMode.XRAY_TO_WARP to PsiphonMode.OFF,
+            ChainMode.XRAY_TO_PSIPHON to PsiphonMode.PSIPHON_ONLY,
+            ChainMode.XRAY_TO_WARP_TO_PSIPHON to PsiphonMode.WARP_TO_PSIPHON,
+            ChainMode.XRAY_TO_PSIPHON_TO_WARP to PsiphonMode.PSIPHON_TO_WARP
         )
 
         for ((mode, expectedPsiphonMode) in upstreamModes) {
-            val cfg = VpnConfig(singBoxEnabled = true, chainMode = mode)
+            val cfg = VpnConfig(xrayEnabled = true, chainMode = mode)
             val plan = ChainOrchestrator.plan(cfg)
-            assertNull(plan.singBoxUpstreamSocksPort)
+            assertNull(plan.xrayUpstreamSocksPort)
             val aetherCfg = plan.aetherEffectiveConfig
             assertNotNull("aetherEffectiveConfig must be present for $mode", aetherCfg)
             assertEquals(expectedPsiphonMode, aetherCfg!!.psiphonMode)
@@ -72,14 +72,14 @@ class ChainOrchestratorTest {
 
     @Test
     fun tunnelValidatorRequiresWarpOnlyWhenWarpIsFinalEgress() {
-        // Non-Sing-box modes
+        // Non-Xray modes
         assertTrue(TunnelValidator.requiresWarpEgress(PsiphonMode.OFF, chainMode = null)) // WARP_ONLY
         assertTrue(TunnelValidator.requiresWarpEgress(PsiphonMode.PSIPHON_TO_WARP, chainMode = null))
         assertFalse(TunnelValidator.requiresWarpEgress(PsiphonMode.WARP_TO_PSIPHON, chainMode = null))
         assertFalse(TunnelValidator.requiresWarpEgress(PsiphonMode.PSIPHON_ONLY, chainMode = null))
 
-        // All 7 Sing-box ChainModes
-        val warpFinalModes = setOf(ChainMode.SINGBOX_TO_WARP, ChainMode.SINGBOX_TO_PSIPHON_TO_WARP)
+        // All 7 Xray ChainModes
+        val warpFinalModes = setOf(ChainMode.XRAY_TO_WARP, ChainMode.XRAY_TO_PSIPHON_TO_WARP)
         val nonWarpFinalModes = ChainMode.entries.filterNot { it in warpFinalModes }
 
         val warpOffBody = "ip=198.51.100.55\ncolo=FRA\nloc=DE\nwarp=off\n"
@@ -131,10 +131,10 @@ class ChainOrchestratorTest {
     fun hevYamlTargetsCorrectPortAndRfc1928UdpForAllChainModes() {
         val hev = HevTunnelManager(tempFolder.newFolder("hev_chain"))
         for (mode in ChainMode.entries) {
-            val cfg = VpnConfig(singBoxEnabled = true, chainMode = mode, hevMode = HevMode.TCP_ONLY)
+            val cfg = VpnConfig(xrayEnabled = true, chainMode = mode, hevMode = HevMode.TCP_ONLY)
             val yaml = hev.generateYamlConfig(cfg)
             assertTrue("HEV YAML missing port ${mode.tunTargetPort} for $mode", yaml.contains("port: ${mode.tunTargetPort}"))
-            if (mode.isPsiphonFinalEgress || mode.isSingBoxFinalEgress) {
+            if (mode.isPsiphonFinalEgress || mode.isXrayFinalEgress) {
                 assertTrue("HEV YAML must emit udp: 'udp' for $mode", yaml.contains("udp: 'udp'"))
             }
         }
@@ -143,10 +143,10 @@ class ChainOrchestratorTest {
     @Test
     fun backupJsonRoundTripPreservesAllChainModes() {
         for (mode in ChainMode.entries) {
-            val original = VpnConfig(singBoxEnabled = true, chainMode = mode)
+            val original = VpnConfig(xrayEnabled = true, chainMode = mode)
             val restored = VpnConfig.fromBackupJson(original.toSafeBackupJson()).getOrThrow()
             assertEquals(mode, restored.chainMode)
-            assertTrue(restored.singBoxEnabled)
+            assertTrue(restored.xrayEnabled)
         }
     }
 
@@ -155,12 +155,12 @@ class ChainOrchestratorTest {
         val mgr = AetherEngineManager(tempFolder.newFolder("aether_budget"))
 
         val chainedModes = listOf(
-            ChainMode.SINGBOX_TO_WARP,
-            ChainMode.SINGBOX_TO_WARP_TO_PSIPHON,
-            ChainMode.SINGBOX_TO_PSIPHON_TO_WARP
+            ChainMode.XRAY_TO_WARP,
+            ChainMode.XRAY_TO_WARP_TO_PSIPHON,
+            ChainMode.XRAY_TO_PSIPHON_TO_WARP
         )
         for (mode in chainedModes) {
-            val plan = ChainOrchestrator.plan(VpnConfig(singBoxEnabled = true, chainMode = mode))
+            val plan = ChainOrchestrator.plan(VpnConfig(xrayEnabled = true, chainMode = mode))
             val aetherCfg = plan.aetherEffectiveConfig!!
             assertTrue(mgr.isChainedStartup(aetherCfg))
             assertEquals(
@@ -186,7 +186,7 @@ class ChainOrchestratorTest {
         }
 
         val directCfg = VpnConfig(
-            singBoxEnabled = false,
+            xrayEnabled = false,
             psiphonMode = PsiphonMode.OFF,
             upstreamProxy = ""
         )
@@ -209,13 +209,13 @@ class ChainOrchestratorTest {
     fun formatTopologyEmitsExpectedHopByHopPathsForAllModes() {
         val vmessJson = """{"v":"2","ps":"TestVMess","add":"198.51.100.11","port":"443","id":"11111111-2222-3333-4444-555555555555","aid":"0","net":"ws","type":"none","host":"cdn.example.com","path":"/ws","tls":"tls"}"""
         val vmessUri = "vmess://" + java.util.Base64.getEncoder().encodeToString(vmessJson.toByteArray(Charsets.UTF_8))
-        val vmessProfile = SingBoxProfile(
+        val vmessProfile = XrayProfile(
             id = "vmess-1",
             name = "TestVMess",
             protocol = "VMess",
             rawUriOrJson = vmessUri
         )
-        val vlessProfile = SingBoxProfile(
+        val vlessProfile = XrayProfile(
             id = "vless-1",
             name = "TestVLESS",
             protocol = "VLESS",
@@ -225,69 +225,69 @@ class ChainOrchestratorTest {
         assertEquals(
             "TUN (172.19.0.1) -> HEV -> Aether WARP (127.0.0.1:1819) -> Xray (127.0.0.1:1825) -> vmess (ws+tls)",
             ChainOrchestrator.formatTopology(
-                VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_TO_WARP),
+                VpnConfig(xrayEnabled = true, chainMode = ChainMode.XRAY_TO_WARP),
                 vmessProfile
             )
         )
         assertEquals(
             "TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> vless (tcp+tls)",
             ChainOrchestrator.formatTopology(
-                VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_ONLY),
+                VpnConfig(xrayEnabled = true, chainMode = ChainMode.XRAY_ONLY),
                 vlessProfile
             )
         )
         assertEquals(
             "TUN (172.19.0.1) -> HEV -> Psiphon (127.0.0.1:1821) -> Xray (127.0.0.1:1825) -> vless (tcp+tls)",
             ChainOrchestrator.formatTopology(
-                VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_TO_PSIPHON),
+                VpnConfig(xrayEnabled = true, chainMode = ChainMode.XRAY_TO_PSIPHON),
                 vlessProfile
             )
         )
         assertEquals(
             "TUN (172.19.0.1) -> HEV -> Psiphon (127.0.0.1:1821) -> Aether WARP (127.0.0.1:1819) -> Xray (127.0.0.1:1825) -> vless (tcp+tls)",
             ChainOrchestrator.formatTopology(
-                VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_TO_WARP_TO_PSIPHON),
+                VpnConfig(xrayEnabled = true, chainMode = ChainMode.XRAY_TO_WARP_TO_PSIPHON),
                 vlessProfile
             )
         )
         assertEquals(
             "TUN (172.19.0.1) -> HEV -> Aether WARP (127.0.0.1:1819) -> Psiphon (127.0.0.1:1821) -> Xray (127.0.0.1:1825) -> vless (tcp+tls)",
             ChainOrchestrator.formatTopology(
-                VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_TO_PSIPHON_TO_WARP),
+                VpnConfig(xrayEnabled = true, chainMode = ChainMode.XRAY_TO_PSIPHON_TO_WARP),
                 vlessProfile
             )
         )
         assertEquals(
             "TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> Aether WARP (127.0.0.1:1819) -> vless (tcp+tls)",
             ChainOrchestrator.formatTopology(
-                VpnConfig(singBoxEnabled = true, chainMode = ChainMode.WARP_TO_SINGBOX),
+                VpnConfig(xrayEnabled = true, chainMode = ChainMode.WARP_TO_XRAY),
                 vlessProfile
             )
         )
         assertEquals(
             "TUN (172.19.0.1) -> HEV -> Xray (127.0.0.1:1825) -> Psiphon (127.0.0.1:1821) -> vless (tcp+tls)",
             ChainOrchestrator.formatTopology(
-                VpnConfig(singBoxEnabled = true, chainMode = ChainMode.PSIPHON_TO_SINGBOX),
+                VpnConfig(xrayEnabled = true, chainMode = ChainMode.PSIPHON_TO_XRAY),
                 vlessProfile
             )
         )
         assertEquals(
             "TUN (172.19.0.1) -> HEV -> Aether WARP (127.0.0.1:1819) -> Psiphon (127.0.0.1:1821) -> Direct",
             ChainOrchestrator.formatTopology(
-                VpnConfig(singBoxEnabled = false, psiphonMode = PsiphonMode.PSIPHON_TO_WARP)
+                VpnConfig(xrayEnabled = false, psiphonMode = PsiphonMode.PSIPHON_TO_WARP)
             )
         )
         assertEquals(
             "TUN (172.19.0.1) -> HEV -> Aether WARP (127.0.0.1:1819) -> Direct",
             ChainOrchestrator.formatTopology(
-                VpnConfig(singBoxEnabled = false, psiphonMode = PsiphonMode.OFF)
+                VpnConfig(xrayEnabled = false, psiphonMode = PsiphonMode.OFF)
             )
         )
         assertEquals(
             "TUN (172.19.0.1) -> HEV -> Aether WARP (127.0.0.1:1819) -> Upstream (127.0.0.1:10808)",
             ChainOrchestrator.formatTopology(
                 VpnConfig(
-                    singBoxEnabled = false,
+                    xrayEnabled = false,
                     psiphonMode = PsiphonMode.OFF,
                     upstreamProxy = "socks5://user:secret@127.0.0.1:10808"
                 )
@@ -296,11 +296,11 @@ class ChainOrchestratorTest {
     }
 
     @Test
-    fun warpToSingBoxQuicOutboundsBumpLowPerfProfileToMediumWhileTcpStaysLow() {
+    fun warpToXrayQuicOutboundsBumpLowPerfProfileToMediumWhileTcpStaysLow() {
         val mgr = AetherEngineManager(tempFolder.newFolder("aether_quic_perf"))
         val lowWarpToSb = VpnConfig(
-            singBoxEnabled = true,
-            chainMode = ChainMode.WARP_TO_SINGBOX,
+            xrayEnabled = true,
+            chainMode = ChainMode.WARP_TO_XRAY,
             perfProfile = PerfProfile.LOW
         )
 
@@ -337,9 +337,9 @@ class ChainOrchestratorTest {
             assertEquals(PerfProfile.LOW, plan.aetherEffectiveConfig?.perfProfile)
         }
 
-        // Other chain modes (e.g. SINGBOX_TO_WARP) do not auto-bump even for HY2
+        // Other chain modes (e.g. XRAY_TO_WARP) do not auto-bump even for HY2
         val reversePlan = ChainOrchestrator.plan(
-            lowWarpToSb.copy(chainMode = ChainMode.SINGBOX_TO_WARP),
+            lowWarpToSb.copy(chainMode = ChainMode.XRAY_TO_WARP),
             "HY2"
         )
         assertFalse(reversePlan.autoBumpedPerfProfile)

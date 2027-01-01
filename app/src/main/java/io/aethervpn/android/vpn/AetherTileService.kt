@@ -33,7 +33,7 @@ internal data class TileUiModel(
 internal object TileStateMapper {
     fun resolveModeLabel(config: VpnConfig, soarState: SoarRuntimeState): String {
         if (soarState.isActive) return "Soar"
-        if (config.singBoxEnabled) return config.chainMode.label
+        if (config.xrayEnabled) return config.chainMode.label
         return when (config.psiphonMode) {
             PsiphonMode.OFF -> "WARP"
             PsiphonMode.WARP_TO_PSIPHON -> "WARP → Psiphon"

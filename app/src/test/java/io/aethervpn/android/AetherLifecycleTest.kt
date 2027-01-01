@@ -197,7 +197,7 @@ class AetherLifecycleTest {
                     },
                     {
                         engineStopCount.incrementAndGet()
-                        events.add("stop_singbox")
+                        events.add("stop_xray")
                     },
                     {
                         engineStopCount.incrementAndGet()

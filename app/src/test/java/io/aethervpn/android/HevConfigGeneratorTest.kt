@@ -47,28 +47,28 @@ class HevConfigGeneratorTest {
         val customMtuYaml = manager.generateYamlConfig(VpnConfig(tunMtu = 1400))
         assertTrue(customMtuYaml.contains("mtu: 1400"))
 
-        val singBoxOnlyYaml = manager.generateYamlConfig(
-            VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_ONLY, hevMode = HevMode.TCP_ONLY)
+        val xrayOnlyYaml = manager.generateYamlConfig(
+            VpnConfig(xrayEnabled = true, chainMode = ChainMode.XRAY_ONLY, hevMode = HevMode.TCP_ONLY)
         )
-        assertTrue(singBoxOnlyYaml.contains("mtu: 1500"))
-        assertTrue(singBoxOnlyYaml.contains("tcp-buffer-size: 196608"))
-        assertTrue(singBoxOnlyYaml.contains("max-session-count: 384"))
-        assertTrue(singBoxOnlyYaml.contains("log-level: 'warn'"))
-        assertTrue(singBoxOnlyYaml.contains("task-stack-size: 81920"))
-        assertTrue(singBoxOnlyYaml.contains("tcp-read-write-timeout: 300000"))
-        assertTrue(singBoxOnlyYaml.contains("udp: 'udp'"))
-        assertTrue("Sing-box Only must enable mapdns", singBoxOnlyYaml.contains("mapdns:"))
-        assertTrue(singBoxOnlyYaml.contains("address: 198.18.0.2"))
-        assertTrue(singBoxOnlyYaml.contains("port: 53"))
-        assertTrue(singBoxOnlyYaml.contains("network: 198.18.0.0"))
-        assertTrue(singBoxOnlyYaml.contains("netmask: 255.254.0.0"))
-        assertTrue(singBoxOnlyYaml.contains("cache-size: 10000"))
+        assertTrue(xrayOnlyYaml.contains("mtu: 1500"))
+        assertTrue(xrayOnlyYaml.contains("tcp-buffer-size: 196608"))
+        assertTrue(xrayOnlyYaml.contains("max-session-count: 384"))
+        assertTrue(xrayOnlyYaml.contains("log-level: 'warn'"))
+        assertTrue(xrayOnlyYaml.contains("task-stack-size: 81920"))
+        assertTrue(xrayOnlyYaml.contains("tcp-read-write-timeout: 300000"))
+        assertTrue(xrayOnlyYaml.contains("udp: 'udp'"))
+        assertTrue("Xray Only must enable mapdns", xrayOnlyYaml.contains("mapdns:"))
+        assertTrue(xrayOnlyYaml.contains("address: 198.18.0.2"))
+        assertTrue(xrayOnlyYaml.contains("port: 53"))
+        assertTrue(xrayOnlyYaml.contains("network: 198.18.0.0"))
+        assertTrue(xrayOnlyYaml.contains("netmask: 255.254.0.0"))
+        assertTrue(xrayOnlyYaml.contains("cache-size: 10000"))
 
-        val singBoxToWarpYaml = manager.generateYamlConfig(
-            VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_TO_WARP)
+        val xrayToWarpYaml = manager.generateYamlConfig(
+            VpnConfig(xrayEnabled = true, chainMode = ChainMode.XRAY_TO_WARP)
         )
-        assertTrue(singBoxToWarpYaml.contains("mtu: 1280"))
-        assertTrue(singBoxToWarpYaml.contains("mapdns:"))
+        assertTrue(xrayToWarpYaml.contains("mtu: 1280"))
+        assertTrue(xrayToWarpYaml.contains("mapdns:"))
     }
 
     @Test
@@ -157,7 +157,7 @@ class HevConfigGeneratorTest {
         val manager = HevTunnelManager(File(System.getProperty("java.io.tmpdir") ?: "."))
         val configs = listOf(
             VpnConfig(ipFamily = IpFamily.BOTH, hevMode = HevMode.TCP_UDP),
-            VpnConfig(singBoxEnabled = true, chainMode = ChainMode.SINGBOX_ONLY, hevMode = HevMode.TCP_ONLY)
+            VpnConfig(xrayEnabled = true, chainMode = ChainMode.XRAY_ONLY, hevMode = HevMode.TCP_ONLY)
         )
         for (cfg in configs) {
             val yaml = manager.generateYamlConfig(cfg)

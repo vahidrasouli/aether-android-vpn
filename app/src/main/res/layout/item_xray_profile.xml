@@ -5,10 +5,10 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginBottom="4dp"
-    android:background="@drawable/bg_singbox_row"
+    android:background="@drawable/bg_xray_row"
     android:clickable="true"
     android:focusable="true"
-    android:foreground="@drawable/bg_singbox_row_ripple"
+    android:foreground="@drawable/bg_xray_row_ripple"
     android:minHeight="56dp"
     android:paddingVertical="6dp"
     android:paddingEnd="0dp">

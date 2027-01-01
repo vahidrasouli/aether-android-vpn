@@ -21,7 +21,7 @@ enum class DialDesyncMode(val wireValue: String, val label: String) {
  * Parsed representation of an upstream dot-separated decoy specification:
  * `[strict.][dns.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1..255.]<domain>`
  *
- * When `dns.` is explicitly present (e.g. `dns.auto.chatgpt.com`), the patched `sing-box`
+ * When `dns.` is explicitly present (e.g. `dns.auto.chatgpt.com`), the patched `xray`
  * dialer resolves `<domain>` and redirects the TCP destination IP to the resolved IP
  * (preserving the original port and TLS SNI/WS Host) for CDN/Cloudflare-backed configs.
  * Without `dns.` (e.g. `auto.chatgpt.com`), the server's original IP is kept unchanged.
@@ -179,7 +179,7 @@ data class DpiEvasionTuningParams(
 }
 
 /**
- * Modular configuration for DPI Dial Desync applied by the patched `sing-box` dialer hook.
+ * Modular configuration for DPI Dial Desync applied by the patched `xray` dialer hook.
  *
  * Precedence: Config Override > Card Override > Global Default (Off).
  */
@@ -289,7 +289,7 @@ data class DialDesyncConfig(
     }
 
     /**
-     * Serializes the override entry for profile/card persistence in `singbox_profiles.json`.
+     * Serializes the override entry for profile/card persistence in `xray_profiles.json`.
      */
     fun toPersistenceJson(): JSONObject = JSONObject().apply {
         put("mode", mode.wireValue)

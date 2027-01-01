@@ -34,7 +34,7 @@ object XrayConfigBuilder {
      * Returns true when [rawUriOrJson] is a proxy config supported by `Xray-core` v26.12.22
      * (`vless`, `vmess`, `trojan`, `ss`, `hy2`/`hysteria2`, or raw Xray JSON using `outbounds[0].protocol`).
      * Unsupported protocols (e.g. `tuic`, `wireguard`, `ssh`, `socks`, `http`, `hysteria` v1) and raw
-     * sing-box JSON (`outbounds[0].type`) return false.
+     * xray JSON (`outbounds[0].type`) return false.
      */
     fun isXrayCompatible(rawUriOrJson: String): Boolean {
         val trimmed = rawUriOrJson.trim()
@@ -57,7 +57,7 @@ object XrayConfigBuilder {
 
     fun buildRuntimeConfig(
         rawUriOrJson: String,
-        listenPort: Int = VpnConfig.SING_BOX_SOCKS_PORT,
+        listenPort: Int = VpnConfig.XRAY_SOCKS_PORT,
         logLevel: String = "warning",
         dpiEvasion: DialDesyncConfig? = null,
         upstreamSocksPort: Int? = null,
@@ -396,7 +396,7 @@ object XrayConfigBuilder {
         dialDesync: DialDesyncConfig? = null
     ): Result<String> = buildRuntimeConfig(
         rawUriOrJson = rawUriOrJson,
-        logLevel = config.sbLogLevel,
+        logLevel = config.xrayLogLevel,
         dpiEvasion = dialDesync,
         dpiTuning = config.dpiEvasionTuningParams(),
         policyBufferSizeKb = config.xrayPolicyBufferSizeKb,
@@ -633,7 +633,7 @@ object XrayConfigBuilder {
         require(":" in decodedUser) { "Shadowsocks userinfo must be method:password" }
         val rawMethod = decodedUser.substringBefore(":")
         val password = decodedUser.substringAfter(":")
-        val method = SingBoxConfigParser.normalizeShadowsocksMethod(rawMethod)
+        val method = XrayConfigParser.normalizeShadowsocksMethod(rawMethod)
         require(method.isNotEmpty()) { "Shadowsocks URI missing method" }
         require(password.isNotEmpty()) { "Shadowsocks URI missing password" }
 

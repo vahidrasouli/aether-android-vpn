@@ -58,89 +58,89 @@ enum class ChainMode(
     val label: String,
     val description: String,
     val tunTargetPort: Int,
-    val startSingBoxFirst: Boolean,
+    val startXrayFirst: Boolean,
     val requiresWarp: Boolean,
     val requiresPsiphon: Boolean,
     val isWarpFinalEgress: Boolean,
     val isPsiphonFinalEgress: Boolean,
-    val isSingBoxFinalEgress: Boolean
+    val isXrayFinalEgress: Boolean
 ) {
-    SINGBOX_ONLY(
+    XRAY_ONLY(
         label = "Xray Only",
-        description = "TUN → Sing-box:1825",
+        description = "TUN → Xray:1825",
         tunTargetPort = 1825,
-        startSingBoxFirst = true,
+        startXrayFirst = true,
         requiresWarp = false,
         requiresPsiphon = false,
         isWarpFinalEgress = false,
         isPsiphonFinalEgress = false,
-        isSingBoxFinalEgress = true
+        isXrayFinalEgress = true
     ),
-    SINGBOX_TO_WARP(
-        label = "Sing-box → WARP",
+    XRAY_TO_WARP(
+        label = "Xray → WARP",
         description = "TUN → WARP:1819 --upstream socks5://127.0.0.1:1825",
         tunTargetPort = 1819,
-        startSingBoxFirst = true,
+        startXrayFirst = true,
         requiresWarp = true,
         requiresPsiphon = false,
         isWarpFinalEgress = true,
         isPsiphonFinalEgress = false,
-        isSingBoxFinalEgress = false
+        isXrayFinalEgress = false
     ),
-    SINGBOX_TO_PSIPHON(
-        label = "Sing-box → Psiphon",
+    XRAY_TO_PSIPHON(
+        label = "Xray → Psiphon",
         description = "TUN → Psiphon:1821 --upstream socks5://127.0.0.1:1825",
         tunTargetPort = 1821,
-        startSingBoxFirst = true,
+        startXrayFirst = true,
         requiresWarp = false,
         requiresPsiphon = true,
         isWarpFinalEgress = false,
         isPsiphonFinalEgress = true,
-        isSingBoxFinalEgress = false
+        isXrayFinalEgress = false
     ),
-    SINGBOX_TO_WARP_TO_PSIPHON(
-        label = "Sing-box → WARP → Psiphon",
+    XRAY_TO_WARP_TO_PSIPHON(
+        label = "Xray → WARP → Psiphon",
         description = "TUN → Psiphon:1821 → WARP:1819 --upstream socks5://127.0.0.1:1825",
         tunTargetPort = 1821,
-        startSingBoxFirst = true,
+        startXrayFirst = true,
         requiresWarp = true,
         requiresPsiphon = true,
         isWarpFinalEgress = false,
         isPsiphonFinalEgress = true,
-        isSingBoxFinalEgress = false
+        isXrayFinalEgress = false
     ),
-    SINGBOX_TO_PSIPHON_TO_WARP(
-        label = "Sing-box → Psiphon → WARP",
+    XRAY_TO_PSIPHON_TO_WARP(
+        label = "Xray → Psiphon → WARP",
         description = "TUN → WARP:1819 → Psiphon:1821 --upstream socks5://127.0.0.1:1825",
         tunTargetPort = 1819,
-        startSingBoxFirst = true,
+        startXrayFirst = true,
         requiresWarp = true,
         requiresPsiphon = true,
         isWarpFinalEgress = true,
         isPsiphonFinalEgress = false,
-        isSingBoxFinalEgress = false
+        isXrayFinalEgress = false
     ),
-    WARP_TO_SINGBOX(
-        label = "WARP → Sing-box",
-        description = "TUN → Sing-box:1825 (detour → WARP socks 127.0.0.1:1819)",
+    WARP_TO_XRAY(
+        label = "WARP → Xray",
+        description = "TUN → Xray:1825 (detour → WARP socks 127.0.0.1:1819)",
         tunTargetPort = 1825,
-        startSingBoxFirst = false,
+        startXrayFirst = false,
         requiresWarp = true,
         requiresPsiphon = false,
         isWarpFinalEgress = false,
         isPsiphonFinalEgress = false,
-        isSingBoxFinalEgress = true
+        isXrayFinalEgress = true
     ),
-    PSIPHON_TO_SINGBOX(
-        label = "Psiphon → Sing-box",
-        description = "TUN → Sing-box:1825 (detour → Psiphon socks 127.0.0.1:1821)",
+    PSIPHON_TO_XRAY(
+        label = "Psiphon → Xray",
+        description = "TUN → Xray:1825 (detour → Psiphon socks 127.0.0.1:1821)",
         tunTargetPort = 1825,
-        startSingBoxFirst = false,
+        startXrayFirst = false,
         requiresWarp = false,
         requiresPsiphon = true,
         isWarpFinalEgress = false,
         isPsiphonFinalEgress = false,
-        isSingBoxFinalEgress = true
+        isXrayFinalEgress = true
     )
 }
 
@@ -218,7 +218,7 @@ enum class EngineLabPreset(val label: String) {
     CUSTOM("Custom")
 }
 
-enum class SingBoxTuningPreset(val label: String) {
+enum class XrayTuningPreset(val label: String) {
     ECO("Eco (Battery)"),
     BALANCED("Balanced (Default)"),
     TURBO("Turbo (Speed)"),
@@ -291,37 +291,37 @@ data class VpnConfig(
     val hevMaxSessionCount: Int = DEFAULT_HEV_MAX_SESSION_COUNT,
     val hevTcpBufferSizeBytes: Int = DEFAULT_HEV_TCP_BUFFER_SIZE_BYTES,
     // Xray integration (Phase 1 & Phase 2 multi-hop chaining)
-    val singBoxEnabled: Boolean = false,
-    val singBoxOnly: Boolean = false,
-    val chainMode: ChainMode = ChainMode.SINGBOX_ONLY,
+    val xrayEnabled: Boolean = false,
+    val xrayOnly: Boolean = false,
+    val chainMode: ChainMode = ChainMode.XRAY_ONLY,
     // Dedicated Xray Engine & Tuning Lab config (independent of Psiphon Go limits)
-    val sbGoMemLimit: String = "96MiB",
-    val sbGoMaxProcs: String = "Auto",
-    val sbGoGc: String = "100",
-    val sbLogLevel: String = "warn",
-    val sbSpeedTestUrl: String = DEFAULT_SB_SPEED_TEST_URL,
+    val xrayGoMemLimit: String = "96MiB",
+    val xrayGoMaxProcs: String = "Auto",
+    val xrayGoGc: String = "100",
+    val xrayLogLevel: String = "warn",
+    val xraySpeedTestUrl: String = DEFAULT_XRAY_SPEED_TEST_URL,
     // Debug-tunable DpiEvasion numeric parameters (defaults match Go overlay constants)
-    val sbDpiSettleFloorMs: Int = DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS,
-    val sbDpiSettleRttPct: Int = DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT,
-    val sbDpiBurstRxBytes: Int = DpiEvasionTuningParams.DEFAULT_BURST_RX_BYTES,
-    val sbDpiBurstTxBytes: Int = DpiEvasionTuningParams.DEFAULT_BURST_TX_BYTES,
-    val sbDpiSustainedRxBytes: Int = DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES,
-    val sbDpiSustainedTxBytes: Int = DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES,
-    val sbDpiPrewarmMaxPerKey: Int = DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY,
-    val sbDpiPrewarmIdleSecs: Int = DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS,
-    val sbDpiForceStrategy: String = DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY,
-    val sbDpiShardChunkMin: Int = DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MIN,
-    val sbDpiShardChunkMax: Int = DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MAX,
-    val sbDpiShardDelayMinMs: Int = DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MIN_MS,
-    val sbDpiShardDelayMaxMs: Int = DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MAX_MS,
-    val sbDpiShardBudgetMs: Int = DpiEvasionTuningParams.DEFAULT_SHARD_BUDGET_MS,
-    val sbDpiShardMaxSegments: Int = DpiEvasionTuningParams.DEFAULT_SHARD_MAX_SEGMENTS
+    val xrayDpiSettleFloorMs: Int = DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS,
+    val xrayDpiSettleRttPct: Int = DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT,
+    val xrayDpiBurstRxBytes: Int = DpiEvasionTuningParams.DEFAULT_BURST_RX_BYTES,
+    val xrayDpiBurstTxBytes: Int = DpiEvasionTuningParams.DEFAULT_BURST_TX_BYTES,
+    val xrayDpiSustainedRxBytes: Int = DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES,
+    val xrayDpiSustainedTxBytes: Int = DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES,
+    val xrayDpiPrewarmMaxPerKey: Int = DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY,
+    val xrayDpiPrewarmIdleSecs: Int = DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS,
+    val xrayDpiForceStrategy: String = DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY,
+    val xrayDpiShardChunkMin: Int = DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MIN,
+    val xrayDpiShardChunkMax: Int = DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MAX,
+    val xrayDpiShardDelayMinMs: Int = DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MIN_MS,
+    val xrayDpiShardDelayMaxMs: Int = DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MAX_MS,
+    val xrayDpiShardBudgetMs: Int = DpiEvasionTuningParams.DEFAULT_SHARD_BUDGET_MS,
+    val xrayDpiShardMaxSegments: Int = DpiEvasionTuningParams.DEFAULT_SHARD_MAX_SEGMENTS
 ) {
-    val isSingBoxOnlyActive: Boolean
-        get() = singBoxEnabled && chainMode == ChainMode.SINGBOX_ONLY
+    val isXrayOnlyActive: Boolean
+        get() = xrayEnabled && chainMode == ChainMode.XRAY_ONLY
 
     val effectiveTunMtu: Int
-        get() = if (isSingBoxOnlyActive) SING_BOX_ONLY_TUN_MTU else tunMtu
+        get() = if (isXrayOnlyActive) XRAY_ONLY_TUN_MTU else tunMtu
 
     /** Caps TUN/HEV MTU on cellular interfaces (e.g. rmnet0) to avoid silent fragmentation/PMTU drops. */
     fun effectiveTunMtuForNetwork(isCellular: Boolean): Int {
@@ -334,7 +334,7 @@ data class VpnConfig(
 
     val effectiveSocksPort: Int
         get() = when {
-            singBoxEnabled -> chainMode.tunTargetPort
+            xrayEnabled -> chainMode.tunTargetPort
             psiphonMode == PsiphonMode.WARP_TO_PSIPHON ||
                 psiphonMode == PsiphonMode.PSIPHON_ONLY -> PSIPHON_SOCKS_PORT
             else -> DEFAULT_SOCKS_PORT
@@ -353,13 +353,13 @@ data class VpnConfig(
         get() = mapDnsEnabled && !bypassIran && customDns.isBlank()
 
     val effectiveMapDnsAddress: String
-        get() = if (isSingBoxOnlyActive) SING_BOX_MAPDNS_ADDRESS else DNS_IPV4_MAPDNS
+        get() = if (isXrayOnlyActive) XRAY_MAPDNS_ADDRESS else DNS_IPV4_MAPDNS
 
     val effectiveMapDnsNetwork: String
-        get() = if (isSingBoxOnlyActive) SING_BOX_MAPDNS_NETWORK else MAPDNS_NETWORK
+        get() = if (isXrayOnlyActive) XRAY_MAPDNS_NETWORK else MAPDNS_NETWORK
 
     val effectiveMapDnsNetmask: String
-        get() = if (isSingBoxOnlyActive) SING_BOX_MAPDNS_NETMASK else MAPDNS_NETMASK
+        get() = if (isXrayOnlyActive) XRAY_MAPDNS_NETMASK else MAPDNS_NETMASK
 
     fun detectEngineLabPreset(): EngineLabPreset = when {
         perfProfile == PerfProfile.LOW &&
@@ -478,113 +478,113 @@ data class VpnConfig(
         mapDnsEnabled = true
     )
 
-    fun detectSingBoxTuningPreset(): SingBoxTuningPreset {
+    fun detectXrayTuningPreset(): XrayTuningPreset {
         return when {
-            sbGoMemLimit == "48MiB" &&
-                sbGoMaxProcs == "2" &&
-                sbGoGc == "50" &&
-                sbLogLevel == "error" -> SingBoxTuningPreset.ECO
+            xrayGoMemLimit == "48MiB" &&
+                xrayGoMaxProcs == "2" &&
+                xrayGoGc == "50" &&
+                xrayLogLevel == "error" -> XrayTuningPreset.ECO
 
-            sbGoMemLimit == "96MiB" &&
-                sbGoMaxProcs == "Auto" &&
-                sbGoGc == "100" &&
-                sbLogLevel == "warn" -> SingBoxTuningPreset.BALANCED
+            xrayGoMemLimit == "96MiB" &&
+                xrayGoMaxProcs == "Auto" &&
+                xrayGoGc == "100" &&
+                xrayLogLevel == "warn" -> XrayTuningPreset.BALANCED
 
-            sbGoMemLimit == "Auto" &&
-                sbGoMaxProcs == "Auto" &&
-                sbGoGc == "100" &&
-                sbLogLevel == "warn" -> SingBoxTuningPreset.TURBO
+            xrayGoMemLimit == "Auto" &&
+                xrayGoMaxProcs == "Auto" &&
+                xrayGoGc == "100" &&
+                xrayLogLevel == "warn" -> XrayTuningPreset.TURBO
 
-            else -> SingBoxTuningPreset.CUSTOM
+            else -> XrayTuningPreset.CUSTOM
         }
     }
 
-    fun applySingBoxTuningPreset(preset: SingBoxTuningPreset): VpnConfig = when (preset) {
-        SingBoxTuningPreset.ECO -> copy(
-            sbGoMemLimit = "48MiB",
-            sbGoMaxProcs = "2",
-            sbGoGc = "50",
-            sbLogLevel = "error"
+    fun applyXrayTuningPreset(preset: XrayTuningPreset): VpnConfig = when (preset) {
+        XrayTuningPreset.ECO -> copy(
+            xrayGoMemLimit = "48MiB",
+            xrayGoMaxProcs = "2",
+            xrayGoGc = "50",
+            xrayLogLevel = "error"
         )
 
-        SingBoxTuningPreset.BALANCED -> copy(
-            sbGoMemLimit = "96MiB",
-            sbGoMaxProcs = "Auto",
-            sbGoGc = "100",
-            sbLogLevel = "warn"
+        XrayTuningPreset.BALANCED -> copy(
+            xrayGoMemLimit = "96MiB",
+            xrayGoMaxProcs = "Auto",
+            xrayGoGc = "100",
+            xrayLogLevel = "warn"
         )
 
-        SingBoxTuningPreset.TURBO -> copy(
-            sbGoMemLimit = "Auto",
-            sbGoMaxProcs = "Auto",
-            sbGoGc = "100",
-            sbLogLevel = "warn"
+        XrayTuningPreset.TURBO -> copy(
+            xrayGoMemLimit = "Auto",
+            xrayGoMaxProcs = "Auto",
+            xrayGoGc = "100",
+            xrayLogLevel = "warn"
         )
 
-        SingBoxTuningPreset.CUSTOM -> this
+        XrayTuningPreset.CUSTOM -> this
     }
 
-    fun resetSingBoxTuningDefaults(): VpnConfig =
-        applySingBoxTuningPreset(SingBoxTuningPreset.BALANCED).copy(
-            sbSpeedTestUrl = DEFAULT_SB_SPEED_TEST_URL,
-            sbDpiSettleFloorMs = DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS,
-            sbDpiSettleRttPct = DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT,
-            sbDpiBurstRxBytes = DpiEvasionTuningParams.DEFAULT_BURST_RX_BYTES,
-            sbDpiBurstTxBytes = DpiEvasionTuningParams.DEFAULT_BURST_TX_BYTES,
-            sbDpiSustainedRxBytes = DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES,
-            sbDpiSustainedTxBytes = DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES,
-            sbDpiPrewarmMaxPerKey = DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY,
-            sbDpiPrewarmIdleSecs = DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS,
-            sbDpiForceStrategy = DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY,
-            sbDpiShardChunkMin = DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MIN,
-            sbDpiShardChunkMax = DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MAX,
-            sbDpiShardDelayMinMs = DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MIN_MS,
-            sbDpiShardDelayMaxMs = DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MAX_MS,
-            sbDpiShardBudgetMs = DpiEvasionTuningParams.DEFAULT_SHARD_BUDGET_MS,
-            sbDpiShardMaxSegments = DpiEvasionTuningParams.DEFAULT_SHARD_MAX_SEGMENTS
+    fun resetXrayTuningDefaults(): VpnConfig =
+        applyXrayTuningPreset(XrayTuningPreset.BALANCED).copy(
+            xraySpeedTestUrl = DEFAULT_XRAY_SPEED_TEST_URL,
+            xrayDpiSettleFloorMs = DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS,
+            xrayDpiSettleRttPct = DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT,
+            xrayDpiBurstRxBytes = DpiEvasionTuningParams.DEFAULT_BURST_RX_BYTES,
+            xrayDpiBurstTxBytes = DpiEvasionTuningParams.DEFAULT_BURST_TX_BYTES,
+            xrayDpiSustainedRxBytes = DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES,
+            xrayDpiSustainedTxBytes = DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES,
+            xrayDpiPrewarmMaxPerKey = DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY,
+            xrayDpiPrewarmIdleSecs = DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS,
+            xrayDpiForceStrategy = DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY,
+            xrayDpiShardChunkMin = DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MIN,
+            xrayDpiShardChunkMax = DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MAX,
+            xrayDpiShardDelayMinMs = DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MIN_MS,
+            xrayDpiShardDelayMaxMs = DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MAX_MS,
+            xrayDpiShardBudgetMs = DpiEvasionTuningParams.DEFAULT_SHARD_BUDGET_MS,
+            xrayDpiShardMaxSegments = DpiEvasionTuningParams.DEFAULT_SHARD_MAX_SEGMENTS
         )
 
     fun dpiEvasionTuningParams(): DpiEvasionTuningParams = DpiEvasionTuningParams(
-        settleFloorMs = sbDpiSettleFloorMs,
-        settleRttPct = sbDpiSettleRttPct,
-        burstRxBytes = sbDpiBurstRxBytes,
-        burstTxBytes = sbDpiBurstTxBytes,
-        sustainedRxBytes = sbDpiSustainedRxBytes,
-        sustainedTxBytes = sbDpiSustainedTxBytes,
-        prewarmMaxPerKey = sbDpiPrewarmMaxPerKey,
-        prewarmIdleSecs = sbDpiPrewarmIdleSecs,
-        forceStrategy = sbDpiForceStrategy,
-        shardChunkMin = sbDpiShardChunkMin,
-        shardChunkMax = sbDpiShardChunkMax,
-        shardDelayMinMs = sbDpiShardDelayMinMs,
-        shardDelayMaxMs = sbDpiShardDelayMaxMs,
-        shardBudgetMs = sbDpiShardBudgetMs,
-        shardMaxSegments = sbDpiShardMaxSegments
+        settleFloorMs = xrayDpiSettleFloorMs,
+        settleRttPct = xrayDpiSettleRttPct,
+        burstRxBytes = xrayDpiBurstRxBytes,
+        burstTxBytes = xrayDpiBurstTxBytes,
+        sustainedRxBytes = xrayDpiSustainedRxBytes,
+        sustainedTxBytes = xrayDpiSustainedTxBytes,
+        prewarmMaxPerKey = xrayDpiPrewarmMaxPerKey,
+        prewarmIdleSecs = xrayDpiPrewarmIdleSecs,
+        forceStrategy = xrayDpiForceStrategy,
+        shardChunkMin = xrayDpiShardChunkMin,
+        shardChunkMax = xrayDpiShardChunkMax,
+        shardDelayMinMs = xrayDpiShardDelayMinMs,
+        shardDelayMaxMs = xrayDpiShardDelayMaxMs,
+        shardBudgetMs = xrayDpiShardBudgetMs,
+        shardMaxSegments = xrayDpiShardMaxSegments
     ).clamped()
 
     fun withDpiEvasionTuning(params: DpiEvasionTuningParams): VpnConfig {
         val c = params.clamped()
         return copy(
-            sbDpiSettleFloorMs = c.settleFloorMs,
-            sbDpiSettleRttPct = c.settleRttPct,
-            sbDpiBurstRxBytes = c.burstRxBytes,
-            sbDpiBurstTxBytes = c.burstTxBytes,
-            sbDpiSustainedRxBytes = c.sustainedRxBytes,
-            sbDpiSustainedTxBytes = c.sustainedTxBytes,
-            sbDpiPrewarmMaxPerKey = c.prewarmMaxPerKey,
-            sbDpiPrewarmIdleSecs = c.prewarmIdleSecs,
-            sbDpiForceStrategy = c.forceStrategy,
-            sbDpiShardChunkMin = c.shardChunkMin,
-            sbDpiShardChunkMax = c.shardChunkMax,
-            sbDpiShardDelayMinMs = c.shardDelayMinMs,
-            sbDpiShardDelayMaxMs = c.shardDelayMaxMs,
-            sbDpiShardBudgetMs = c.shardBudgetMs,
-            sbDpiShardMaxSegments = c.shardMaxSegments
+            xrayDpiSettleFloorMs = c.settleFloorMs,
+            xrayDpiSettleRttPct = c.settleRttPct,
+            xrayDpiBurstRxBytes = c.burstRxBytes,
+            xrayDpiBurstTxBytes = c.burstTxBytes,
+            xrayDpiSustainedRxBytes = c.sustainedRxBytes,
+            xrayDpiSustainedTxBytes = c.sustainedTxBytes,
+            xrayDpiPrewarmMaxPerKey = c.prewarmMaxPerKey,
+            xrayDpiPrewarmIdleSecs = c.prewarmIdleSecs,
+            xrayDpiForceStrategy = c.forceStrategy,
+            xrayDpiShardChunkMin = c.shardChunkMin,
+            xrayDpiShardChunkMax = c.shardChunkMax,
+            xrayDpiShardDelayMinMs = c.shardDelayMinMs,
+            xrayDpiShardDelayMaxMs = c.shardDelayMaxMs,
+            xrayDpiShardBudgetMs = c.shardBudgetMs,
+            xrayDpiShardMaxSegments = c.shardMaxSegments
         )
     }
 
-    fun effectiveSbSpeedTestUrl(): String =
-        sbSpeedTestUrl.trim().ifBlank { DEFAULT_SB_SPEED_TEST_URL }
+    fun effectiveXraySpeedTestUrl(): String =
+        xraySpeedTestUrl.trim().ifBlank { DEFAULT_XRAY_SPEED_TEST_URL }
 
     val hasExitLocationPolicy: Boolean
         get() = exitLocation.isNotBlank() &&
@@ -702,29 +702,29 @@ data class VpnConfig(
             put("taskStackSize", taskStackSize)
             put("udpTimeoutMs", udpTimeoutMs)
             put("mapDnsEnabled", mapDnsEnabled)
-            put("singBoxEnabled", singBoxEnabled)
-            put("singBoxOnly", chainMode == ChainMode.SINGBOX_ONLY)
+            put("xrayEnabled", xrayEnabled)
+            put("xrayOnly", chainMode == ChainMode.XRAY_ONLY)
             put("chainMode", chainMode.name)
-            put("sbGoMemLimit", sbGoMemLimit)
-            put("sbGoMaxProcs", sbGoMaxProcs)
-            put("sbGoGc", sbGoGc)
-            put("sbLogLevel", sbLogLevel)
-            put("sbSpeedTestUrl", effectiveSbSpeedTestUrl())
-            put("sbDpiSettleFloorMs", sbDpiSettleFloorMs)
-            put("sbDpiSettleRttPct", sbDpiSettleRttPct)
-            put("sbDpiBurstRxBytes", sbDpiBurstRxBytes)
-            put("sbDpiBurstTxBytes", sbDpiBurstTxBytes)
-            put("sbDpiSustainedRxBytes", sbDpiSustainedRxBytes)
-            put("sbDpiSustainedTxBytes", sbDpiSustainedTxBytes)
-            put("sbDpiPrewarmMaxPerKey", sbDpiPrewarmMaxPerKey)
-            put("sbDpiPrewarmIdleSecs", sbDpiPrewarmIdleSecs)
-            put("sbDpiForceStrategy", DpiEvasionTuningParams.normalizeForceStrategy(sbDpiForceStrategy))
-            put("sbDpiShardChunkMin", sbDpiShardChunkMin)
-            put("sbDpiShardChunkMax", sbDpiShardChunkMax)
-            put("sbDpiShardDelayMinMs", sbDpiShardDelayMinMs)
-            put("sbDpiShardDelayMaxMs", sbDpiShardDelayMaxMs)
-            put("sbDpiShardBudgetMs", sbDpiShardBudgetMs)
-            put("sbDpiShardMaxSegments", sbDpiShardMaxSegments)
+            put("xrayGoMemLimit", xrayGoMemLimit)
+            put("xrayGoMaxProcs", xrayGoMaxProcs)
+            put("xrayGoGc", xrayGoGc)
+            put("xrayLogLevel", xrayLogLevel)
+            put("xraySpeedTestUrl", effectiveXraySpeedTestUrl())
+            put("xrayDpiSettleFloorMs", xrayDpiSettleFloorMs)
+            put("xrayDpiSettleRttPct", xrayDpiSettleRttPct)
+            put("xrayDpiBurstRxBytes", xrayDpiBurstRxBytes)
+            put("xrayDpiBurstTxBytes", xrayDpiBurstTxBytes)
+            put("xrayDpiSustainedRxBytes", xrayDpiSustainedRxBytes)
+            put("xrayDpiSustainedTxBytes", xrayDpiSustainedTxBytes)
+            put("xrayDpiPrewarmMaxPerKey", xrayDpiPrewarmMaxPerKey)
+            put("xrayDpiPrewarmIdleSecs", xrayDpiPrewarmIdleSecs)
+            put("xrayDpiForceStrategy", DpiEvasionTuningParams.normalizeForceStrategy(xrayDpiForceStrategy))
+            put("xrayDpiShardChunkMin", xrayDpiShardChunkMin)
+            put("xrayDpiShardChunkMax", xrayDpiShardChunkMax)
+            put("xrayDpiShardDelayMinMs", xrayDpiShardDelayMinMs)
+            put("xrayDpiShardDelayMaxMs", xrayDpiShardDelayMaxMs)
+            put("xrayDpiShardBudgetMs", xrayDpiShardBudgetMs)
+            put("xrayDpiShardMaxSegments", xrayDpiShardMaxSegments)
         }.toString(2)
     }
 
@@ -752,7 +752,7 @@ data class VpnConfig(
 
         const val DEFAULT_SOCKS_PORT = 1819
         const val PSIPHON_SOCKS_PORT = 1821
-        const val SING_BOX_SOCKS_PORT = 1825
+        const val XRAY_SOCKS_PORT = 1825
         const val DEFAULT_TUN_MTU = 1280
         const val CELLULAR_TUN_MTU = 1400
         const val DEFAULT_XRAY_POLICY_BUFFER_SIZE_KB = 64
@@ -762,7 +762,7 @@ data class VpnConfig(
         const val DEFAULT_XRAY_XMUX_MAX_CONCURRENCY = 8
         const val DEFAULT_HEV_MAX_SESSION_COUNT = 384
         const val DEFAULT_HEV_TCP_BUFFER_SIZE_BYTES = 196608
-        const val SING_BOX_ONLY_TUN_MTU = 1500
+        const val XRAY_ONLY_TUN_MTU = 1500
         const val TUN_IPV4_ADDRESS = "172.19.0.1"
         const val TUN_IPV4_PREFIX = 30
         const val TUN_IPV6_ADDRESS = "fd00:ae7::1"
@@ -770,16 +770,16 @@ data class VpnConfig(
         const val DNS_IPV4_MAPDNS = "172.19.0.2"
         const val MAPDNS_NETWORK = "240.0.0.0"
         const val MAPDNS_NETMASK = "240.0.0.0"
-        const val SING_BOX_MAPDNS_ADDRESS = "198.18.0.2"
-        const val SING_BOX_MAPDNS_NETWORK = "198.18.0.0"
-        const val SING_BOX_MAPDNS_NETMASK = "255.254.0.0"
+        const val XRAY_MAPDNS_ADDRESS = "198.18.0.2"
+        const val XRAY_MAPDNS_NETWORK = "198.18.0.0"
+        const val XRAY_MAPDNS_NETMASK = "255.254.0.0"
         const val SPEED_TEST_URL_500KB = "https://speed.cloudflare.com/__down?bytes=512000"
-        const val DEFAULT_SB_SPEED_TEST_URL = "https://speed.cloudflare.com/__down?bytes=1048576"
+        const val DEFAULT_XRAY_SPEED_TEST_URL = "https://speed.cloudflare.com/__down?bytes=1048576"
         const val SPEED_TEST_URL_5MB = "https://speed.cloudflare.com/__down?bytes=5242880"
 
         val SPEED_TEST_URL_PRESETS: List<Pair<String, String>> = listOf(
             "500 KB" to SPEED_TEST_URL_500KB,
-            "1 MB (Default)" to DEFAULT_SB_SPEED_TEST_URL,
+            "1 MB (Default)" to DEFAULT_XRAY_SPEED_TEST_URL,
             "5 MB" to SPEED_TEST_URL_5MB
         )
         const val DNS_IPV4_PRIMARY = "1.1.1.1"
@@ -824,6 +824,7 @@ data class VpnConfig(
 
         fun fromBackupJson(rawJson: String): Result<VpnConfig> = runCatching {
             val o = JSONObject(rawJson)
+            LegacyXrayMigration.normalizeBackupJson(o)
             val pkgs = mutableSetOf<String>()
             val arr = o.optJSONArray("selectedPackages")
             if (arr != null) {
@@ -890,52 +891,53 @@ data class VpnConfig(
                 taskStackSize = o.optInt("taskStackSize", 81920).coerceIn(8192, 131072),
                 udpTimeoutMs = o.optInt("udpTimeoutMs", 5000).coerceIn(1000, 120_000),
                 mapDnsEnabled = o.optBoolean("mapDnsEnabled", true),
-                singBoxEnabled = o.optBoolean("singBoxEnabled", false),
-                singBoxOnly = o.optBoolean("singBoxOnly", false),
-                chainMode = enumOrDefault(o.optString("chainMode"), ChainMode.SINGBOX_ONLY),
-                sbGoMemLimit = o.optString("sbGoMemLimit", "96MiB").ifBlank { "96MiB" },
-                sbGoMaxProcs = o.optString("sbGoMaxProcs", "Auto").ifBlank { "Auto" },
-                sbGoGc = o.optString("sbGoGc", "100").ifBlank { "100" },
-                sbLogLevel = o.optString("sbLogLevel", "warn").ifBlank { "warn" },
-                sbSpeedTestUrl = o.optString("sbSpeedTestUrl", DEFAULT_SB_SPEED_TEST_URL)
+                xrayEnabled = o.optBoolean("xrayEnabled", false),
+                xrayOnly = o.optBoolean("xrayOnly", false),
+                chainMode = enumOrDefault(o.optString("chainMode"), ChainMode.XRAY_ONLY),
+                xrayGoMemLimit = o.optString("xrayGoMemLimit", "96MiB").ifBlank { "96MiB" },
+                xrayGoMaxProcs = o.optString("xrayGoMaxProcs", "Auto").ifBlank { "Auto" },
+                xrayGoGc = o.optString("xrayGoGc", "100").ifBlank { "100" },
+                xrayLogLevel = o.optString("xrayLogLevel", "warn").ifBlank { "warn" },
+                xraySpeedTestUrl = o.optString("xraySpeedTestUrl", DEFAULT_XRAY_SPEED_TEST_URL)
                     .trim()
-                    .ifBlank { DEFAULT_SB_SPEED_TEST_URL },
-                sbDpiSettleFloorMs = o.optInt("sbDpiSettleFloorMs", DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS)
+                    .ifBlank { DEFAULT_XRAY_SPEED_TEST_URL },
+                xrayDpiSettleFloorMs = o.optInt("xrayDpiSettleFloorMs", DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS)
                     .coerceIn(DpiEvasionTuningParams.SETTLE_FLOOR_MS_RANGE),
-                sbDpiSettleRttPct = o.optInt("sbDpiSettleRttPct", DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT)
+                xrayDpiSettleRttPct = o.optInt("xrayDpiSettleRttPct", DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT)
                     .coerceIn(DpiEvasionTuningParams.SETTLE_RTT_PCT_RANGE),
-                sbDpiBurstRxBytes = o.optInt("sbDpiBurstRxBytes", DpiEvasionTuningParams.DEFAULT_BURST_RX_BYTES)
+                xrayDpiBurstRxBytes = o.optInt("xrayDpiBurstRxBytes", DpiEvasionTuningParams.DEFAULT_BURST_RX_BYTES)
                     .coerceIn(DpiEvasionTuningParams.BURST_RX_RANGE),
-                sbDpiBurstTxBytes = o.optInt("sbDpiBurstTxBytes", DpiEvasionTuningParams.DEFAULT_BURST_TX_BYTES)
+                xrayDpiBurstTxBytes = o.optInt("xrayDpiBurstTxBytes", DpiEvasionTuningParams.DEFAULT_BURST_TX_BYTES)
                     .coerceIn(DpiEvasionTuningParams.BURST_TX_RANGE),
-                sbDpiSustainedRxBytes = o.optInt("sbDpiSustainedRxBytes", DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES)
+                xrayDpiSustainedRxBytes = o.optInt("xrayDpiSustainedRxBytes", DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES)
                     .coerceIn(DpiEvasionTuningParams.SUSTAINED_RX_RANGE),
-                sbDpiSustainedTxBytes = o.optInt("sbDpiSustainedTxBytes", DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES)
+                xrayDpiSustainedTxBytes = o.optInt("xrayDpiSustainedTxBytes", DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES)
                     .coerceIn(DpiEvasionTuningParams.SUSTAINED_TX_RANGE),
-                sbDpiPrewarmMaxPerKey = o.optInt("sbDpiPrewarmMaxPerKey", DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY)
+                xrayDpiPrewarmMaxPerKey = o.optInt("xrayDpiPrewarmMaxPerKey", DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY)
                     .coerceIn(DpiEvasionTuningParams.PREWARM_MAX_RANGE),
-                sbDpiPrewarmIdleSecs = o.optInt("sbDpiPrewarmIdleSecs", DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS)
+                xrayDpiPrewarmIdleSecs = o.optInt("xrayDpiPrewarmIdleSecs", DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS)
                     .coerceIn(DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE),
-                sbDpiForceStrategy = DpiEvasionTuningParams.normalizeForceStrategy(
-                    o.optString("sbDpiForceStrategy", DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY)
+                xrayDpiForceStrategy = DpiEvasionTuningParams.normalizeForceStrategy(
+                    o.optString("xrayDpiForceStrategy", DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY)
                 ),
-                sbDpiShardChunkMin = o.optInt("sbDpiShardChunkMin", DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MIN)
+                xrayDpiShardChunkMin = o.optInt("xrayDpiShardChunkMin", DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MIN)
                     .coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE),
-                sbDpiShardChunkMax = o.optInt("sbDpiShardChunkMax", DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MAX)
+                xrayDpiShardChunkMax = o.optInt("xrayDpiShardChunkMax", DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MAX)
                     .coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE.first..DpiEvasionTuningParams.SHARD_CHUNK_MAX_HI),
-                sbDpiShardDelayMinMs = o.optInt("sbDpiShardDelayMinMs", DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MIN_MS)
+                xrayDpiShardDelayMinMs = o.optInt("xrayDpiShardDelayMinMs", DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MIN_MS)
                     .coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE),
-                sbDpiShardDelayMaxMs = o.optInt("sbDpiShardDelayMaxMs", DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MAX_MS)
+                xrayDpiShardDelayMaxMs = o.optInt("xrayDpiShardDelayMaxMs", DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MAX_MS)
                     .coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE.first..DpiEvasionTuningParams.SHARD_DELAY_MAX_HI_MS),
-                sbDpiShardBudgetMs = o.optInt("sbDpiShardBudgetMs", DpiEvasionTuningParams.DEFAULT_SHARD_BUDGET_MS)
+                xrayDpiShardBudgetMs = o.optInt("xrayDpiShardBudgetMs", DpiEvasionTuningParams.DEFAULT_SHARD_BUDGET_MS)
                     .coerceIn(DpiEvasionTuningParams.SHARD_BUDGET_MS_RANGE),
-                sbDpiShardMaxSegments = o.optInt("sbDpiShardMaxSegments", DpiEvasionTuningParams.DEFAULT_SHARD_MAX_SEGMENTS)
+                xrayDpiShardMaxSegments = o.optInt("xrayDpiShardMaxSegments", DpiEvasionTuningParams.DEFAULT_SHARD_MAX_SEGMENTS)
                     .coerceIn(DpiEvasionTuningParams.SHARD_MAX_SEGMENTS_RANGE)
             )
         }
 
         fun load(context: Context): VpnConfig {
             val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            LegacyXrayMigration.migratePrefsIfNeeded(p)
             return VpnConfig(
                 profileLevel = enumOrDefault(p.getString("profile_level", null), ProfileLevel.BATTERY_EFFICIENT),
                 protocol = enumOrDefault(p.getString("protocol", null), AetherProtocol.MASQUE_H3),
@@ -1002,47 +1004,47 @@ data class VpnConfig(
                     .coerceIn(64, 2048),
                 hevTcpBufferSizeBytes = p.getInt("hev_tcp_buffer_size_bytes", DEFAULT_HEV_TCP_BUFFER_SIZE_BYTES)
                     .coerceIn(65536, 1048576),
-                singBoxEnabled = p.getBoolean("sing_box_enabled", false),
-                singBoxOnly = p.getBoolean("sing_box_only", false),
-                chainMode = enumOrDefault(p.getString("chain_mode", null), ChainMode.SINGBOX_ONLY),
-                sbGoMemLimit = p.getString("sb_go_mem_limit", "96MiB").orEmpty().ifBlank { "96MiB" },
-                sbGoMaxProcs = p.getString("sb_go_max_procs", "Auto").orEmpty().ifBlank { "Auto" },
-                sbGoGc = p.getString("sb_go_gc", "100").orEmpty().ifBlank { "100" },
-                sbLogLevel = p.getString("sb_log_level", "warn").orEmpty().ifBlank { "warn" },
-                sbSpeedTestUrl = p.getString("sb_speed_test_url", DEFAULT_SB_SPEED_TEST_URL)
+                xrayEnabled = p.getBoolean("xray_enabled", false),
+                xrayOnly = p.getBoolean("xray_only", false),
+                chainMode = enumOrDefault(p.getString("chain_mode", null), ChainMode.XRAY_ONLY),
+                xrayGoMemLimit = p.getString("xray_go_mem_limit", "96MiB").orEmpty().ifBlank { "96MiB" },
+                xrayGoMaxProcs = p.getString("xray_go_max_procs", "Auto").orEmpty().ifBlank { "Auto" },
+                xrayGoGc = p.getString("xray_go_gc", "100").orEmpty().ifBlank { "100" },
+                xrayLogLevel = p.getString("xray_log_level", "warn").orEmpty().ifBlank { "warn" },
+                xraySpeedTestUrl = p.getString("xray_speed_test_url", DEFAULT_XRAY_SPEED_TEST_URL)
                     .orEmpty()
                     .trim()
-                    .ifBlank { DEFAULT_SB_SPEED_TEST_URL },
-                sbDpiSettleFloorMs = p.getInt("sb_dpi_settle_floor_ms", DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS)
+                    .ifBlank { DEFAULT_XRAY_SPEED_TEST_URL },
+                xrayDpiSettleFloorMs = p.getInt("xray_dpi_settle_floor_ms", DpiEvasionTuningParams.DEFAULT_SETTLE_FLOOR_MS)
                     .coerceIn(DpiEvasionTuningParams.SETTLE_FLOOR_MS_RANGE),
-                sbDpiSettleRttPct = p.getInt("sb_dpi_settle_rtt_pct", DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT)
+                xrayDpiSettleRttPct = p.getInt("xray_dpi_settle_rtt_pct", DpiEvasionTuningParams.DEFAULT_SETTLE_RTT_PCT)
                     .coerceIn(DpiEvasionTuningParams.SETTLE_RTT_PCT_RANGE),
-                sbDpiBurstRxBytes = p.getInt("sb_dpi_burst_rx_bytes", DpiEvasionTuningParams.DEFAULT_BURST_RX_BYTES)
+                xrayDpiBurstRxBytes = p.getInt("xray_dpi_burst_rx_bytes", DpiEvasionTuningParams.DEFAULT_BURST_RX_BYTES)
                     .coerceIn(DpiEvasionTuningParams.BURST_RX_RANGE),
-                sbDpiBurstTxBytes = p.getInt("sb_dpi_burst_tx_bytes", DpiEvasionTuningParams.DEFAULT_BURST_TX_BYTES)
+                xrayDpiBurstTxBytes = p.getInt("xray_dpi_burst_tx_bytes", DpiEvasionTuningParams.DEFAULT_BURST_TX_BYTES)
                     .coerceIn(DpiEvasionTuningParams.BURST_TX_RANGE),
-                sbDpiSustainedRxBytes = p.getInt("sb_dpi_sustained_rx_bytes", DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES)
+                xrayDpiSustainedRxBytes = p.getInt("xray_dpi_sustained_rx_bytes", DpiEvasionTuningParams.DEFAULT_SUSTAINED_RX_BYTES)
                     .coerceIn(DpiEvasionTuningParams.SUSTAINED_RX_RANGE),
-                sbDpiSustainedTxBytes = p.getInt("sb_dpi_sustained_tx_bytes", DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES)
+                xrayDpiSustainedTxBytes = p.getInt("xray_dpi_sustained_tx_bytes", DpiEvasionTuningParams.DEFAULT_SUSTAINED_TX_BYTES)
                     .coerceIn(DpiEvasionTuningParams.SUSTAINED_TX_RANGE),
-                sbDpiPrewarmMaxPerKey = p.getInt("sb_dpi_prewarm_max_per_key", DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY)
+                xrayDpiPrewarmMaxPerKey = p.getInt("xray_dpi_prewarm_max_per_key", DpiEvasionTuningParams.DEFAULT_PREWARM_MAX_PER_KEY)
                     .coerceIn(DpiEvasionTuningParams.PREWARM_MAX_RANGE),
-                sbDpiPrewarmIdleSecs = p.getInt("sb_dpi_prewarm_idle_secs", DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS)
+                xrayDpiPrewarmIdleSecs = p.getInt("xray_dpi_prewarm_idle_secs", DpiEvasionTuningParams.DEFAULT_PREWARM_IDLE_SECS)
                     .coerceIn(DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE),
-                sbDpiForceStrategy = DpiEvasionTuningParams.normalizeForceStrategy(
-                    p.getString("sb_dpi_force_strategy", DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY)
+                xrayDpiForceStrategy = DpiEvasionTuningParams.normalizeForceStrategy(
+                    p.getString("xray_dpi_force_strategy", DpiEvasionTuningParams.DEFAULT_FORCE_STRATEGY)
                 ),
-                sbDpiShardChunkMin = p.getInt("sb_dpi_shard_chunk_min", DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MIN)
+                xrayDpiShardChunkMin = p.getInt("xray_dpi_shard_chunk_min", DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MIN)
                     .coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE),
-                sbDpiShardChunkMax = p.getInt("sb_dpi_shard_chunk_max", DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MAX)
+                xrayDpiShardChunkMax = p.getInt("xray_dpi_shard_chunk_max", DpiEvasionTuningParams.DEFAULT_SHARD_CHUNK_MAX)
                     .coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE.first..DpiEvasionTuningParams.SHARD_CHUNK_MAX_HI),
-                sbDpiShardDelayMinMs = p.getInt("sb_dpi_shard_delay_min_ms", DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MIN_MS)
+                xrayDpiShardDelayMinMs = p.getInt("xray_dpi_shard_delay_min_ms", DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MIN_MS)
                     .coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE),
-                sbDpiShardDelayMaxMs = p.getInt("sb_dpi_shard_delay_max_ms", DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MAX_MS)
+                xrayDpiShardDelayMaxMs = p.getInt("xray_dpi_shard_delay_max_ms", DpiEvasionTuningParams.DEFAULT_SHARD_DELAY_MAX_MS)
                     .coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE.first..DpiEvasionTuningParams.SHARD_DELAY_MAX_HI_MS),
-                sbDpiShardBudgetMs = p.getInt("sb_dpi_shard_budget_ms", DpiEvasionTuningParams.DEFAULT_SHARD_BUDGET_MS)
+                xrayDpiShardBudgetMs = p.getInt("xray_dpi_shard_budget_ms", DpiEvasionTuningParams.DEFAULT_SHARD_BUDGET_MS)
                     .coerceIn(DpiEvasionTuningParams.SHARD_BUDGET_MS_RANGE),
-                sbDpiShardMaxSegments = p.getInt("sb_dpi_shard_max_segments", DpiEvasionTuningParams.DEFAULT_SHARD_MAX_SEGMENTS)
+                xrayDpiShardMaxSegments = p.getInt("xray_dpi_shard_max_segments", DpiEvasionTuningParams.DEFAULT_SHARD_MAX_SEGMENTS)
                     .coerceIn(DpiEvasionTuningParams.SHARD_MAX_SEGMENTS_RANGE)
             )
         }
@@ -1108,29 +1110,29 @@ data class VpnConfig(
                 .putInt("xray_xmux_max_concurrency", config.xrayXmuxMaxConcurrency.coerceIn(1, 64))
                 .putInt("hev_max_session_count", config.hevMaxSessionCount.coerceIn(64, 2048))
                 .putInt("hev_tcp_buffer_size_bytes", config.hevTcpBufferSizeBytes.coerceIn(65536, 1048576))
-                .putBoolean("sing_box_enabled", config.singBoxEnabled)
-                .putBoolean("sing_box_only", config.chainMode == ChainMode.SINGBOX_ONLY)
+                .putBoolean("xray_enabled", config.xrayEnabled)
+                .putBoolean("xray_only", config.chainMode == ChainMode.XRAY_ONLY)
                 .putString("chain_mode", config.chainMode.name)
-                .putString("sb_go_mem_limit", config.sbGoMemLimit)
-                .putString("sb_go_max_procs", config.sbGoMaxProcs)
-                .putString("sb_go_gc", config.sbGoGc)
-                .putString("sb_log_level", config.sbLogLevel)
-                .putString("sb_speed_test_url", config.effectiveSbSpeedTestUrl())
-                .putInt("sb_dpi_settle_floor_ms", config.sbDpiSettleFloorMs.coerceIn(DpiEvasionTuningParams.SETTLE_FLOOR_MS_RANGE))
-                .putInt("sb_dpi_settle_rtt_pct", config.sbDpiSettleRttPct.coerceIn(DpiEvasionTuningParams.SETTLE_RTT_PCT_RANGE))
-                .putInt("sb_dpi_burst_rx_bytes", config.sbDpiBurstRxBytes.coerceIn(DpiEvasionTuningParams.BURST_RX_RANGE))
-                .putInt("sb_dpi_burst_tx_bytes", config.sbDpiBurstTxBytes.coerceIn(DpiEvasionTuningParams.BURST_TX_RANGE))
-                .putInt("sb_dpi_sustained_rx_bytes", config.sbDpiSustainedRxBytes.coerceIn(DpiEvasionTuningParams.SUSTAINED_RX_RANGE))
-                .putInt("sb_dpi_sustained_tx_bytes", config.sbDpiSustainedTxBytes.coerceIn(DpiEvasionTuningParams.SUSTAINED_TX_RANGE))
-                .putInt("sb_dpi_prewarm_max_per_key", config.sbDpiPrewarmMaxPerKey.coerceIn(DpiEvasionTuningParams.PREWARM_MAX_RANGE))
-                .putInt("sb_dpi_prewarm_idle_secs", config.sbDpiPrewarmIdleSecs.coerceIn(DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE))
-                .putString("sb_dpi_force_strategy", DpiEvasionTuningParams.normalizeForceStrategy(config.sbDpiForceStrategy))
-                .putInt("sb_dpi_shard_chunk_min", config.sbDpiShardChunkMin.coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE))
-                .putInt("sb_dpi_shard_chunk_max", config.sbDpiShardChunkMax.coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE.first..DpiEvasionTuningParams.SHARD_CHUNK_MAX_HI))
-                .putInt("sb_dpi_shard_delay_min_ms", config.sbDpiShardDelayMinMs.coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE))
-                .putInt("sb_dpi_shard_delay_max_ms", config.sbDpiShardDelayMaxMs.coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE.first..DpiEvasionTuningParams.SHARD_DELAY_MAX_HI_MS))
-                .putInt("sb_dpi_shard_budget_ms", config.sbDpiShardBudgetMs.coerceIn(DpiEvasionTuningParams.SHARD_BUDGET_MS_RANGE))
-                .putInt("sb_dpi_shard_max_segments", config.sbDpiShardMaxSegments.coerceIn(DpiEvasionTuningParams.SHARD_MAX_SEGMENTS_RANGE))
+                .putString("xray_go_mem_limit", config.xrayGoMemLimit)
+                .putString("xray_go_max_procs", config.xrayGoMaxProcs)
+                .putString("xray_go_gc", config.xrayGoGc)
+                .putString("xray_log_level", config.xrayLogLevel)
+                .putString("xray_speed_test_url", config.effectiveXraySpeedTestUrl())
+                .putInt("xray_dpi_settle_floor_ms", config.xrayDpiSettleFloorMs.coerceIn(DpiEvasionTuningParams.SETTLE_FLOOR_MS_RANGE))
+                .putInt("xray_dpi_settle_rtt_pct", config.xrayDpiSettleRttPct.coerceIn(DpiEvasionTuningParams.SETTLE_RTT_PCT_RANGE))
+                .putInt("xray_dpi_burst_rx_bytes", config.xrayDpiBurstRxBytes.coerceIn(DpiEvasionTuningParams.BURST_RX_RANGE))
+                .putInt("xray_dpi_burst_tx_bytes", config.xrayDpiBurstTxBytes.coerceIn(DpiEvasionTuningParams.BURST_TX_RANGE))
+                .putInt("xray_dpi_sustained_rx_bytes", config.xrayDpiSustainedRxBytes.coerceIn(DpiEvasionTuningParams.SUSTAINED_RX_RANGE))
+                .putInt("xray_dpi_sustained_tx_bytes", config.xrayDpiSustainedTxBytes.coerceIn(DpiEvasionTuningParams.SUSTAINED_TX_RANGE))
+                .putInt("xray_dpi_prewarm_max_per_key", config.xrayDpiPrewarmMaxPerKey.coerceIn(DpiEvasionTuningParams.PREWARM_MAX_RANGE))
+                .putInt("xray_dpi_prewarm_idle_secs", config.xrayDpiPrewarmIdleSecs.coerceIn(DpiEvasionTuningParams.PREWARM_IDLE_SECS_RANGE))
+                .putString("xray_dpi_force_strategy", DpiEvasionTuningParams.normalizeForceStrategy(config.xrayDpiForceStrategy))
+                .putInt("xray_dpi_shard_chunk_min", config.xrayDpiShardChunkMin.coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE))
+                .putInt("xray_dpi_shard_chunk_max", config.xrayDpiShardChunkMax.coerceIn(DpiEvasionTuningParams.SHARD_CHUNK_MIN_RANGE.first..DpiEvasionTuningParams.SHARD_CHUNK_MAX_HI))
+                .putInt("xray_dpi_shard_delay_min_ms", config.xrayDpiShardDelayMinMs.coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE))
+                .putInt("xray_dpi_shard_delay_max_ms", config.xrayDpiShardDelayMaxMs.coerceIn(DpiEvasionTuningParams.SHARD_DELAY_MIN_MS_RANGE.first..DpiEvasionTuningParams.SHARD_DELAY_MAX_HI_MS))
+                .putInt("xray_dpi_shard_budget_ms", config.xrayDpiShardBudgetMs.coerceIn(DpiEvasionTuningParams.SHARD_BUDGET_MS_RANGE))
+                .putInt("xray_dpi_shard_max_segments", config.xrayDpiShardMaxSegments.coerceIn(DpiEvasionTuningParams.SHARD_MAX_SEGMENTS_RANGE))
                 .apply()
         }
 
