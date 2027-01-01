@@ -689,7 +689,7 @@ class XrayTuningTest {
         val trojanUri = "trojan://pass@example.com:443?security=tls"
         val ssUri = "ss://YWVzLTI1Ni1nY206cGFzcw@example.com:8388"
         val xrayRawJson = """{"outbounds":[{"protocol":"vless","settings":{}}]}"""
-        val xrayRawJson = """{"outbounds":[{"type":"vless","server":"example.com"}]}"""
+        val legacyRawJson = """{"outbounds":[{"type":"vless","server":"example.com"}]}"""
 
         // Supported standard configs route to Xray when libxray.so is present
         assertTrue(XrayConfigBuilder.isXrayCompatible(vlessXhttp))
@@ -707,7 +707,7 @@ class XrayTuningTest {
         // Xray-only: missing binary or unsupported protocols do not route to xray
         assertFalse(XrayEngineManager.shouldUseXray(vlessXhttp, hasXrayBinary = false))
 
-        // Legacy/non-Xray protocols and raw xray JSON are rejected cleanly
+        // Legacy/non-Xray protocols and raw legacy JSON are rejected cleanly
         for (legacy in listOf(
             "hysteria://pass@example.com:443",
             "tuic://uuid:pass@example.com:443",
@@ -716,7 +716,7 @@ class XrayTuningTest {
             "ssh://user@example.com:22",
             "socks5://user:pass@example.com:1080",
             "http://example.com:8080",
-            xrayRawJson,
+            legacyRawJson,
             ""
         )) {
             assertFalse(XrayConfigBuilder.isXrayCompatible(legacy))
