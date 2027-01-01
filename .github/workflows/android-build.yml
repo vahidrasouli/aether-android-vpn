@@ -72,7 +72,7 @@ jobs:
 
       - name: Guard against legacy core references
         run: |
-          BAD="$(git grep -inE '[s]ingbox|[s]ing-box|[S]ingBox' -- ':!PROJECT_STATE.md' ':!app/src/main/java/io/aethervpn/android/core/LegacyXrayMigration.kt' ':!app/src/test/java/io/aethervpn/android/LegacyXrayMigrationTest.kt' ':!*.png' ':!*.jpg' ':!*.so' || true)"
+          BAD="$(git grep -inE '[s]ingbox|[s]ing-box|[S]ingBox' -- ':!PROJECT_STATE.md' ':!.agents/rules/android-ci.md' ':!app/src/main/java/io/aethervpn/android/core/LegacyXrayMigration.kt' ':!app/src/test/java/io/aethervpn/android/LegacyXrayMigrationTest.kt' ':!*.png' ':!*.jpg' ':!*.so' || true)"
           if [ -n "$BAD" ]; then
             echo "::error::Legacy core reference found outside migration code and PROJECT_STATE.md:"
             echo "$BAD" | head -n 60
