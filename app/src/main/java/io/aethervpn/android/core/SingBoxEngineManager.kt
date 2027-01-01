@@ -53,6 +53,15 @@ data class SpeedCompareResult(
     val throughTun: Result<SpeedProbeResult>
 )
 
+sealed class LiveSwitchResult {
+    data class Success(val exitProof: ExitIpProof) : LiveSwitchResult()
+    data class Failed(
+        val reason: String,
+        val keptOld: Boolean = true,
+        val needsRestart: Boolean = false
+    ) : LiveSwitchResult()
+}
+
 data class EphemeralTestWithSpeedResult(
     val validation: ValidationResult,
     val speedProbe: Result<SpeedProbeResult>,
@@ -80,6 +89,25 @@ class SingBoxEngineManager(private val privateDataDir: File) {
     @Volatile
     private var isSocksReady: Boolean = false
 
+    @Volatile
+    var activeApiPort: Int? = null
+        private set
+
+    @Volatile
+    var activeListenPort: Int = VpnConfig.SING_BOX_SOCKS_PORT
+        private set
+
+    @Volatile
+    private var activeOutboundJson: String? = null
+
+    @Volatile
+    private var activeXrayBinary: File? = null
+
+    @Volatile
+    private var activeWorkDir: File? = null
+
+    private val liveSwitchGen = AtomicLong(0L)
+
     private var logReaderJob: Job? = null
     private var deathWatcherJob: Job? = null
     private var activeConfigFile: File? = null
@@ -100,7 +128,8 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         listenPort: Int = VpnConfig.SING_BOX_SOCKS_PORT,
         upstreamSocksPort: Int? = null,
         readinessTimeoutMs: Long? = null,
-        dialDesync: DialDesyncConfig? = null
+        dialDesync: DialDesyncConfig? = null,
+        enableApi: Boolean = false
     ): Result<Unit> {
         if (!config.singBoxEnabled) {
             return Result.failure(IllegalStateException("Xray core is disabled (master switch OFF)"))
@@ -123,6 +152,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 IllegalStateException("Xray-core binary (libxray.so) not found in nativeLibraryDir")
             )
 
+        val allocatedApiPort = if (enableApi) findFreeLoopbackPort() else null
         val effectiveReadinessTimeoutMs = readinessTimeoutMs ?: DEFAULT_READINESS_TIMEOUT_MS
         val runtimeJsonResult = XrayConfigBuilder.buildRuntimeConfig(
             rawUriOrJson = rawUriOrJson,
@@ -135,7 +165,8 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             policyConnIdleSec = config.xrayPolicyConnIdleSec,
             tcpKeepAliveIntervalSec = config.xrayTcpKeepAliveIntervalSec,
             wsMuxConcurrency = config.xrayWsMuxConcurrency,
-            xmuxMaxConcurrency = config.xrayXmuxMaxConcurrency
+            xmuxMaxConcurrency = config.xrayXmuxMaxConcurrency,
+            apiPort = allocatedApiPort
         )
         if (runtimeJsonResult.isFailure) {
             return Result.failure(
@@ -151,6 +182,11 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         val runtimeJson = runtimeJsonResult.getOrThrow()
         configFile.writeText(runtimeJson, Charsets.UTF_8)
         activeConfigFile = configFile
+        activeApiPort = allocatedApiPort
+        activeListenPort = listenPort
+        activeXrayBinary = binary
+        activeWorkDir = stateDir
+        activeOutboundJson = extractPrimaryOutboundJson(runtimeJson)
 
         val logTag = "Xray"
         val engineName = "xray-core"
@@ -256,6 +292,10 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         activeIntentionalStop.set(true)
         processGen.incrementAndGet()
         isSocksReady = false
+        activeApiPort = null
+        activeOutboundJson = null
+        activeXrayBinary = null
+        activeWorkDir = null
         deathWatcherJob?.cancel()
         deathWatcherJob = null
         val proc = activeProcess
@@ -277,6 +317,74 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         val f = activeConfigFile
         activeConfigFile = null
         runCatching { f?.delete() }
+    }
+
+    /**
+     * Live-switches the active `"proxy"` outbound via Xray's loopback-only `HandlerService` API:
+     * 1. `ado` candidate staging outbound (with `dpiEvasion` sockopt intact; validates build before touching active).
+     * 2. Swap `"proxy"` to new outbound (removing staging tag).
+     * 3. Verify through the tunnel (`verifyFn`).
+     * 4. On verify failure, restore the previous outbound and return `Failed(keptOld = true)`.
+     * 5. Only if the API transport itself fails or rollback fails, return `needsRestart = true`.
+     */
+    suspend fun liveSwitchOutbound(
+        context: Context,
+        config: VpnConfig,
+        targetProfile: SingBoxProfile,
+        dialDesync: DialDesyncConfig? = null,
+        apiClientOverride: XrayApiClient? = null,
+        verifyFn: suspend (listenPort: Int) -> Result<ExitIpProof> = { port ->
+            TunnelValidator.fetchExitIpProof(socksPort = port, timeoutMs = XrayConnectBarStateMachine.EXIT_IP_TIMEOUT_MS)
+        }
+    ): LiveSwitchResult {
+        val apiPort = activeApiPort
+            ?: return LiveSwitchResult.Failed("API port not available", keptOld = false, needsRestart = true)
+        val oldOutbound = activeOutboundJson
+            ?: return LiveSwitchResult.Failed("Previous outbound snapshot missing", keptOld = false, needsRestart = true)
+        val binary = activeXrayBinary ?: findXrayBinary(context)
+            ?: return LiveSwitchResult.Failed("libxray.so missing", keptOld = false, needsRestart = true)
+        val workDir = activeWorkDir ?: File(privateDataDir, "xray").apply { mkdirs() }
+
+        val newRuntimeRes = XrayConfigBuilder.buildRuntimeConfig(
+            rawUriOrJson = targetProfile.rawUriOrJson,
+            listenPort = activeListenPort,
+            logLevel = config.sbLogLevel,
+            dpiEvasion = dialDesync,
+            upstreamSocksPort = null,
+            dpiTuning = config.dpiEvasionTuningParams(),
+            policyBufferSizeKb = config.xrayPolicyBufferSizeKb,
+            policyConnIdleSec = config.xrayPolicyConnIdleSec,
+            tcpKeepAliveIntervalSec = config.xrayTcpKeepAliveIntervalSec,
+            wsMuxConcurrency = config.xrayWsMuxConcurrency,
+            xmuxMaxConcurrency = config.xrayXmuxMaxConcurrency,
+            apiPort = null
+        )
+        if (newRuntimeRes.isFailure) {
+            val msg = newRuntimeRes.exceptionOrNull()?.message ?: "Invalid target config"
+            return LiveSwitchResult.Failed(msg, keptOld = true, needsRestart = false)
+        }
+        val newOutbound = extractPrimaryOutboundJson(newRuntimeRes.getOrThrow())
+            ?: return LiveSwitchResult.Failed("Target outbound missing", keptOld = true, needsRestart = false)
+
+        val ownClient = if (apiClientOverride == null) PersistentXrayApiClient(binary, workDir) else null
+        val client = apiClientOverride ?: ownClient!!
+        val res = try {
+            performLiveSwitch(
+                apiPort = apiPort,
+                listenPort = activeListenPort,
+                oldOutboundJson = oldOutbound,
+                newOutboundJson = newOutbound,
+                stagingTag = "proxy-cand-${liveSwitchGen.incrementAndGet()}",
+                apiClient = client,
+                verifyFn = verifyFn
+            )
+        } finally {
+            ownClient?.close()
+        }
+        if (res is LiveSwitchResult.Success) {
+            activeOutboundJson = newOutbound
+        }
+        return res
     }
 
     private fun startLogPump(
@@ -326,6 +434,104 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         internal const val READINESS_FALLBACK_PROBE_MS = 1_500L
         internal const val DEFAULT_READINESS_TIMEOUT_MS = 15_000L
         internal const val EPHEMERAL_TEST_TIMEOUT_MS = 6_000L
+
+        internal fun findFreeLoopbackPort(): Int =
+            ServerSocket(0, 1, VpnConfig.LOOPBACK_INET4).use { it.localPort }
+
+        internal fun extractPrimaryOutboundJson(runtimeJson: String): String? = runCatching {
+            val root = org.json.JSONObject(runtimeJson)
+            root.optJSONArray("outbounds")?.optJSONObject(0)?.toString()
+        }.getOrNull()
+
+        internal fun replaceOutboundTag(outboundJson: String, newTag: String): String =
+            org.json.JSONObject(outboundJson).apply { put("tag", newTag) }.toString()
+
+        internal suspend fun performLiveSwitch(
+            apiPort: Int,
+            listenPort: Int,
+            oldOutboundJson: String,
+            newOutboundJson: String,
+            stagingTag: String,
+            apiClient: XrayApiClient,
+            verifyFn: suspend (listenPort: Int) -> Result<ExitIpProof>,
+            apiTimeoutSec: Int = 5
+        ): LiveSwitchResult {
+            if (apiPort !in 1..65535) {
+                return LiveSwitchResult.Failed("Invalid API port", keptOld = false, needsRestart = true)
+            }
+            val primaryTag = XrayConfigBuilder.PRIMARY_OUTBOUND_TAG
+            val stagingJson = replaceOutboundTag(newOutboundJson, stagingTag)
+            val targetJson = replaceOutboundTag(newOutboundJson, primaryTag)
+            val oldJson = replaceOutboundTag(oldOutboundJson, primaryTag)
+
+            // 1. Validate & compile candidate outbound (incl. dpiEvasion sockopt) before touching active outbound.
+            val addCandRes = apiClient.addOutbound(apiPort, stagingJson, apiTimeoutSec)
+            if (addCandRes.isFailure) {
+                val err = addCandRes.exceptionOrNull()?.message ?: "addOutbound failed"
+                val apiBroken = isApiTransportFailure(err)
+                return LiveSwitchResult.Failed(err, keptOld = true, needsRestart = apiBroken)
+            }
+
+            // 2. Remove old active outbound so we can promote candidate to primaryTag.
+            val rmOldRes = apiClient.removeOutbound(apiPort, primaryTag, apiTimeoutSec)
+            if (rmOldRes.isFailure) {
+                runCatching { apiClient.removeOutbound(apiPort, stagingTag, apiTimeoutSec) }
+                val err = rmOldRes.exceptionOrNull()?.message ?: "removeOutbound failed"
+                return LiveSwitchResult.Failed(err, keptOld = false, needsRestart = true)
+            }
+
+            // 3. Add new outbound as primaryTag.
+            val addNewRes = apiClient.addOutbound(apiPort, targetJson, apiTimeoutSec)
+            if (addNewRes.isFailure) {
+                val restoreRes = apiClient.addOutbound(apiPort, oldJson, apiTimeoutSec)
+                runCatching { apiClient.removeOutbound(apiPort, stagingTag, apiTimeoutSec) }
+                val err = addNewRes.exceptionOrNull()?.message ?: "addOutbound(primary) failed"
+                return if (restoreRes.isSuccess) {
+                    LiveSwitchResult.Failed(err, keptOld = true, needsRestart = false)
+                } else {
+                    LiveSwitchResult.Failed("$err (restore failed)", keptOld = false, needsRestart = true)
+                }
+            }
+
+            // 4. Clean up staging outbound (best effort).
+            runCatching { apiClient.removeOutbound(apiPort, stagingTag, apiTimeoutSec) }
+
+            // 5. Verify through tunnel (runs decoy on first dial if dpiEvasion is active).
+            val verifyRes = verifyFn(listenPort)
+            if (verifyRes.isSuccess) {
+                return LiveSwitchResult.Success(verifyRes.getOrThrow())
+            }
+
+            // 6. Verification failed: roll back to old outbound and report failure reason.
+            val verifyErr = verifyRes.exceptionOrNull()?.message ?: "verification failed"
+            val rmFailedNew = apiClient.removeOutbound(apiPort, primaryTag, apiTimeoutSec)
+            val restoreOld = if (rmFailedNew.isSuccess) {
+                apiClient.addOutbound(apiPort, oldJson, apiTimeoutSec)
+            } else {
+                rmFailedNew
+            }
+            return if (restoreOld.isSuccess) {
+                LiveSwitchResult.Failed(verifyErr, keptOld = true, needsRestart = false)
+            } else {
+                LiveSwitchResult.Failed(
+                    "$verifyErr (rollback failed: ${restoreOld.exceptionOrNull()?.message})",
+                    keptOld = false,
+                    needsRestart = true
+                )
+            }
+        }
+
+        internal fun isApiTransportFailure(message: String): Boolean {
+            val lower = message.lowercase(Locale.US)
+            return lower.contains("unavailable") ||
+                lower.contains("connection refused") ||
+                lower.contains("api-loop") ||
+                lower.contains("unreachable") ||
+                lower.contains("timeout") ||
+                lower.contains("timed out") ||
+                lower.contains("broken pipe") ||
+                lower.contains("eof")
+        }
 
         internal fun isXrayReadyLogLine(line: String): Boolean {
             return (line.contains("core: Xray", ignoreCase = true) && line.contains("started", ignoreCase = true)) ||

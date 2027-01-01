@@ -345,6 +345,106 @@ object TunnelValidator {
         }
     }
 
+    /**
+     * Lightweight single-shot exit-IP proof through the local SOCKS5 endpoint.
+     * Timeout defaults to 5s and response body reading is strictly capped at [maxBytes] (4096 B).
+     */
+    fun fetchExitIpProof(
+        socksPort: Int,
+        timeoutMs: Int = XrayConnectBarStateMachine.EXIT_IP_TIMEOUT_MS,
+        maxBytes: Int = XrayConnectBarStateMachine.EXIT_IP_MAX_BYTES,
+        tlsUpgrade: (Socket, Int) -> Socket = { raw, timeout ->
+            val sslFactory = HttpsURLConnection.getDefaultSSLSocketFactory()
+            (sslFactory.createSocket(raw, TRACE_HOST, TRACE_PORT, true) as SSLSocket).apply {
+                soTimeout = timeout
+                startHandshake()
+            }
+        }
+    ): Result<ExitIpProof> {
+        val startNs = System.nanoTime()
+        var rawSocket: Socket? = null
+        var sslSocket: Socket? = null
+        return try {
+            rawSocket = Socket()
+            rawSocket.soTimeout = timeoutMs
+            rawSocket.connect(VpnConfig.loopbackSocketAddress(socksPort), timeoutMs)
+
+            val outStream = rawSocket.getOutputStream()
+            val inStream = rawSocket.getInputStream()
+
+            outStream.write(byteArrayOf(0x05, 0x01, 0x00))
+            outStream.flush()
+            val greetingReply = ByteArray(2)
+            readFully(inStream, greetingReply)
+            if (greetingReply[0] != 0x05.toByte() || greetingReply[1] != 0x00.toByte()) {
+                return Result.failure(IllegalStateException("SOCKS5 greeting rejected"))
+            }
+
+            val connectReq = ByteArray(4 + 4 + 2)
+            connectReq[0] = 0x05
+            connectReq[1] = 0x01
+            connectReq[2] = 0x00
+            connectReq[3] = 0x01
+            System.arraycopy(TRACE_IP_BYTES, 0, connectReq, 4, 4)
+            connectReq[8] = (TRACE_PORT shr 8).toByte()
+            connectReq[9] = (TRACE_PORT and 0xFF).toByte()
+            outStream.write(connectReq)
+            outStream.flush()
+
+            val replyHeader = ByteArray(4)
+            readFully(inStream, replyHeader)
+            if (replyHeader[0] != 0x05.toByte() || replyHeader[1] != 0x00.toByte()) {
+                return Result.failure(IllegalStateException("SOCKS5 CONNECT failed: 0x%02X".format(replyHeader[1].toInt() and 0xFF)))
+            }
+            when (replyHeader[3].toInt() and 0xFF) {
+                0x01 -> skipBytes(inStream, 4 + 2)
+                0x03 -> {
+                    val len = inStream.read()
+                    if (len < 0) return Result.failure(IllegalStateException("Premature EOF reading SOCKS5 domain"))
+                    skipBytes(inStream, len + 2)
+                }
+                0x04 -> skipBytes(inStream, 16 + 2)
+                else -> return Result.failure(IllegalStateException("Unknown SOCKS5 address type: ${replyHeader[3]}"))
+            }
+
+            sslSocket = tlsUpgrade(rawSocket, timeoutMs)
+            val sslOut = sslSocket.getOutputStream()
+            val sslIn = sslSocket.getInputStream()
+            val request = "GET /cdn-cgi/trace HTTP/1.1\r\n" +
+                "Host: $TRACE_HOST\r\n" +
+                "User-Agent: AetherAndroid/2.4.0\r\n" +
+                "Connection: close\r\n\r\n"
+            sslOut.write(request.toByteArray(Charsets.US_ASCII))
+            sslOut.flush()
+
+            val cappedBuf = ByteArray(maxBytes.coerceIn(64, 16_384))
+            var total = 0
+            while (total < cappedBuf.size) {
+                val n = sslIn.read(cappedBuf, total, cappedBuf.size - total)
+                if (n <= 0) break
+                total += n
+            }
+            val rawResponse = String(cappedBuf, 0, total, Charsets.UTF_8)
+            val headerEnd = rawResponse.indexOf("\r\n\r\n")
+            if (headerEnd < 0) {
+                return Result.failure(IllegalStateException("Malformed exit-IP HTTP response"))
+            }
+            val statusLine = rawResponse.substringBefore("\r\n")
+            val statusCode = statusLine.split(" ", limit = 3).getOrNull(1)?.toIntOrNull() ?: 0
+            if (statusCode !in 200..299) {
+                return Result.failure(IllegalStateException("Exit-IP check returned HTTP $statusCode"))
+            }
+            val body = rawResponse.substring(headerEnd + 4)
+            val latencyMs = (System.nanoTime() - startNs) / 1_000_000L
+            XrayConnectBarStateMachine.parseExitIpResponse(body, latencyMs)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { sslSocket?.close() }
+            runCatching { rawSocket?.close() }
+        }
+    }
+
     /** Fast 1-shot health probe before tearing down an existing tunnel on network change. */
     fun probeHealth(
         socksPort: Int,

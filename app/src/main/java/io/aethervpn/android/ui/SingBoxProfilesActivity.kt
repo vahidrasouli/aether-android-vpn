@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.net.VpnService
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.Editable
@@ -21,7 +22,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
@@ -38,6 +41,7 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import io.aethervpn.android.R
 import io.aethervpn.android.core.ChainMode
+import io.aethervpn.android.core.ConnectBarStatus
 import io.aethervpn.android.core.DiagnosticsLog
 import io.aethervpn.android.core.DialDesyncConfig
 import io.aethervpn.android.core.DialDesyncMode
@@ -51,9 +55,12 @@ import io.aethervpn.android.core.SingBoxProfileStoreState
 import io.aethervpn.android.core.SingBoxUriEditor
 import io.aethervpn.android.core.SpeedProbeStalledException
 import io.aethervpn.android.core.TunnelPhase
+import io.aethervpn.android.core.TunnelSnapshot
 import io.aethervpn.android.core.VpnConfig
 import io.aethervpn.android.core.VpnStateStore
 import io.aethervpn.android.core.XrayConfigBuilder
+import io.aethervpn.android.core.XrayConnectBarStateMachine
+import io.aethervpn.android.vpn.AetherVpnService
 import io.aethervpn.android.databinding.ActivitySingboxProfilesBinding
 import io.aethervpn.android.databinding.DialogAddSingboxProfileBinding
 import io.aethervpn.android.databinding.DialogExportSingboxJsonBinding
@@ -121,6 +128,19 @@ class SingBoxProfilesActivity : AppCompatActivity() {
 
     private val adapter = ProfilesAdapter().apply {
         setHasStableIds(true)
+    }
+
+    private var connectBarTickerJob: Job? = null
+    private var lastRenderedExitKey: String? = null
+
+    private val vpnPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            AetherVpnService.startVpn(this)
+        } else {
+            showSnack("VPN permission denied")
+        }
     }
 
     private val qrScannerLauncher = registerForActivityResult(
@@ -199,8 +219,13 @@ class SingBoxProfilesActivity : AppCompatActivity() {
             activity = this,
             rootView = binding.singBoxRoot,
             topBarView = binding.toolbarSingBox,
-            bottomContentView = binding.rvSingBoxProfiles
+            bottomContentView = binding.cardXrayConnectBar
         )
+
+        binding.btnConnectBarAction.setOnClickListener {
+            onConnectBarActionClicked()
+        }
+        observeVpnStateForConnectBar()
 
         binding.toolbarSingBox.setNavigationOnClickListener { finish() }
         binding.toolbarSingBox.setOnMenuItemClickListener { item ->
@@ -2482,6 +2507,148 @@ class SingBoxProfilesActivity : AppCompatActivity() {
         }
     }
 
+    private fun observeVpnStateForConnectBar() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                VpnStateStore.state.collect { snapshot ->
+                    renderConnectBar(snapshot)
+                    syncActiveProfileExitFromSnapshot(snapshot)
+                    updateConnectBarTicker(snapshot)
+                }
+            }
+        }
+    }
+
+    private fun updateConnectBarTicker(snapshot: TunnelSnapshot) {
+        if (snapshot.phase == TunnelPhase.VPN_CONNECTED && snapshot.connectedSinceMs > 0L) {
+            if (connectBarTickerJob?.isActive != true) {
+                connectBarTickerJob = lifecycleScope.launch {
+                    repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        while (isActive) {
+                            delay(1_000L)
+                            val cur = VpnStateStore.state.value
+                            if (cur.phase != TunnelPhase.VPN_CONNECTED) break
+                            renderConnectBar(cur)
+                        }
+                    }
+                }
+            }
+        } else {
+            connectBarTickerJob?.cancel()
+            connectBarTickerJob = null
+        }
+    }
+
+    private fun renderConnectBar(snapshot: TunnelSnapshot) {
+        val activeName = storeState.activeProfile?.name
+        val state = XrayConnectBarStateMachine.derive(
+            snapshot = snapshot,
+            activeProfileName = activeName,
+            nowMs = System.currentTimeMillis(),
+            exitCheckFailedOverride = if (snapshot.phase == TunnelPhase.VPN_CONNECTED) snapshot.exitCheckFailed else null,
+            switchErrorOverride = if (snapshot.phase == TunnelPhase.VPN_CONNECTED && !snapshot.errorMessage.isNullOrBlank()) {
+                snapshot.errorMessage
+            } else {
+                null
+            },
+            isSwitching = snapshot.isSwitchingProfile
+        )
+        binding.tvConnectBarName.text = state.activeConfigName
+        binding.tvConnectBarStatus.text = state.statusLine
+        binding.tvConnectBarStatus.setTextColor(
+            when {
+                state.status == ConnectBarStatus.FAILED || state.exitCheckFailed -> colorErrorText
+                state.status == ConnectBarStatus.CONNECTED -> colorLogSuccess
+                state.status == ConnectBarStatus.CONNECTING -> colorAccentPrimary
+                else -> colorTextSecondary
+            }
+        )
+        binding.btnConnectBarAction.text = state.buttonLabel
+        binding.btnConnectBarAction.isEnabled = !state.isSwitching && snapshot.phase != TunnelPhase.DISCONNECTING
+    }
+
+    private fun syncActiveProfileExitFromSnapshot(snapshot: TunnelSnapshot) {
+        if (snapshot.phase != TunnelPhase.VPN_CONNECTED) {
+            lastRenderedExitKey = null
+            return
+        }
+        val activeId = storeState.activeProfileId ?: return
+        val ip = snapshot.verifiedPublicIp?.takeIf { it.isNotBlank() } ?: return
+        val cc = snapshot.countryCode.orEmpty()
+        val key = "$activeId|$ip|$cc|${snapshot.latencyMs}"
+        if (key == lastRenderedExitKey) return
+        lastRenderedExitKey = key
+
+        val updatedProfiles = storeState.profiles.map { p ->
+            if (p.id == activeId) {
+                p.copy(
+                    lastPingMs = snapshot.latencyMs.takeIf { it > 0L } ?: p.lastPingMs,
+                    lastExitIp = ip,
+                    lastCountry = cc.ifBlank { p.lastCountry }
+                )
+            } else {
+                p
+            }
+        }
+        storeState = storeState.copy(profiles = updatedProfiles)
+        profileById = updatedProfiles.associateBy { it.id }
+        submitProfilesList()
+    }
+
+    private fun onConnectBarActionClicked() {
+        val phase = VpnStateStore.state.value.phase
+        when {
+            phase == TunnelPhase.VPN_CONNECTED || phase.isWorking -> {
+                AetherVpnService.stopVpn(this)
+            }
+            else -> {
+                if (storeState.activeProfile == null) {
+                    showSnack("Select or add an Xray profile first")
+                    return
+                }
+                prepareAndStartVpn()
+            }
+        }
+    }
+
+    private fun prepareAndStartVpn() {
+        val cfg = VpnConfig.load(this)
+        if (!cfg.singBoxEnabled) {
+            VpnConfig.save(this, cfg.copy(singBoxEnabled = true))
+            isBindingSwitches = true
+            binding.switchSingBoxMaster.isChecked = true
+            isBindingSwitches = false
+        }
+        val prepareIntent = VpnService.prepare(this)
+        if (prepareIntent != null) {
+            vpnPermissionLauncher.launch(prepareIntent)
+        } else {
+            AetherVpnService.startVpn(this)
+        }
+    }
+
+    private fun connectAndVerifyProfile(profileId: String) {
+        val isConnected = VpnStateStore.state.value.phase == TunnelPhase.VPN_CONNECTED
+        lifecycleScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                SingBoxProfileRepository.setSelectedTab(filesDir, selectedTabId)
+                SingBoxProfileRepository.setActiveProfile(filesDir, profileId)
+            }
+            storeState = updated
+            profileById = updated.profiles.associateBy { it.id }
+            renderConnectBar(VpnStateStore.state.value)
+            submitProfilesList()
+            val name = profileById[profileId]?.name ?: "profile"
+            if (isConnected) {
+                showSnack("Connecting & verifying $name…")
+                AetherVpnService.switchXrayProfile(this@SingBoxProfilesActivity, profileId)
+            } else {
+                showSnack("Connecting & verifying $name…")
+                prepareAndStartVpn()
+            }
+        }
+    }
+
     private fun showSnack(message: String) {
         Snackbar.make(binding.singBoxRoot, message, Snackbar.LENGTH_SHORT).apply {
             setBackgroundTint(ContextCompat.getColor(this@SingBoxProfilesActivity, R.color.surface_elevated))
@@ -2580,6 +2747,8 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     toggleProfileSelection(item.id)
                     return@setOnClickListener
                 }
+                val isConnected = VpnStateStore.state.value.phase == TunnelPhase.VPN_CONNECTED
+                val wasSameActive = storeState.activeProfileId == item.id
                 lifecycleScope.launch {
                     val updated = withContext(Dispatchers.IO) {
                         SingBoxProfileRepository.setSelectedTab(filesDir, selectedTabId)
@@ -2587,15 +2756,19 @@ class SingBoxProfilesActivity : AppCompatActivity() {
                     }
                     storeState = updated
                     profileById = updated.profiles.associateBy { it.id }
+                    renderConnectBar(VpnStateStore.state.value)
                     submitProfilesList()
+                    if (isConnected && !wasSameActive) {
+                        AetherVpnService.switchXrayProfile(this@SingBoxProfilesActivity, item.id)
+                    }
                 }
             }
 
             b.cardProfileItem.setOnLongClickListener {
-                if (!isSelectionMode) {
-                    enterSelectionMode(item.id)
-                } else {
+                if (isSelectionMode) {
                     toggleProfileSelection(item.id)
+                } else {
+                    connectAndVerifyProfile(item.id)
                 }
                 true
             }

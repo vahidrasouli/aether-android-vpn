@@ -51,7 +51,9 @@ data class TunnelSnapshot(
     val errorMessage: String? = null,
     val connectedSinceMs: Long = 0L,
     val coreActive: Boolean = false,
-    val tunActive: Boolean = false
+    val tunActive: Boolean = false,
+    val exitCheckFailed: Boolean = false,
+    val isSwitchingProfile: Boolean = false
 )
 
 /**

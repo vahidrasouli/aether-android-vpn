@@ -23,6 +23,9 @@ object XrayConfigBuilder {
     const val BINARY_NAME = "libxray.so"
     const val DPI_EVASION_ENV_VAR = "DISCOVERED_DPI_EVASION"
     const val SOCKOPT_DPI_EVASION_KEY = "dpiEvasion"
+    const val API_INBOUND_TAG = "api-in"
+    const val API_OUTBOUND_TAG = "api"
+    const val PRIMARY_OUTBOUND_TAG = "proxy"
 
     private val XRAY_URI_PREFIXES = listOf("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://")
     private val XRAY_JSON_PROTOCOLS = setOf("vless", "vmess", "trojan", "shadowsocks", "hysteria")
@@ -63,7 +66,8 @@ object XrayConfigBuilder {
         policyConnIdleSec: Int = DEFAULT_POLICY_CONN_IDLE_SEC,
         tcpKeepAliveIntervalSec: Int = DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC,
         wsMuxConcurrency: Int = DEFAULT_WS_MUX_CONCURRENCY,
-        xmuxMaxConcurrency: Int = DEFAULT_XMUX_MAX_CONCURRENCY
+        xmuxMaxConcurrency: Int = DEFAULT_XMUX_MAX_CONCURRENCY,
+        apiPort: Int? = null
     ): Result<String> {
         val trimmed = rawUriOrJson.trim()
         if (trimmed.isEmpty()) {
@@ -95,7 +99,8 @@ object XrayConfigBuilder {
                 policyConnIdleSec = policyConnIdleSec,
                 tcpKeepAliveIntervalSec = tcpKeepAliveIntervalSec,
                 wsMuxConcurrency = wsMuxConcurrency,
-                xmuxMaxConcurrency = xmuxMaxConcurrency
+                xmuxMaxConcurrency = xmuxMaxConcurrency,
+                apiPort = apiPort
             )
         }
 
@@ -230,6 +235,7 @@ object XrayConfigBuilder {
                 }
             )
         }
+        injectLoopbackApiIfRequested(root, apiPort)
         return Result.success(root.toString(2))
     }
 
@@ -810,7 +816,8 @@ object XrayConfigBuilder {
         policyConnIdleSec: Int = DEFAULT_POLICY_CONN_IDLE_SEC,
         tcpKeepAliveIntervalSec: Int = DEFAULT_TCP_KEEP_ALIVE_INTERVAL_SEC,
         wsMuxConcurrency: Int = DEFAULT_WS_MUX_CONCURRENCY,
-        xmuxMaxConcurrency: Int = DEFAULT_XMUX_MAX_CONCURRENCY
+        xmuxMaxConcurrency: Int = DEFAULT_XMUX_MAX_CONCURRENCY,
+        apiPort: Int? = null
     ): Result<String> = runCatching {
         val isChainMode = upstreamSocksPort != null && upstreamSocksPort in 1..65535
         val root = JSONObject(rawJson)
@@ -893,7 +900,48 @@ object XrayConfigBuilder {
         if (!root.has("policy")) {
             root.put("policy", defaultPolicy(policyBufferSizeKb, policyConnIdleSec))
         }
+        injectLoopbackApiIfRequested(root, apiPort)
         root.toString(2)
+    }
+
+    /**
+     * Injects a loopback-only `HandlerService` API inbound onto [root] strictly for the live
+     * runtime process. Never emitted when [apiPort] is null (raw/exported configs stay clean).
+     */
+    private fun injectLoopbackApiIfRequested(root: JSONObject, apiPort: Int?) {
+        if (apiPort == null || apiPort !in 1..65535) return
+        val inbounds = root.optJSONArray("inbounds") ?: JSONArray().also { root.put("inbounds", it) }
+        inbounds.put(
+            JSONObject().apply {
+                put("tag", API_INBOUND_TAG)
+                put("listen", "127.0.0.1")
+                put("port", apiPort)
+                put("protocol", "dokodemo-door")
+                put("settings", JSONObject().put("address", "127.0.0.1"))
+            }
+        )
+        root.put(
+            "api",
+            JSONObject().apply {
+                put("tag", API_OUTBOUND_TAG)
+                put("services", JSONArray().put("HandlerService"))
+            }
+        )
+        val routing = root.optJSONObject("routing") ?: JSONObject().also { root.put("routing", it) }
+        val existingRules = routing.optJSONArray("rules") ?: JSONArray()
+        val rebuiltRules = JSONArray().apply {
+            put(
+                JSONObject().apply {
+                    put("type", "field")
+                    put("inboundTag", JSONArray().put(API_INBOUND_TAG))
+                    put("outboundTag", API_OUTBOUND_TAG)
+                }
+            )
+            for (i in 0 until existingRules.length()) {
+                put(existingRules.get(i))
+            }
+        }
+        routing.put("rules", rebuiltRules)
     }
 
     private fun defaultSocksInbound(listenPort: Int): JSONObject = JSONObject().apply {

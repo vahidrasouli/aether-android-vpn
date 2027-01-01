@@ -20,6 +20,7 @@ import io.aethervpn.android.core.DiagnosticsLog
 import io.aethervpn.android.core.HevTunnelManager
 import io.aethervpn.android.core.IdentityRepository
 import io.aethervpn.android.core.LanBypassPlanner
+import io.aethervpn.android.core.LiveSwitchResult
 import io.aethervpn.android.core.PsiphonMode
 import io.aethervpn.android.core.SingBoxEngineManager
 import io.aethervpn.android.core.SingBoxProfileRepository
@@ -82,6 +83,8 @@ class AetherVpnService : VpnService() {
         const val ACTION_STOP_TUN = "io.aethervpn.android.ACTION_STOP_TUN"
         const val ACTION_START_SOAR_VPN = "io.aethervpn.android.ACTION_START_SOAR_VPN"
         const val ACTION_STOP_SOAR_VPN = "io.aethervpn.android.ACTION_STOP_SOAR_VPN"
+        const val ACTION_SWITCH_XRAY_PROFILE = "io.aethervpn.android.ACTION_SWITCH_XRAY_PROFILE"
+        const val EXTRA_PROFILE_ID = "profile_id"
 
         @Volatile
         private var instanceRef: WeakReference<AetherVpnService>? = null
@@ -193,6 +196,18 @@ class AetherVpnService : VpnService() {
         fun stopVpn(context: android.content.Context) {
             val intent = Intent(context, AetherVpnService::class.java).apply { action = ACTION_DISCONNECT }
             context.startService(intent)
+        }
+
+        fun switchXrayProfile(context: android.content.Context, profileId: String) {
+            val intent = Intent(context, AetherVpnService::class.java).apply {
+                action = ACTION_SWITCH_XRAY_PROFILE
+                putExtra(EXTRA_PROFILE_ID, profileId)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
         }
 
         fun startCoreOnly(context: android.content.Context) {
@@ -445,6 +460,17 @@ class AetherVpnService : VpnService() {
                 return START_NOT_STICKY
             }
 
+            ACTION_SWITCH_XRAY_PROFILE -> {
+                val targetId = intent.getStringExtra(EXTRA_PROFILE_ID)?.takeIf { it.isNotBlank() }
+                if (targetId != null) {
+                    activeJob?.cancel()
+                    activeJob = serviceScope.launch {
+                        switchXrayProfileLive(targetId)
+                    }
+                }
+                return START_STICKY
+            }
+
             ACTION_CONNECT, null -> {
                 userRequestedStop = false
                 VpnStateStore.update(
@@ -582,6 +608,107 @@ class AetherVpnService : VpnService() {
         )
     }
 
+    private suspend fun switchXrayProfileLive(targetProfileId: String) {
+        val config = VpnConfig.load(this)
+        val storeState = SingBoxProfileRepository.load(filesDir)
+        val targetProfile = storeState.profiles.firstOrNull { it.id == targetProfileId } ?: return
+        val previousProfileId = storeState.activeProfileId
+        val plan = ChainOrchestrator.plan(config, targetProfile.protocol, targetProfile.rawUriOrJson)
+
+        val canLiveSwitch = isCoreRunning &&
+            isTunRunning &&
+            config.singBoxEnabled &&
+            !plan.startAetherEngine &&
+            plan.singBoxUpstreamSocksPort == null &&
+            singBoxManager.activeApiPort != null &&
+            VpnStateStore.state.value.phase == TunnelPhase.VPN_CONNECTED
+
+        if (!canLiveSwitch) {
+            SingBoxProfileRepository.setActiveProfile(filesDir, targetProfileId)
+            DiagnosticsLog.record(
+                "Xray",
+                "Live switch unavailable (coreRunning=$isCoreRunning, tunRunning=$isTunRunning, apiPort=${singBoxManager.activeApiPort}, chain=${plan.chainMode.label}); falling back to full restart"
+            )
+            connectPipeline(isReconnect = isCoreRunning && isTunRunning)
+            return
+        }
+
+        val prevSnapshot = VpnStateStore.state.value
+        VpnStateStore.update(prevSnapshot.copy(isSwitchingProfile = true, errorMessage = null))
+
+        val effectiveDialDesync = SingBoxProfileRepository.resolveEffectiveDialDesync(storeState, targetProfile)
+        val switchRes = lifecycleMutex.withLock {
+            singBoxManager.liveSwitchOutbound(
+                context = this@AetherVpnService,
+                config = config,
+                targetProfile = targetProfile,
+                dialDesync = effectiveDialDesync
+            )
+        }
+
+        when (switchRes) {
+            is LiveSwitchResult.Success -> {
+                val proof = switchRes.exitProof
+                SingBoxProfileRepository.setActiveProfile(filesDir, targetProfile.id)
+                SingBoxProfileRepository.updateTestResult(
+                    filesDir = filesDir,
+                    profileId = targetProfile.id,
+                    pingMs = proof.latencyMs.takeIf { it > 0L },
+                    exitIp = proof.ip,
+                    country = proof.countryCode.ifBlank { null }
+                )
+                DiagnosticsLog.record(
+                    "Xray",
+                    "Live switched to ${targetProfile.name} | IP=${proof.ip} | CC=${proof.countryCode.ifBlank { "-" }} | ${proof.latencyMs}ms"
+                )
+                VpnStateStore.update(
+                    prevSnapshot.copy(
+                        phase = TunnelPhase.VPN_CONNECTED,
+                        protocolLabel = plan.protocolLabel,
+                        gatewayLabel = targetProfile.name,
+                        verifiedPublicIp = proof.ip,
+                        countryCode = proof.countryCode.ifBlank { null },
+                        latencyMs = proof.latencyMs,
+                        connectedSinceMs = System.currentTimeMillis(),
+                        errorMessage = null,
+                        exitCheckFailed = false,
+                        isSwitchingProfile = false
+                    )
+                )
+                updateNotification(
+                    getString(R.string.status_connected),
+                    "${proof.ip} • ${targetProfile.name}"
+                )
+            }
+
+            is LiveSwitchResult.Failed -> {
+                if (switchRes.needsRestart) {
+                    DiagnosticsLog.record(
+                        "Xray",
+                        "Live switch API path failed (${switchRes.reason}); falling back to full restart"
+                    )
+                    SingBoxProfileRepository.setActiveProfile(filesDir, targetProfile.id)
+                    connectPipeline(isReconnect = true)
+                } else {
+                    if (previousProfileId != null && switchRes.keptOld) {
+                        SingBoxProfileRepository.setActiveProfile(filesDir, previousProfileId)
+                    }
+                    DiagnosticsLog.record(
+                        "Xray",
+                        "Live switch failed (keptOld=${switchRes.keptOld}): ${switchRes.reason}"
+                    )
+                    VpnStateStore.update(
+                        prevSnapshot.copy(
+                            phase = TunnelPhase.VPN_CONNECTED,
+                            errorMessage = switchRes.reason,
+                            isSwitchingProfile = false
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     private suspend fun attemptSingBoxChain(
         config: VpnConfig,
         protocol: AetherProtocol,
@@ -659,7 +786,8 @@ class AetherVpnService : VpnService() {
                     config = config,
                     rawUriOrJson = activeProfile.rawUriOrJson,
                     listenPort = VpnConfig.SING_BOX_SOCKS_PORT,
-                    upstreamSocksPort = null
+                    upstreamSocksPort = null,
+                    enableApi = !plan.startAetherEngine
                 )
                 if (sbResult.isFailure) {
                     return@withLock Result.failure(
@@ -705,7 +833,8 @@ class AetherVpnService : VpnService() {
                     config = config,
                     rawUriOrJson = activeProfile.rawUriOrJson,
                     listenPort = VpnConfig.SING_BOX_SOCKS_PORT,
-                    upstreamSocksPort = plan.singBoxUpstreamSocksPort
+                    upstreamSocksPort = plan.singBoxUpstreamSocksPort,
+                    enableApi = false
                 )
                 if (sbResult.isFailure) {
                     engineManager.stop()
@@ -802,6 +931,18 @@ class AetherVpnService : VpnService() {
                 hasLoopbackUpstream = hasLoopbackUpstream
             )
             startUpstreamWatchdog(config, socksPort = plan.tunTargetPort, chainMode = plan.chainMode, requireWarpOverride = plan.requireWarpValidation)
+            // Persist exit-IP proof onto the active profile card.
+            if (verified.publicIp.isNotBlank()) {
+                runCatching {
+                    SingBoxProfileRepository.updateTestResult(
+                        filesDir = filesDir,
+                        profileId = activeProfile.id,
+                        pingMs = verified.latencyMs.takeIf { it > 0L },
+                        exitIp = verified.publicIp,
+                        country = verified.countryCode.ifBlank { null }
+                    )
+                }
+            }
             DiagnosticsLog.record(
                 "Xray",
                 "Connected (${plan.chainMode.label} • ${activeProfile.name}) | IP=${verified.publicIp} | WARP=${verified.warpStatus} | Colo=${verified.colo} | ${verified.latencyMs}ms"
@@ -819,7 +960,9 @@ class AetherVpnService : VpnService() {
                     latencyMs = verified.latencyMs,
                     connectedSinceMs = System.currentTimeMillis(),
                     coreActive = true,
-                    tunActive = true
+                    tunActive = true,
+                    exitCheckFailed = verified.publicIp.isBlank(),
+                    isSwitchingProfile = false
                 )
             )
             updateNotification(
