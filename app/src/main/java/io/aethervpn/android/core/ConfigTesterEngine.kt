@@ -43,6 +43,15 @@ enum class TesterStage {
     CANCELLED
 }
 
+enum class TesterRowState {
+    QUEUED,
+    TESTING,
+    ALIVE,
+    DEAD,
+    SPEED_TESTING,
+    DONE
+}
+
 data class TesterOptions(
     val maxWorkers: Int = DEFAULT_MAX_WORKERS,
     val gcPercent: Int = DEFAULT_GC_PERCENT,
@@ -52,6 +61,8 @@ data class TesterOptions(
     val speedMaxBytes: Long = DEFAULT_SPEED_MAX_BYTES,
     val stage2TotalMaxBytes: Long = DEFAULT_STAGE2_TOTAL_MAX_BYTES,
     val speedSamples: Int = DEFAULT_SPEED_SAMPLES,
+    val retestTopK: Int = DEFAULT_RETEST_TOP_K,
+    val retestSamples: Int = DEFAULT_RETEST_SAMPLES,
     val grpcTimeoutSec: Int = DEFAULT_GRPC_TIMEOUT_SEC,
     val testUrl: String = VpnConfig.DEFAULT_SB_SPEED_TEST_URL,
     val speedTestUrl: String = VpnConfig.DEFAULT_SB_SPEED_TEST_URL,
@@ -67,6 +78,8 @@ data class TesterOptions(
         val GC_PERCENT_OPTIONS = listOf(50, 100, 150, 200)
         const val DEFAULT_PING_TIMEOUT_MS = 4_000L
         const val DEFAULT_SPEED_TOP_K = 5
+        const val DEFAULT_RETEST_TOP_K = 3
+        const val DEFAULT_RETEST_SAMPLES = 3
         const val DEFAULT_SPEED_TIMEOUT_MS = 5_000L
         const val DEFAULT_SPEED_MAX_BYTES = 2L * 1024L * 1024L // 2 MB per candidate
         const val DEFAULT_STAGE2_TOTAL_MAX_BYTES = 10L * 1024L * 1024L // 10 MB total across top 5
@@ -131,8 +144,28 @@ data class TesterResult(
     val stabilityRatio: Double = 0.0,
     val compositeScore: Double = 0.0,
     val rank: Int = 0,
-    val dpiLabel: String? = null
+    val dpiLabel: String? = null,
+    val rowState: TesterRowState = if (alive) TesterRowState.DONE else TesterRowState.DEAD,
+    val workerSlot: Int? = null
 )
+
+object TesterResultDiff {
+    fun areItemsTheSame(oldItem: TesterResult, newItem: TesterResult): Boolean =
+        oldItem.profileId == newItem.profileId
+
+    fun areContentsTheSame(oldItem: TesterResult, newItem: TesterResult): Boolean =
+        oldItem == newItem
+
+    fun stableId(profileId: String): Long {
+        // Deterministic 64-bit FNV-1a hash to avoid 32-bit String.hashCode() collisions.
+        var hash = -0x340d631b7bdddcdbL
+        for (ch in profileId) {
+            hash = hash xor ch.code.toLong()
+            hash *= 0x100000001b3L
+        }
+        return hash
+    }
+}
 
 data class TesterProgress(
     val stage: TesterStage,
@@ -144,6 +177,7 @@ data class TesterProgress(
     val bytesUsed: Long,
     val activeWorkers: Int,
     val elapsedMs: Long,
+    val etaMs: Long? = null,
     val currentResults: List<TesterResult> = emptyList()
 )
 
@@ -1374,14 +1408,37 @@ object ConfigTesterEngine {
         }
     }
 
+    fun estimateEtaMs(completed: Int, total: Int, elapsedMs: Long): Long? {
+        if (completed <= 0 || total <= completed || elapsedMs <= 0L) return null
+        val msPerItem = elapsedMs.toDouble() / completed.toDouble()
+        return ((total - completed) * msPerItem).toLong().coerceAtLeast(0L)
+    }
+
     /**
-     * Ranks alive configs by composite score desc -> latency asc -> median speed desc; dead last.
+     * Live ranking:
+     * 0. Alive rows (`ALIVE`, `SPEED_TESTING`, `DONE`) float to top:
+     *    composite score desc -> latency asc -> median speed desc.
+     * 1. In-flight (`TESTING`) rows stay visible right below alive ordered by worker slot.
+     * 2. `QUEUED` rows wait below in-flight (preserving input order).
+     * 3. `DEAD` rows sink to the bottom.
      */
     fun rankResults(results: List<TesterResult>): List<TesterResult> {
+        fun bucket(r: TesterResult): Int = when {
+            r.alive -> 0
+            r.rowState == TesterRowState.TESTING -> 1
+            r.rowState == TesterRowState.QUEUED -> 2
+            else -> 3
+        }
         val sorted = results.sortedWith(
-            compareByDescending<TesterResult> { it.alive }
+            compareBy<TesterResult> { bucket(it) }
                 .thenByDescending { if (it.alive) it.compositeScore else -1.0 }
-                .thenBy { if (it.alive) (it.latencyMs ?: Long.MAX_VALUE) else Long.MAX_VALUE }
+                .thenBy {
+                    when {
+                        it.alive -> it.latencyMs ?: Long.MAX_VALUE
+                        it.rowState == TesterRowState.TESTING -> (it.workerSlot ?: Int.MAX_VALUE).toLong()
+                        else -> 0L
+                    }
+                }
                 .thenByDescending { if (it.alive) (it.medianSpeedKbps ?: -1L) else -1L }
         )
         return sorted.mapIndexed { idx, r -> r.copy(rank = idx + 1) }
@@ -1580,7 +1637,22 @@ class ConfigTesterRunner(
         val workerPorts = ports.drop(1)
         val bytesUsed = AtomicLong(0L)
         val apiCalls = AtomicInteger(0)
-        val resultsMap = ConcurrentHashMap<String, TesterResult>()
+        val resultsMap = ConcurrentHashMap<String, TesterResult>(items.size)
+        for (item in items) {
+            resultsMap[item.profileId] = TesterResult(
+                profileId = item.profileId,
+                name = item.name,
+                protocol = item.protocol,
+                outboundTag = "",
+                alive = false,
+                dpiLabel = item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel(),
+                rowState = TesterRowState.QUEUED,
+                workerSlot = null
+            )
+        }
+        fun orderedRankedSnapshot(): List<TesterResult> =
+            ConfigTesterEngine.rankResults(items.mapNotNull { resultsMap[it.profileId] })
+
         val throttler = ProgressThrottler(
             minIntervalMs = progressMinIntervalMs,
             nowMs = nowMs,
@@ -1597,7 +1669,9 @@ class ConfigTesterRunner(
                 speedTotal = 0,
                 bytesUsed = 0L,
                 activeWorkers = workerCount,
-                elapsedMs = 0L
+                elapsedMs = 0L,
+                etaMs = null,
+                currentResults = orderedRankedSnapshot()
             ),
             force = true
         )
@@ -1669,7 +1743,9 @@ class ConfigTesterRunner(
                                     outboundTag = p.outboundTag,
                                     alive = false,
                                     livenessError = itemRes?.error ?: batchAdd.error ?: "AddOutbound failed",
-                                    dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
+                                    dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel(),
+                                    rowState = TesterRowState.DEAD,
+                                    workerSlot = null
                                 )
                                 completedLiveness.incrementAndGet()
                                 freeSlots.addLast(p.slotIdx)
@@ -1689,7 +1765,9 @@ class ConfigTesterRunner(
                                     outboundTag = p.outboundTag,
                                     alive = false,
                                     livenessError = singleRes.exceptionOrNull()?.message ?: "AddOutbound failed",
-                                    dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
+                                    dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel(),
+                                    rowState = TesterRowState.DEAD,
+                                    workerSlot = null
                                 )
                                 completedLiveness.incrementAndGet()
                                 freeSlots.addLast(p.slotIdx)
@@ -1734,7 +1812,9 @@ class ConfigTesterRunner(
                                     outboundTag = outboundTag,
                                     alive = false,
                                     livenessError = outRes.exceptionOrNull()?.message ?: "Invalid config",
-                                    dpiLabel = item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
+                                    dpiLabel = item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel(),
+                                    rowState = TesterRowState.DEAD,
+                                    workerSlot = null
                                 )
                                 completedLiveness.incrementAndGet()
                                 freeSlots.addLast(slotIdx)
@@ -1754,6 +1834,36 @@ class ConfigTesterRunner(
                         val added = addBatchForFreeSlots(prepared)
                         for (p in added) {
                             inFlight[p.slotIdx] = p
+                            resultsMap[p.item.profileId] = TesterResult(
+                                profileId = p.item.profileId,
+                                name = p.item.name,
+                                protocol = p.item.protocol,
+                                outboundTag = p.outboundTag,
+                                alive = false,
+                                dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel(),
+                                rowState = TesterRowState.TESTING,
+                                workerSlot = p.slotIdx + 1
+                            )
+                            val elapsedStart = nowMs() - startedAtMs
+                            throttler.maybeEmit(
+                                TesterProgress(
+                                    stage = TesterStage.LIVENESS,
+                                    completed = completedLiveness.get(),
+                                    total = items.size,
+                                    aliveCount = aliveCount.get(),
+                                    speedCompleted = 0,
+                                    speedTotal = 0,
+                                    bytesUsed = bytesUsed.get(),
+                                    activeWorkers = inFlight.size,
+                                    elapsedMs = elapsedStart,
+                                    etaMs = ConfigTesterEngine.estimateEtaMs(
+                                        completed = completedLiveness.get(),
+                                        total = items.size,
+                                        elapsedMs = elapsedStart
+                                    ),
+                                    currentResults = orderedRankedSnapshot()
+                                )
+                            )
                             jobs[p.slotIdx] = launch(ioDispatcher) {
                                 val probeTimeoutMs = synchronized(observedRtts) {
                                     ConfigTesterEngine.computeAdaptivePingTimeoutMs(observedRtts, options.pingTimeoutMs)
@@ -1769,7 +1879,9 @@ class ConfigTesterRunner(
                                         outboundTag = p.outboundTag,
                                         alive = false,
                                         livenessError = "Timeout (${probeTimeoutMs}ms)",
-                                        dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
+                                        dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel(),
+                                        rowState = TesterRowState.DEAD,
+                                        workerSlot = null
                                     )
                                     probeRes.isSuccess && (probeRes.getOrNull() ?: 0L) > 0L -> {
                                         val lat = probeRes.getOrThrow()
@@ -1789,7 +1901,9 @@ class ConfigTesterRunner(
                                             latencyMs = lat,
                                             stabilityRatio = 1.0,
                                             compositeScore = ConfigTesterEngine.computeCompositeScore(null, lat, 1.0),
-                                            dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
+                                            dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel(),
+                                            rowState = TesterRowState.ALIVE,
+                                            workerSlot = null
                                         )
                                     }
                                     else -> TesterResult(
@@ -1799,7 +1913,9 @@ class ConfigTesterRunner(
                                         outboundTag = p.outboundTag,
                                         alive = false,
                                         livenessError = probeRes.exceptionOrNull()?.message ?: "Probe failed",
-                                        dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel()
+                                        dpiLabel = p.item.dpiEvasion?.takeIf { it.isActive }?.summaryLabel(),
+                                        rowState = TesterRowState.DEAD,
+                                        workerSlot = null
                                     )
                                 }
                                 completedCh.send(CompletedLiveness(p, result))
@@ -1826,6 +1942,7 @@ class ConfigTesterRunner(
                             bytesUsed.addAndGet(TesterOptions.LIVENESS_ESTIMATED_BYTES_PER_CONFIG)
                             resultsMap[done.prepared.item.profileId] = done.result
                             val count = completedLiveness.incrementAndGet()
+                            val elapsedNow = nowMs() - startedAtMs
                             throttler.maybeEmit(
                                 TesterProgress(
                                     stage = TesterStage.LIVENESS,
@@ -1836,8 +1953,13 @@ class ConfigTesterRunner(
                                     speedTotal = 0,
                                     bytesUsed = bytesUsed.get(),
                                     activeWorkers = (inFlight.size + 1).coerceAtLeast(1),
-                                    elapsedMs = nowMs() - startedAtMs,
-                                    currentResults = ConfigTesterEngine.rankResults(resultsMap.values.toList())
+                                    elapsedMs = elapsedNow,
+                                    etaMs = ConfigTesterEngine.estimateEtaMs(
+                                        completed = count,
+                                        total = items.size,
+                                        elapsedMs = elapsedNow
+                                    ),
+                                    currentResults = orderedRankedSnapshot()
                                 )
                             )
                         }
@@ -1879,14 +2001,89 @@ class ConfigTesterRunner(
                 }
             }
 
-            // Phase 2: Speed test ONLY top K (default 5) alive configs by latency, sliding window, 10MB cap
+            // Accuracy pass: quick median-of-3 latency retest on top-3 alive before Stage 2 ranking.
+            val itemById = items.associateBy { it.profileId }
+            val stage2BudgetUsed = AtomicLong(0L)
+            val stage2BudgetCap = options.stage2TotalMaxBytes.coerceAtLeast(0L)
+            val initialTopAlive = resultsMap.values
+                .filter { it.alive && it.latencyMs != null && it.latencyMs > 0L }
+                .sortedBy { it.latencyMs }
+            if (options.speedTopK > 0 && stage2BudgetCap > 0L &&
+                options.retestTopK > 0 && options.retestSamples > 1 &&
+                initialTopAlive.isNotEmpty() && coroutineContext.isActive
+            ) {
+                val retestCandidates = initialTopAlive.take(options.retestTopK)
+                val extraProbes = (options.retestSamples - 1).coerceAtLeast(1)
+                val slotPoolCount = workerCount.coerceAtMost(retestCandidates.size).coerceAtLeast(1)
+                coroutineScope {
+                    val slotCh = Channel<Int>(capacity = slotPoolCount)
+                    for (s in 0 until slotPoolCount) slotCh.trySend(s)
+                    val retestJobs = ArrayList<Job>(retestCandidates.size)
+                    for (candidate in retestCandidates) {
+                        val item = itemById[candidate.profileId] ?: continue
+                        val slotIdx = slotCh.receive()
+                        val outboundTag = ConfigTesterEngine.workerOutboundTag(slotIdx)
+                        val outRes = XrayConfigBuilder.buildOutboundForTester(
+                            rawUriOrJson = item.rawUriOrJson,
+                            outboundTag = outboundTag,
+                            dpiEvasion = item.dpiEvasion,
+                            dpiTuning = options.dpiTuning
+                        )
+                        if (outRes.isFailure) {
+                            slotCh.trySend(slotIdx)
+                            continue
+                        }
+                        retestJobs.add(launch(ioDispatcher) {
+                            try {
+                                apiCalls.incrementAndGet()
+                                val added = apiClient.addOutbound(apiPort, outRes.getOrThrow().toString(), options.grpcTimeoutSec)
+                                if (added.isFailure) return@launch
+                                try {
+                                    val samples = ArrayList<Long>(options.retestSamples)
+                                    candidate.latencyMs?.takeIf { it > 0L }?.let { samples.add(it) }
+                                    var attempts = 1
+                                    for (i in 0 until extraProbes) {
+                                        if (!isActive) break
+                                        attempts++
+                                        val res = withTimeoutOrNull(options.pingTimeoutMs) {
+                                            probeDriver.probeLatency(workerPorts[slotIdx], options.testUrl, options.pingTimeoutMs)
+                                        }
+                                        bytesUsed.addAndGet(TesterOptions.LIVENESS_ESTIMATED_BYTES_PER_CONFIG)
+                                        val ms = res?.getOrNull()
+                                        if (ms != null && ms > 0L) {
+                                            samples.add(ms)
+                                        }
+                                    }
+                                    val medLat = ConfigTesterEngine.median(samples) ?: candidate.latencyMs
+                                    val stab = if (attempts > 0) samples.size.toDouble() / attempts.toDouble() else candidate.stabilityRatio
+                                    resultsMap[candidate.profileId] = candidate.copy(
+                                        latencyMs = medLat,
+                                        stabilityRatio = stab,
+                                        compositeScore = ConfigTesterEngine.computeCompositeScore(null, medLat, stab),
+                                        rowState = TesterRowState.ALIVE,
+                                        workerSlot = null
+                                    )
+                                } finally {
+                                    withContext(NonCancellable) {
+                                        apiCalls.incrementAndGet()
+                                        runCatching { apiClient.removeOutbound(apiPort, outboundTag, options.grpcTimeoutSec) }
+                                    }
+                                }
+                            } finally {
+                                slotCh.trySend(slotIdx)
+                            }
+                        })
+                    }
+                    retestJobs.forEach { it.join() }
+                    slotCh.close()
+                }
+            }
+
+            // Phase 2: Speed test ONLY top K (default 5) alive configs by retested median latency, sliding window, 10MB cap
             val topAlive = resultsMap.values
                 .filter { it.alive && it.latencyMs != null && it.latencyMs > 0L }
                 .sortedBy { it.latencyMs }
                 .take(options.speedTopK.coerceAtLeast(0))
-            val itemById = items.associateBy { it.profileId }
-            val stage2BudgetUsed = AtomicLong(0L)
-            val stage2BudgetCap = options.stage2TotalMaxBytes.coerceAtLeast(0L)
 
             if (topAlive.isNotEmpty() && stage2BudgetCap > 0L && coroutineContext.isActive) {
                 val speedCompleted = AtomicInteger(0)
@@ -1995,6 +2192,30 @@ class ConfigTesterRunner(
 
                             for (ps in addedSpeed) {
                                 inFlight[ps.slotIdx] = ps
+                                resultsMap[ps.item.profileId] = ps.baseResult.copy(
+                                    outboundTag = ps.outboundTag,
+                                    rowState = TesterRowState.SPEED_TESTING,
+                                    workerSlot = ps.slotIdx + 1
+                                )
+                                throttler.maybeEmit(
+                                    TesterProgress(
+                                        stage = TesterStage.SPEED,
+                                        completed = items.size,
+                                        total = items.size,
+                                        aliveCount = aliveCount.get(),
+                                        speedCompleted = speedCompleted.get(),
+                                        speedTotal = topAlive.size,
+                                        bytesUsed = bytesUsed.get(),
+                                        activeWorkers = inFlight.size,
+                                        elapsedMs = nowMs() - startedAtMs,
+                                        etaMs = ConfigTesterEngine.estimateEtaMs(
+                                            completed = speedCompleted.get(),
+                                            total = topAlive.size,
+                                            elapsedMs = nowMs() - startedAtMs
+                                        ),
+                                        currentResults = orderedRankedSnapshot()
+                                    )
+                                )
                                 jobs[ps.slotIdx] = launch(ioDispatcher) {
                                     val samples = ArrayList<Long>(options.speedSamples)
                                     var downloadedTotal = 0L
@@ -2054,7 +2275,9 @@ class ConfigTesterRunner(
                                         medianSpeedKbps = medianKbps,
                                         bytesDownloaded = downloadedTotal,
                                         stabilityRatio = stability,
-                                        compositeScore = composite
+                                        compositeScore = composite,
+                                        rowState = TesterRowState.DONE,
+                                        workerSlot = null
                                     )
                                     completedCh.send(CompletedSpeed(ps, updated))
                                 }
@@ -2090,7 +2313,12 @@ class ConfigTesterRunner(
                                         bytesUsed = bytesUsed.get(),
                                         activeWorkers = (inFlight.size + 1).coerceAtLeast(1),
                                         elapsedMs = nowMs() - startedAtMs,
-                                        currentResults = ConfigTesterEngine.rankResults(resultsMap.values.toList())
+                                        etaMs = ConfigTesterEngine.estimateEtaMs(
+                                            completed = sDone,
+                                            total = topAlive.size,
+                                            elapsedMs = nowMs() - startedAtMs
+                                        ),
+                                        currentResults = orderedRankedSnapshot()
                                     )
                                 )
                             }
@@ -2139,11 +2367,26 @@ class ConfigTesterRunner(
             gcController.restorePrevious()
             runCatching { (apiClient as? java.io.Closeable)?.close() }
             hostLifecycle.stopHost()
-            val ranked = ConfigTesterEngine.rankResults(resultsMap.values.toList())
+            val isCancelledFinal = cancelled || !coroutineContext.isActive
+            for ((id, r) in resultsMap) {
+                val finalizedState = when {
+                    r.rowState == TesterRowState.SPEED_TESTING -> if (r.alive) TesterRowState.DONE else TesterRowState.DEAD
+                    r.rowState == TesterRowState.TESTING -> if (isCancelledFinal) TesterRowState.QUEUED else TesterRowState.DEAD
+                    r.rowState == TesterRowState.ALIVE && !isCancelledFinal -> TesterRowState.DONE
+                    else -> r.rowState
+                }
+                if (finalizedState != r.rowState || r.workerSlot != null) {
+                    resultsMap[id] = r.copy(rowState = finalizedState, workerSlot = null)
+                }
+            }
+            val ranked = orderedRankedSnapshot()
+            val completedFinal = resultsMap.values.count {
+                it.rowState == TesterRowState.ALIVE || it.rowState == TesterRowState.DONE || it.rowState == TesterRowState.DEAD
+            }
             throttler.maybeEmit(
                 TesterProgress(
-                    stage = if (cancelled || !coroutineContext.isActive) TesterStage.CANCELLED else TesterStage.DONE,
-                    completed = resultsMap.size,
+                    stage = if (isCancelledFinal) TesterStage.CANCELLED else TesterStage.DONE,
+                    completed = completedFinal,
                     total = items.size,
                     aliveCount = resultsMap.values.count { it.alive },
                     speedCompleted = resultsMap.values.count { it.speedSamplesKbps.isNotEmpty() },
@@ -2151,13 +2394,14 @@ class ConfigTesterRunner(
                     bytesUsed = bytesUsed.get(),
                     activeWorkers = 0,
                     elapsedMs = nowMs() - startedAtMs,
+                    etaMs = null,
                     currentResults = ranked
                 ),
                 force = true
             )
         }
 
-        val finalRanked = ConfigTesterEngine.rankResults(resultsMap.values.toList())
+        val finalRanked = orderedRankedSnapshot()
         val reportedSpawns = (apiClient as? PersistentXrayApiClient)?.spawnCount ?: apiCalls.get()
         val firstApiErr = (apiClient as? PersistentXrayApiClient)?.firstFailureReason
         val elapsedMs = nowMs() - startedAtMs

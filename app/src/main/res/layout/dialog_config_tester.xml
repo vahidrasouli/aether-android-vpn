@@ -1,16 +1,62 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
+    android:layout_height="match_parent"
     android:background="@color/card_bg"
-    android:fillViewport="false">
+    android:orientation="vertical"
+    android:padding="16dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="16dp">
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tvTesterTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Find Best Server"
+            android:textColor="@color/text_primary"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTesterStageBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_pill_status"
+            android:fontFamily="monospace"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp"
+            android:text="READY"
+            android:textColor="@color/accent_primary"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Single plain summary line: configs, workers, est. data -->
+    <TextView
+        android:id="@+id/tvTesterSummary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:fontFamily="monospace"
+        android:fontFeatureSettings="tnum"
+        android:maxLines="2"
+        android:textColor="@color/text_secondary"
+        android:textSize="11.5sp" />
+
+    <LinearLayout
+        android:id="@+id/layoutTesterControls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="vertical">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -19,252 +65,249 @@
             android:orientation="horizontal">
 
             <TextView
-                android:id="@+id/tvTesterTitle"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="Find Best Server"
+                android:text="Workers"
                 android:textColor="@color/text_primary"
-                android:textSize="17sp"
+                android:textSize="12.5sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/tvTesterStageBadge"
+                android:id="@+id/tvTesterWorkersValue"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_pill_status"
                 android:fontFamily="monospace"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="3dp"
-                android:text="READY"
+                android:fontFeatureSettings="tnum"
+                android:text="4 workers"
                 android:textColor="@color/accent_primary"
-                android:textSize="10.5sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Single plain summary line: configs, workers, est. data -->
-        <TextView
-            android:id="@+id/tvTesterSummary"
+        <com.google.android.material.slider.Slider
+            android:id="@+id/sliderTesterWorkers"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:fontFamily="monospace"
-            android:fontFeatureSettings="tnum"
-            android:maxLines="2"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
-
-        <LinearLayout
-            android:id="@+id/layoutTesterControls"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:orientation="vertical">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Workers"
-                    android:textColor="@color/text_primary"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvTesterWorkersValue"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:fontFeatureSettings="tnum"
-                    android:text="4 workers"
-                    android:textColor="@color/accent_primary"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <com.google.android.material.slider.Slider
-                android:id="@+id/sliderTesterWorkers"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:stepSize="1"
-                android:value="4"
-                android:valueFrom="1"
-                android:valueTo="16"
-                app:labelBehavior="gone"
-                app:thumbColor="@color/accent_primary"
-                app:trackColorActive="@color/accent_primary"
-                app:trackColorInactive="@color/surface_elevated" />
-
-            <TextView
-                android:id="@+id/tvTesterWorkersWarn"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Higher workers increase heat, battery, data, and DPI load."
-                android:textColor="@color/warning_text"
-                android:textSize="11sp"
-                android:visibility="gone" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Tester GC %"
-                    android:textColor="@color/text_primary"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnTesterGcInfo"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="GC info"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="2dp"
-                    android:text="ⓘ"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="15sp" />
-            </LinearLayout>
-
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/chipGroupTesterGc"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                app:chipSpacingHorizontal="6dp"
-                app:selectionRequired="true"
-                app:singleSelection="true">
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipGc50"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="50%" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipGc100"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="100%" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipGc150"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="150%" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipGc200"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="200%" />
-            </com.google.android.material.chip.ChipGroup>
-
-            <!-- Hidden behind ⓘ info tap -->
-            <TextView
-                android:id="@+id/tvTesterGcHelp"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:background="@color/surface_elevated"
-                android:padding="8dp"
-                android:text="Lower = less RAM, more GC pauses • Higher = more RAM, fewer pauses. Applied only to the tester subprocess via GOGC (debug.SetGCPercent is not exposed by libxray.so); discarded on finish/cancel/error."
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp"
-                android:visibility="gone" />
-        </LinearLayout>
-
-        <com.google.android.material.progressindicator.LinearProgressIndicator
-            android:id="@+id/progressTester"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:max="100"
-            android:progress="0"
-            android:visibility="gone"
-            app:indicatorColor="@color/accent_primary"
-            app:trackColor="@color/surface_elevated"
-            app:trackCornerRadius="3dp"
-            app:trackThickness="4dp" />
+            android:stepSize="1"
+            android:value="4"
+            android:valueFrom="1"
+            android:valueTo="16"
+            app:labelBehavior="gone"
+            app:thumbColor="@color/accent_primary"
+            app:trackColorActive="@color/accent_primary"
+            app:trackColorInactive="@color/surface_elevated" />
 
         <TextView
-            android:id="@+id/tvTesterProgressDetail"
+            android:id="@+id/tvTesterWorkersWarn"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:fontFamily="monospace"
-            android:fontFeatureSettings="tnum"
-            android:textColor="@color/text_secondary"
-            android:textSize="11.5sp"
-            android:visibility="gone" />
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvTesterResults"
-            android:layout_width="match_parent"
-            android:layout_height="240dp"
-            android:layout_marginTop="10dp"
-            android:clipToPadding="false"
-            android:overScrollMode="ifContentScrolls"
+            android:text="Higher workers increase heat, battery, data, and DPI load."
+            android:textColor="@color/warning_text"
+            android:textSize="11sp"
             android:visibility="gone" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:gravity="end"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnTesterCancel"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:minWidth="0dp"
-                android:text="Close"
-                android:textColor="@color/text_secondary" />
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Tester GC %"
+                android:textColor="@color/text_primary"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnTesterSelectBest"
-                style="@style/Widget.Material3.Button.TonalButton"
+            <TextView
+                android:id="@+id/btnTesterGcInfo"
                 android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginStart="6dp"
-                android:minWidth="0dp"
-                android:text="Select Best"
-                android:textColor="@color/accent_primary"
-                android:visibility="gone"
-                app:backgroundTint="@color/accent_primary_container" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnTesterStart"
-                style="@style/Widget.Material3.Button"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginStart="6dp"
-                android:minWidth="0dp"
-                android:text="Start"
-                android:textColor="@color/surface_bg"
-                app:backgroundTint="@color/accent_primary" />
+                android:layout_height="wrap_content"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="GC info"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="2dp"
+                android:text="ⓘ"
+                android:textColor="@color/text_secondary"
+                android:textSize="15sp" />
         </LinearLayout>
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/chipGroupTesterGc"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            app:chipSpacingHorizontal="6dp"
+            app:selectionRequired="true"
+            app:singleSelection="true">
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipGc50"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="50%" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipGc100"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="100%" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipGc150"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="150%" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipGc200"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="200%" />
+        </com.google.android.material.chip.ChipGroup>
+
+        <!-- Hidden behind ⓘ info tap -->
+        <TextView
+            android:id="@+id/tvTesterGcHelp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@color/surface_elevated"
+            android:padding="8dp"
+            android:text="Lower = less RAM, more GC pauses • Higher = more RAM, fewer pauses. Applied only to the tester subprocess via GOGC; discarded on finish/cancel/error."
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp"
+            android:visibility="gone" />
     </LinearLayout>
-</ScrollView>
+
+    <com.google.android.material.progressindicator.LinearProgressIndicator
+        android:id="@+id/progressTester"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:max="100"
+        android:progress="0"
+        android:visibility="gone"
+        app:indicatorColor="@color/accent_primary"
+        app:trackColor="@color/surface_elevated"
+        app:trackCornerRadius="3dp"
+        app:trackThickness="4dp" />
+
+    <TextView
+        android:id="@+id/tvTesterProgressDetail"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:fontFamily="monospace"
+        android:fontFeatureSettings="tnum"
+        android:maxLines="2"
+        android:textColor="@color/text_secondary"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
+    <!-- Pinned best-so-far header -->
+    <LinearLayout
+        android:id="@+id/layoutTesterBestPinned"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:background="@color/accent_primary_container"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="BEST"
+            android:textColor="@color/accent_primary"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTesterBestName"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTesterBestMetric"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:fontFamily="monospace"
+            android:fontFeatureSettings="tnum"
+            android:textColor="@color/accent_primary"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- No nested ScrollView: RecyclerView takes remaining height directly -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvTesterResults"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="6dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:overScrollMode="ifContentScrolls"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="end"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnTesterCancel"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
+            android:text="Close"
+            android:textColor="@color/text_secondary" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnTesterSelectBest"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:minWidth="0dp"
+            android:text="Select Best"
+            android:textColor="@color/accent_primary"
+            android:visibility="gone"
+            app:backgroundTint="@color/accent_primary_container" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnTesterStart"
+            style="@style/Widget.Material3.Button"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:minWidth="0dp"
+            android:text="Start"
+            android:textColor="@color/surface_bg"
+            app:backgroundTint="@color/accent_primary" />
+    </LinearLayout>
+</LinearLayout>

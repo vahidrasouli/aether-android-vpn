@@ -1153,4 +1153,202 @@ class ConfigTesterTest {
         assertEquals(142L, batch["p2"]?.first)
         assertNull(batch["p3"])
     }
+
+    @Test
+    fun liveRowStateTransitionsQueuedToTestingToAliveOrDeadAndDone() = runBlocking {
+        val items = (1..3).map { i ->
+            TesterConfigItem(
+                profileId = "cfg-$i",
+                name = "Server $i",
+                protocol = "vless",
+                rawUriOrJson = "vless://11111111-2222-3333-4444-55555555555$i@s$i.example.com:443?security=tls&type=ws#S$i",
+                dedupeKey = "k-$i"
+            )
+        }
+        val seenStates = mutableMapOf<String, MutableList<TesterRowState>>()
+        val runner = ConfigTesterRunner(
+            hostLifecycle = object : TesterHostLifecycle {
+                override suspend fun startHost(apiPort: Int, workerPorts: List<Int>, logLevel: String, gcPercent: Int) =
+                    Result.success(Unit)
+                override fun stopHost() = Unit
+            },
+            apiClient = object : XrayApiClient {
+                override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeRouteRule(apiPort: Int, ruleTag: String, timeoutSec: Int) = Result.success(Unit)
+            },
+            probeDriver = object : TesterProbeDriver {
+                override suspend fun probeLatency(socksPort: Int, testUrl: String, timeoutMs: Long): Result<Long> =
+                    if (socksPort == 20001) Result.failure(IllegalStateException("timeout")) else Result.success(90L)
+
+                override suspend fun probeSpeed(socksPort: Int, speedTestUrl: String, timeoutMs: Long, maxBytes: Long) =
+                    Result.success(SpeedProbeResult(bytesDownloaded = 256 * 1024, elapsedMs = 200L, kbPerSec = 1024L))
+            },
+            portAllocator = { n -> Result.success((20000 until 20000 + n).toList()) },
+            progressMinIntervalMs = 0L
+        )
+
+        val outcome = runner.run(
+            items = items,
+            options = TesterOptions(maxWorkers = 2, speedTopK = 1, retestTopK = 0),
+            onProgress = { progress ->
+                progress.currentResults.forEach { r ->
+                    val history = seenStates.getOrPut(r.profileId) { mutableListOf() }
+                    if (history.lastOrNull() != r.rowState) {
+                        history.add(r.rowState)
+                    }
+                }
+            }
+        )
+
+        assertTrue(outcome.error == null)
+        // Every config starts QUEUED before testing begins.
+        for (i in 1..3) {
+            assertEquals(TesterRowState.QUEUED, seenStates["cfg-$i"]?.firstOrNull())
+            assertTrue("cfg-$i should visit TESTING", seenStates["cfg-$i"]?.contains(TesterRowState.TESTING) == true)
+        }
+        // Alive configs finish DONE (via ALIVE); failed config finishes DEAD.
+        assertTrue(outcome.results.any { it.alive && it.rowState == TesterRowState.DONE })
+        assertTrue(outcome.results.any { !it.alive && it.rowState == TesterRowState.DEAD })
+        assertEquals(3, outcome.results.size)
+        // Stage-2 speed tested candidate should have visited SPEED_TESTING.
+        assertTrue(seenStates.values.any { it.contains(TesterRowState.SPEED_TESTING) })
+    }
+
+    @Test
+    fun liveRankingFloatsAliveThenTestingThenQueuedAndSinksDead() {
+        val dead = TesterResult("dead", "Dead", "vless", "", alive = false, rowState = TesterRowState.DEAD)
+        val queued = TesterResult("q1", "Queued", "vless", "", alive = false, rowState = TesterRowState.QUEUED)
+        val testing2 = TesterResult("t2", "Test W2", "vless", "", alive = false, rowState = TesterRowState.TESTING, workerSlot = 2)
+        val testing1 = TesterResult("t1", "Test W1", "vless", "", alive = false, rowState = TesterRowState.TESTING, workerSlot = 1)
+        val aliveSlow = TesterResult(
+            "a2", "Alive Slow", "vless", "", alive = true,
+            latencyMs = 200L, compositeScore = 40.0, rowState = TesterRowState.ALIVE
+        )
+        val aliveFast = TesterResult(
+            "a1", "Alive Fast", "vless", "", alive = true,
+            latencyMs = 60L, compositeScore = 75.0, rowState = TesterRowState.SPEED_TESTING, workerSlot = 1
+        )
+
+        val ranked = ConfigTesterEngine.rankResults(listOf(dead, queued, testing2, aliveSlow, testing1, aliveFast))
+        assertEquals(listOf("a1", "a2", "t1", "t2", "q1", "dead"), ranked.map { it.profileId })
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), ranked.map { it.rank })
+    }
+
+    @Test
+    fun diffUtilIdentityAndStableIdsMatchProfileId() {
+        val r1 = TesterResult("id-alpha", "One", "vless", "w0", alive = false, rowState = TesterRowState.QUEUED)
+        val r1Updated = r1.copy(alive = true, latencyMs = 88L, rowState = TesterRowState.ALIVE)
+        val r2 = TesterResult("id-beta", "Two", "vmess", "w1", alive = false, rowState = TesterRowState.QUEUED)
+
+        assertTrue(TesterResultDiff.areItemsTheSame(r1, r1Updated))
+        assertFalse(TesterResultDiff.areContentsTheSame(r1, r1Updated))
+        assertTrue(TesterResultDiff.areContentsTheSame(r1, r1.copy()))
+        assertFalse(TesterResultDiff.areItemsTheSame(r1, r2))
+        assertEquals(TesterResultDiff.stableId("id-alpha"), TesterResultDiff.stableId("id-alpha"))
+        assertTrue(TesterResultDiff.stableId("id-alpha") != TesterResultDiff.stableId("id-beta"))
+    }
+
+    @Test
+    fun top3MedianOf3RetestSmoothsSingleSpikeBeforeStage2Ranking() = runBlocking {
+        val items = (1..4).map { i ->
+            TesterConfigItem(
+                profileId = "r-$i",
+                name = "R$i",
+                protocol = "vless",
+                rawUriOrJson = "vless://11111111-2222-3333-4444-55555555555$i@r$i.example.com:443?security=tls&type=ws#R$i",
+                dedupeKey = "rk-$i"
+            )
+        }
+        val callsByPort = mutableMapOf<Int, Int>()
+        val probeResults = mapOf(
+            // Port 30001: lucky fast initial (50ms), then slow retests (300ms, 310ms) -> median 300ms
+            30001 to listOf(50L, 300L, 310L),
+            // Port 30002: steady 80ms -> median 80ms (beats spiky 30001!)
+            30002 to listOf(80L, 82L, 78L),
+            // Port 30003: steady 90ms -> median 90ms
+            30003 to listOf(90L, 95L, 85L),
+            // Port 30004: 250ms (outside top-3, should only be probed once)
+            30004 to listOf(250L)
+        )
+        val runner = ConfigTesterRunner(
+            hostLifecycle = object : TesterHostLifecycle {
+                override suspend fun startHost(apiPort: Int, workerPorts: List<Int>, logLevel: String, gcPercent: Int) =
+                    Result.success(Unit)
+                override fun stopHost() = Unit
+            },
+            apiClient = object : XrayApiClient {
+                override suspend fun addOutbound(apiPort: Int, outboundJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeOutbound(apiPort: Int, outboundTag: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun addRouteRule(apiPort: Int, ruleJson: String, timeoutSec: Int) = Result.success(Unit)
+                override suspend fun removeRouteRule(apiPort: Int, ruleTag: String, timeoutSec: Int) = Result.success(Unit)
+            },
+            probeDriver = object : TesterProbeDriver {
+                override suspend fun probeLatency(socksPort: Int, testUrl: String, timeoutMs: Long): Result<Long> {
+                    val idx = synchronized(callsByPort) {
+                        val c = callsByPort.getOrDefault(socksPort, 0)
+                        callsByPort[socksPort] = c + 1
+                        c
+                    }
+                    val seq = probeResults[socksPort] ?: return Result.success(200L)
+                    return Result.success(seq.getOrElse(idx) { seq.last() })
+                }
+
+                override suspend fun probeSpeed(socksPort: Int, speedTestUrl: String, timeoutMs: Long, maxBytes: Long) =
+                    Result.success(SpeedProbeResult(bytesDownloaded = 128 * 1024, elapsedMs = 200L, kbPerSec = 512L))
+            },
+            portAllocator = { n -> Result.success((30000 until 30000 + n).toList()) },
+            progressMinIntervalMs = 0L
+        )
+
+        val outcome = runner.run(
+            items = items,
+            options = TesterOptions(maxWorkers = 4, speedTopK = 2, retestTopK = 3, retestSamples = 3)
+        )
+
+        assertTrue(outcome.error == null)
+        // Verify stage-2 cap unchanged at 10MB.
+        assertEquals(10L * 1024L * 1024L, TesterOptions.DEFAULT_STAGE2_TOTAL_MAX_BYTES)
+        // r-1 had lucky 50ms initial then 300/310 -> median 300ms.
+        val r1 = outcome.results.first { it.profileId == "r-1" }
+        val r2 = outcome.results.first { it.profileId == "r-2" }
+        assertEquals(300L, r1.latencyMs)
+        assertEquals(80L, r2.latencyMs)
+        // r-2 must outrank r-1 after median-of-3 retest.
+        assertTrue(r2.rank < r1.rank)
+        // Only r-2 and r-3 (top-2 after retest) should have received Stage 2 speed test.
+        assertTrue(r2.medianSpeedKbps != null)
+        assertNull(r1.medianSpeedKbps)
+    }
+
+    @Test
+    fun speedWarmup64KbDiscardAndEtaEstimate() {
+        val warmup = SingBoxEngineManager.SPEED_PROBE_WARMUP_BYTES.toLong()
+        assertEquals(64L * 1024L, warmup)
+
+        // Total: 1088 KB over 2000ms (with first 64 KB taking 1000ms, remaining 1024 KB taking 1000ms).
+        // Excluding warmup must yield 1024 KB/s instead of ~544 KB/s.
+        val rateExclWarmup = SingBoxEngineManager.computeSpeedKbpsExcludingWarmup(
+            totalBytes = 1088L * 1024L,
+            totalElapsedMs = 2000L,
+            warmupBytes = warmup,
+            postWarmupElapsedMs = 1000L
+        )
+        assertEquals(1024L, rateExclWarmup)
+
+        // Fallback when total download <= warmup bytes.
+        val fallbackRate = SingBoxEngineManager.computeSpeedKbpsExcludingWarmup(
+            totalBytes = 32L * 1024L,
+            totalElapsedMs = 1000L,
+            warmupBytes = warmup,
+            postWarmupElapsedMs = 0L
+        )
+        assertEquals(32L, fallbackRate)
+
+        // ETA helper checks.
+        assertNull(ConfigTesterEngine.estimateEtaMs(completed = 0, total = 10, elapsedMs = 500L))
+        assertNull(ConfigTesterEngine.estimateEtaMs(completed = 10, total = 10, elapsedMs = 5000L))
+        assertEquals(3000L, ConfigTesterEngine.estimateEtaMs(completed = 4, total = 10, elapsedMs = 2000L))
+    }
 }

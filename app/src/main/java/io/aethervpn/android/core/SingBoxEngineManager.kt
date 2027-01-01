@@ -869,6 +869,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
         const val SPEED_COMPARE_BYTES = 524_288
         const val SPEED_TEST_1MB_BYTES = 1_048_576
         internal const val SPEED_PROBE_BUFFER_BYTES = 32 * 1024
+        internal const val SPEED_PROBE_WARMUP_BYTES = 64 * 1024
         private const val SPEED_PROBE_HOST = "speed.cloudflare.com"
         private const val SPEED_PROBE_PORT = 443
         private val STALLED_KB_REGEX = Regex("stalled at (\\d+)KB")
@@ -1207,6 +1208,26 @@ class SingBoxEngineManager(private val privateDataDir: File) {
          * Downloads [bytesToDownload] bytes from [host]:[port][path] directly through
          * the local SOCKS5 listener on 127.0.0.1:[socksPort] to isolate sing-box vs HEV TUN stalls.
          */
+        /**
+         * Computes throughput in KB/s while discarding initial TCP/TLS slow-start warmup bytes.
+         * Falls back to total bytes/elapsed when [totalBytes] <= [warmupBytes] or warmup never completed.
+         */
+        internal fun computeSpeedKbpsExcludingWarmup(
+            totalBytes: Long,
+            totalElapsedMs: Long,
+            warmupBytes: Long,
+            postWarmupElapsedMs: Long
+        ): Long {
+            val safeTotalBytes = totalBytes.coerceAtLeast(0L)
+            if (safeTotalBytes <= 0L) return 0L
+            if (warmupBytes > 0L && safeTotalBytes > warmupBytes && postWarmupElapsedMs > 0L) {
+                val measuredBytes = safeTotalBytes - warmupBytes
+                return (measuredBytes * 1000L) / (postWarmupElapsedMs.coerceAtLeast(1L) * 1024L)
+            }
+            val safeElapsed = totalElapsedMs.coerceAtLeast(1L)
+            return (safeTotalBytes * 1000L) / (safeElapsed * 1024L)
+        }
+
         fun runDirectSocks5SpeedProbe(
             socksPort: Int,
             bytesToDownload: Int = SPEED_PROBE_BYTES,
@@ -1216,6 +1237,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
             path: String = "/__down?bytes=$bytesToDownload",
             useTls: Boolean = true,
             exactBytesRequired: Boolean = true,
+            warmupBytes: Int = 0,
             onProgress: ((SpeedProbeProgress) -> Unit)? = null
         ): Result<SpeedProbeResult> {
             var rawSocket: Socket? = null
@@ -1314,6 +1336,7 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 }
 
                 startNs = System.nanoTime()
+                var warmupDoneNs = 0L
                 var lastEmitNs = 0L
                 val buf = ByteArray(SPEED_PROBE_BUFFER_BYTES)
                 val targetBytes = headerContentLength?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: bytesToDownload
@@ -1322,10 +1345,23 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                     if (n < 0) break
                     bodyBytesRead += n
                     val nowNs = System.nanoTime()
+                    if (warmupBytes > 0 && warmupDoneNs == 0L && bodyBytesRead >= warmupBytes) {
+                        warmupDoneNs = nowNs
+                    }
                     if (onProgress != null && (nowNs - lastEmitNs >= 60_000_000L || bodyBytesRead >= expectedTotalBytes)) {
                         lastEmitNs = nowNs
                         val elapsedMsSoFar = ((nowNs - startNs) / 1_000_000L).coerceAtLeast(1L)
-                        val kbPerSecSoFar = (bodyBytesRead.toLong() * 1000L) / (elapsedMsSoFar * 1024L)
+                        val postWarmupMs = if (warmupDoneNs > 0L) {
+                            ((nowNs - warmupDoneNs) / 1_000_000L).coerceAtLeast(1L)
+                        } else {
+                            0L
+                        }
+                        val kbPerSecSoFar = computeSpeedKbpsExcludingWarmup(
+                            totalBytes = bodyBytesRead.toLong(),
+                            totalElapsedMs = elapsedMsSoFar,
+                            warmupBytes = warmupBytes.toLong(),
+                            postWarmupElapsedMs = postWarmupMs
+                        )
                         val pct = ((bodyBytesRead.toLong() * 100L) / expectedTotalBytes.coerceAtLeast(1L))
                             .toInt()
                             .coerceIn(0, 100)
@@ -1339,9 +1375,20 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                         )
                     }
                 }
-                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                val endNs = System.nanoTime()
+                val elapsedMs = ((endNs - startNs) / 1_000_000L).coerceAtLeast(1L)
+                val postWarmupElapsedMs = if (warmupDoneNs > 0L) {
+                    ((endNs - warmupDoneNs) / 1_000_000L).coerceAtLeast(1L)
+                } else {
+                    0L
+                }
                 if ((exactBytesRequired && bodyBytesRead < targetBytes) || (!exactBytesRequired && bodyBytesRead == 0)) {
-                    val partialKbPerSec = (bodyBytesRead.toLong() * 1000L) / (elapsedMs * 1024L)
+                    val partialKbPerSec = computeSpeedKbpsExcludingWarmup(
+                        totalBytes = bodyBytesRead.toLong(),
+                        totalElapsedMs = elapsedMs,
+                        warmupBytes = warmupBytes.toLong(),
+                        postWarmupElapsedMs = postWarmupElapsedMs
+                    )
                     val pct = ((bodyBytesRead.toLong() * 100L) / expectedTotalBytes.coerceAtLeast(1L))
                         .toInt()
                         .coerceIn(0, 99)
@@ -1355,7 +1402,12 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                         )
                     )
                 }
-                val kbPerSec = (bodyBytesRead.toLong() * 1000L) / (elapsedMs * 1024L)
+                val kbPerSec = computeSpeedKbpsExcludingWarmup(
+                    totalBytes = bodyBytesRead.toLong(),
+                    totalElapsedMs = elapsedMs,
+                    warmupBytes = warmupBytes.toLong(),
+                    postWarmupElapsedMs = postWarmupElapsedMs
+                )
                 onProgress?.invoke(
                     SpeedProbeProgress(
                         bytesRead = bodyBytesRead.toLong(),
@@ -1424,7 +1476,8 @@ class SingBoxEngineManager(private val privateDataDir: File) {
                 port = target.port,
                 path = cappedPath,
                 useTls = target.useTls,
-                exactBytesRequired = false
+                exactBytesRequired = false,
+                warmupBytes = SPEED_PROBE_WARMUP_BYTES
             )
             if (result.isSuccess) {
                 return result
