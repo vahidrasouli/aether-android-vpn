@@ -220,13 +220,13 @@ class XrayConfigParserTest {
     fun cleansXrayLogPrefixesToReadableLabels() {
         assertEquals(
             "[Error] connection: open connection to 1.1.1.1:443: dial tcp 82.38.31.220:8080: connect: connection refused",
-            XrayEngineManager.cleanXrayLogLine(
+            XrayEngineManager.cleanLegacyLogLine(
                 "\u001B[31mERROR\u001B[0m[0023] [586055002 475ms] connection: open connection to 1.1.1.1:443: dial tcp 82.38.31.220:8080: connect: connection refused"
             )
         )
         assertEquals(
             "[Warn] inbound/mixed[mixed-in]: connection reset",
-            XrayEngineManager.cleanXrayLogLine("WARN[0005] [123456 12ms] inbound/mixed[mixed-in]: connection reset")
+            XrayEngineManager.cleanLegacyLogLine("WARN[0005] [123456 12ms] inbound/mixed[mixed-in]: connection reset")
         )
     }
 

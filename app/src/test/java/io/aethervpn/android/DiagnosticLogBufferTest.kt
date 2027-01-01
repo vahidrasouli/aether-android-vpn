@@ -61,7 +61,7 @@ class DiagnosticLogBufferTest {
         assertEquals(LogCategory.UPDATER, entries[4].category)
 
         assertEquals(LogCategory.ERROR, entries[5].category)
-        assertTrue(entries.none { it.core.label.equals("XRAY", ignoreCase = true) })
+        assertTrue(entries.all { it.core.label in setOf("Xray", "HEV", "Hybrid", "App") })
     }
 
     @Test

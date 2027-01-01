@@ -588,7 +588,7 @@ class XrayEngineManager(private val privateDataDir: File) {
             return ANSI_ESCAPE_REGEX.replace(line, "")
         }
 
-        internal fun cleanXrayLogLine(rawLine: String): String {
+        internal fun cleanLegacyLogLine(rawLine: String): String {
             val noAnsi = stripAnsiCodes(rawLine).trim()
             if (noAnsi.isEmpty()) return ""
             val match = XRAY_PREFIX_REGEX.matchEntire(noAnsi)
